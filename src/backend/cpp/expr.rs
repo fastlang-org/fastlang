@@ -479,6 +479,13 @@ impl CodeGenerator {
                             && (cpp_type == "char" || resolved_type == "char")
                         {
                             Some("char".to_string())
+                        } else if targets.contains(&"uchar".to_string())
+                            && (cpp_type == "char32_t"
+                                || cpp_type == "uchar"
+                                || resolved_type == "char32_t"
+                                || resolved_type == "uchar")
+                        {
+                            Some("uchar".to_string())
                         } else if targets.contains(&"bool".to_string())
                             && (cpp_type == "bool"
                                 || cpp_type == "flag"
@@ -1288,13 +1295,30 @@ impl CodeGenerator {
                 if matches!(**object, Expr::This) {
                     Some("char".to_string())
                 } else if let Some(parent_type) = self.extract_cpp_type_from_expr(object) {
-                    if parent_type.starts_with("fast_std::array<") && parent_type.ends_with('>') {
+                    let trimmed = parent_type.trim();
+                    if trimmed.starts_with("fast_std::array<") && trimmed.ends_with('>') {
                         Some(
-                            parent_type["fast_std::array<".len()..parent_type.len() - 1]
+                            trimmed["fast_std::array<".len()..trimmed.len() - 1]
                                 .to_string(),
                         )
-                    } else if parent_type.starts_with("array<") && parent_type.ends_with('>') {
-                        Some(parent_type["array<".len()..parent_type.len() - 1].to_string())
+                    } else if trimmed.starts_with("array<") && trimmed.ends_with('>') {
+                        Some(trimmed["array<".len()..trimmed.len() - 1].to_string())
+                    } else if trimmed == "str"
+                        || trimmed == "fast_std::str"
+                        || trimmed == "char*"
+                        || trimmed == "const char*"
+                    {
+                        Some("char".to_string())
+                    } else if trimmed == "ustr"
+                        || trimmed == "fast_std::ustr"
+                        || trimmed == "char32_t*"
+                        || trimmed == "const char32_t*"
+                    {
+                        Some("char32_t".to_string())
+                    } else if trimmed.ends_with('*') {
+                        Some(trimmed.trim_end_matches('*').trim().to_string())
+                    } else if trimmed.ends_with("[]") {
+                        Some(trimmed.trim_end_matches("[]").trim().to_string())
                     } else {
                         None
                     }

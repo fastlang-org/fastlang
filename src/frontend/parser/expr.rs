@@ -432,12 +432,6 @@ impl Parser {
                         return_type,
                         mode: ExecutionMode::Runtime,
                     }),
-                    "micro" => Ok(BaseType::Micro {
-                        name,
-                        params,
-                        return_type,
-                        mode: ExecutionMode::Runtime,
-                    }),
                     "lambda" => Ok(BaseType::Lambda {
                         name,
                         params,
@@ -529,8 +523,22 @@ impl Parser {
                     }),
                 }
             }
-            TokenKind::Identifier(n) => {
+            TokenKind::Identifier(mut n) => {
                 self.advance();
+                if n != "num" {
+                    while self.peek().kind == TokenKind::DoubleColon
+                        && matches!(
+                            self.peek_ahead(1).map(|t| &t.kind),
+                            Some(TokenKind::Identifier(_))
+                        )
+                    {
+                        self.advance(); // '::'
+                        if let TokenKind::Identifier(seg) = &self.peek().kind {
+                            n = format!("{}::{}", n, seg);
+                            self.advance();
+                        }
+                    }
+                }
                 if self.current_generics.contains(&n) {
                     return Ok(BaseType::GenericParam(n));
                 }

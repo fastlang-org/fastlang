@@ -149,6 +149,26 @@ fn test_string_interpolation() -> void {
     println("Template: ", t); // EXPECT: Template:  Value: 50
 }
 
+fn test_indexed_char_and_slice_and_fmt() -> void {
+    str line = "a 5";
+    bool idx_alpha = line[0].is_alpha();
+    bool idx_ws = line[1].is_whitespace();
+    bool idx_digit = line[2].is_digit();
+    println("indexed char: ", idx_alpha, " ", idx_ws, " ", idx_digit); // EXPECT: indexed char: true true true
+
+    char sliced[] = line.slice(0, 2);
+    println("sliced len: ", sliced.len); // EXPECT: sliced len: 2
+
+    int32 bin1 = numberfy("0b1010");
+    int32 bin2 = numberfy("-0B1111");
+    println("numberfy bin: ", bin1, " ", bin2); // EXPECT: numberfy bin: 10 -15
+
+    str s_bin = stringify(10, 2, 8);
+    str s_hex = stringify(-1, 16, 4);
+    str s_dec = stringify(-42, 10, 0);
+    println("stringify: ", s_bin, " ", s_hex, " ", s_dec); // EXPECT: stringify: 00001010 FFFF -42
+}
+
 fn main() -> int32 {
     test_str_operations();
     test_char_methods();
@@ -160,6 +180,7 @@ fn main() -> int32 {
     test_unicode_concatenation();
     test_str_and_ustr_casting();
     test_string_interpolation();
+    test_indexed_char_and_slice_and_fmt();
     println("ALL 05_STR_AND_PRIMITIVES TESTS PASSED"); // EXPECT: ALL 05_STR_AND_PRIMITIVES TESTS PASSED
     return 0;
 }

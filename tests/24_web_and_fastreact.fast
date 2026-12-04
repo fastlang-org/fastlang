@@ -306,12 +306,12 @@ fn test_threads_and_mutex() -> void {
 
 fn test_http_server_and_client() -> void {
     println("--- Testing HTTP Server and Network Sockets ---");
-    int32 port = 9348;
+    int32 port = 19348;
     HttpServer server = new HttpServer(port);
 
     Thread client_thread = thread::spawn(fn _() -> void {
         thread::sleep(50);
-        int32 client_fd = net::connect("127.0.0.1", 9348);
+        int32 client_fd = net::connect("127.0.0.1", 19348);
         if (client_fd < 0) {
             throw new Error("Client failed to connect to HTTP server");
         }

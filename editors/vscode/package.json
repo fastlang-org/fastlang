@@ -2,7 +2,7 @@
   "name": "fastlang",
   "displayName": "FastLang",
   "description": "Syntax highlighting and language support for FastLang (.fast)",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "antigravity",
   "engines": {
     "vscode": "^1.60.0"
@@ -29,7 +29,24 @@
       {
         "language": "fast",
         "scopeName": "source.fast",
-        "path": "./syntaxes/fastlang.tmLanguage.json"
+        "path": "./syntaxes/fastlang.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.html": "html",
+          "meta.embedded.block.css": "css",
+          "meta.embedded.block.javascript": "javascript",
+          "meta.embedded.block.typescript": "typescript",
+          "meta.embedded.block.json": "json",
+          "meta.embedded.block.sql": "sql",
+          "meta.embedded.block.c": "c",
+          "meta.embedded.block.cpp": "cpp",
+          "meta.embedded.block.python": "python",
+          "meta.embedded.block.rust": "rust",
+          "meta.embedded.block.lua": "lua",
+          "meta.embedded.block.xml": "xml",
+          "meta.embedded.block.yaml": "yaml",
+          "meta.embedded.block.toml": "toml",
+          "meta.embedded.block.shellscript": "shellscript"
+        }
       }
     ]
   }

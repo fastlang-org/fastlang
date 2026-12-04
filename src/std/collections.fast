@@ -320,7 +320,7 @@ public class KeyValuePair<K, V> -> {
             this.value = v;
         }
         fn as_str() -> str {
-            return "{ key: " + this.key.as_str() + ", value: " + this.value.as_str() + " }";
+            return "{ "+ this.key.as_str() + " : " + this.value.as_str() + " }";
         }
     }
     constructor -> {
@@ -450,6 +450,9 @@ public class HashMap<K, V> -> {
     handle -> {
         fn drop() -> void {
             del this.entries;
+        }
+        fn display() -> char[] {
+            return this.entries.as_str();
         }
         fn index_access(key: K) -> Option<V> {
             return this.get(key);

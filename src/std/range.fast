@@ -1,15 +1,5 @@
 // FastLang Standard Library: Range Functions and Infix Range Macros
-public fn range(s: int) -> int[] {
-    int arr[] = new int[](s);
-    int i = 0;
-    while (i < s) {
-        arr[i] = i + 1;
-        i++;
-    }
-    return arr;
-}
-
-public fn range(start: int, end: int) -> int[] {
+public fn range(start : int, end: int) -> int[] {
     int s = end - start;
     if (s < 0) {
         s = 0;

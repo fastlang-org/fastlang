@@ -13,6 +13,7 @@ public enum Result<T> -> {
 public enum Backend -> {
     Cpp,
     Cranelift,
+    C99, // WE will add it
 }
 
 public enum System -> {
@@ -346,7 +347,9 @@ public impl char -> {
     fn is_whitespace() -> bool {
         return this == ' ' || this == '\t' || this == '\n' || this == '\r';
     }
-
+    fn is_space() -> bool {
+        return this == ' ' || this == '\t' || this == '\r';
+    }
     fn to_upper() -> char {
         if (this >= 'a' && this <= 'z') {
             return this - 'a' + 'A';
@@ -451,12 +454,100 @@ public impl array<char> -> {
         }
         return Some(this[0]);
     }
-
     fn last() -> Option<char> {
         if (this.len == 0) {
             return None;
         }
         return Some(this[this.len - 1]);
+    }
+    fn trim() -> char[] {
+        usize start = 0;
+        usize end = this.len;
+        while (start < end && this[start].is_whitespace()) {
+            start = start + 1;
+        }
+        while (end > start && this[end - 1].is_whitespace()) {
+            end = end - 1;
+        }
+        char result[] = new char[](end - start);
+        for (usize i = 0; i < end - start; i = i + 1) {
+            result[i] = this[start + i];
+        }
+        return result;
+    }
+
+    fn trim_start() -> char[] {
+        usize start = 0;
+        while (start < this.len && this[start].is_whitespace()) {
+            start = start + 1;
+        }
+        char result[] = new char[](this.len - start);
+        for (usize i = 0; i < this.len - start; i = i + 1) {
+            result[i] = this[start + i];
+        }
+        return result;
+    }
+
+    fn trim_end() -> char[] {
+        usize end = this.len;
+        while (end > 0 && this[end - 1].is_whitespace()) {
+            end = end - 1;
+        }
+        char result[] = new char[](end);
+        for (usize i = 0; i < end; i = i + 1) {
+            result[i] = this[i];
+        }
+        return result;
+    }
+
+    fn trim_chars(chars: char[]) -> char[] {
+        usize start = 0;
+        usize end = this.len;
+        while (start < end) {
+            bool found = false;
+            for (usize i = 0; i < chars.len; i = i + 1) {
+                if (chars[i] == this[start]) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                break;
+            }
+            start = start + 1;
+        }
+        while (end > start) {
+            bool found = false;
+            for (usize i = 0; i < chars.len; i = i + 1) {
+                if (chars[i] == this[end - 1]) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                break;
+            }
+            end = end - 1;
+        }
+        char result[] = new char[](end - start);
+        for (usize i = 0; i < end - start; i = i + 1) {
+            result[i] = this[start + i];
+        }
+        return result;
+    }
+
+    fn split(delimiter: char) -> char[][] {
+        char result[][] = [];
+        char current[] = [];
+        for (usize i = 0; i < this.len; i = i + 1) {
+            if (this[i] == delimiter) {
+                result = [...result, current];
+                current = [];
+            } else {
+                current = [...current, this[i]];
+            }
+        }
+        return [...result, current];
     }
 
     fn to_hex() -> str {
@@ -523,6 +614,123 @@ public impl array<uchar> -> {
     }
     fn is_empty() -> bool {
         return this.len == 0;
+    }
+
+    fn trim() -> uchar[] {
+        usize start = 0;
+        usize end = this.len;
+        while (start < end && (this[start] as char).is_whitespace()) {
+            start = start + 1;
+        }
+        while (end > start && (this[end - 1] as char).is_whitespace()) {
+            end = end - 1;
+        }
+        uchar result[] = new uchar[](end - start);
+        for (usize i = 0; i < end - start; i = i + 1) {
+            result[i] = this[start + i];
+        }
+        return result;
+    }
+
+    fn trim_start() -> uchar[] {
+        usize start = 0;
+        while (start < this.len && (this[start] as char).is_whitespace()) {
+            start = start + 1;
+        }
+        uchar result[] = new uchar[](this.len - start);
+        for (usize i = 0; i < this.len - start; i = i + 1) {
+            result[i] = this[start + i];
+        }
+        return result;
+    }
+
+    fn trim_end() -> uchar[] {
+        usize end = this.len;
+        while (end > 0 && (this[end - 1] as char).is_whitespace()) {
+            end = end - 1;
+        }
+        uchar result[] = new uchar[](end);
+        for (usize i = 0; i < end; i = i + 1) {
+            result[i] = this[i];
+        }
+        return result;
+    }
+
+    fn trim_chars(chars: uchar[]) -> uchar[] {
+        usize start = 0;
+        usize end = this.len;
+        while (start < end) {
+            bool found = false;
+            for (usize i = 0; i < chars.len; i = i + 1) {
+                if (chars[i] == this[start]) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                break;
+            }
+            start = start + 1;
+        }
+        while (end > start) {
+            bool found = false;
+            for (usize i = 0; i < chars.len; i = i + 1) {
+                if (chars[i] == this[end - 1]) {
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                break;
+            }
+            end = end - 1;
+        }
+        uchar result[] = new uchar[](end - start);
+        for (usize i = 0; i < end - start; i = i + 1) {
+            result[i] = this[start + i];
+        }
+        return result;
+    }
+
+    fn split(delimiter: uchar) -> uchar[][] {
+        uchar result[][] = [];
+        uchar current[] = [];
+        for (usize i = 0; i < this.len; i = i + 1) {
+            if (this[i] == delimiter) {
+                result = [...result, current];
+                current = [];
+            } else {
+                current = [...current, this[i]];
+            }
+        }
+        return [...result, current];
+    }
+
+}
+
+public impl array<char[]> -> {
+    fn join(separator: char) -> char[] {
+        char result[] = [];
+        for (usize i = 0; i < this.len; i = i + 1) {
+            if (i > 0) {
+                result = [...result, separator];
+            }
+            result = [...result, ...this[i]];
+        }
+        return result;
+    }
+}
+
+public impl array<uchar[]> -> {
+    fn join(separator: uchar) -> uchar[] {
+        uchar result[] = [];
+        for (usize i = 0; i < this.len; i = i + 1) {
+            if (i > 0) {
+                result = [...result, separator];
+            }
+            result = [...result, ...this[i]];
+        }
+        return result;
     }
 }
 
@@ -633,6 +841,52 @@ public impl array<T> -> {
             }
         }
          return false;
+    }
+
+    fn index_of(val: T) -> Option<usize> {
+        for (usize i = 0; i < this.len; i = i + 1) {
+            if (this[i] == val) {
+                return Some(i);
+            }
+        }
+        return None;
+    }
+
+    fn last_index_of(val: T) -> Option<usize> {
+        for (usize i = this.len; i > 0; i = i - 1) {
+            if (this[i - 1] == val) {
+                return Some(i - 1);
+            }
+        }
+        return None;
+    }
+
+    fn count(val: T) -> usize {
+        usize total = 0;
+        for (usize i = 0; i < this.len; i = i + 1) {
+            if (this[i] == val) {
+                total = total + 1;
+            }
+        }
+        return total;
+    }
+
+    fn replace(old: T, replacement: T) -> void {
+        for (usize i = 0; i < this.len; i = i + 1) {
+            if (this[i] == old) {
+                this[i] = replacement;
+            }
+        }
+    }
+
+    fn replace_first(old: T, replacement: T) -> bool {
+        for (usize i = 0; i < this.len; i = i + 1) {
+            if (this[i] == old) {
+                this[i] = replacement;
+                return true;
+            }
+        }
+        return false;
     }
     fn sort(compare: lambda<(T, T) -> int32>) -> void {
         for (usize i = 0; i < this.len - 1; i = i + 1) {

@@ -8,6 +8,12 @@
       "include": "#comments"
     },
     {
+      "include": "#foreign_blocks"
+    },
+    {
+      "include": "#macro_syntax"
+    },
+    {
       "include": "#strings"
     },
     {
@@ -43,6 +49,503 @@
           "name": "comment.block.fast",
           "begin": "/\\*",
           "end": "\\*/"
+        }
+      ]
+    },
+    "template_interpolation": {
+      "patterns": [
+        {
+          "name": "meta.embedded.line.fast",
+          "begin": "(@f\\{|\\{\\{)",
+          "beginCaptures": {
+            "1": { "name": "punctuation.section.embedded.begin.fast" }
+          },
+          "end": "(\\}\\}|\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.section.embedded.end.fast" }
+          },
+          "patterns": [{ "include": "$self" }]
+        }
+      ]
+    },
+    "nested_braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        { "include": "#template_interpolation" },
+        { "include": "#nested_braces" }
+      ]
+    },
+    "foreign_blocks": {
+      "patterns": [
+        {
+          "name": "meta.foreign.html.hash.fast",
+          "begin": "(@(?:html|htmx))\\s*(#\\{)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.html",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "#nested_braces" },
+            { "include": "text.html.basic" }
+          ]
+        },
+        {
+          "name": "meta.foreign.html.backtick.fast",
+          "begin": "(@(?:html|htmx))\\s*(`)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(`)",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.html",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "text.html.basic" }
+          ]
+        },
+        {
+          "name": "meta.foreign.css.hash.fast",
+          "begin": "(@css)\\s*(#\\{)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.css",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "source.css" }
+          ]
+        },
+        {
+          "name": "meta.foreign.css.backtick.fast",
+          "begin": "(@css)\\s*(`)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(`)",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.css",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "source.css" }
+          ]
+        },
+        {
+          "name": "meta.foreign.sql.hash.fast",
+          "begin": "(@sql)\\s*(#\\{)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.sql",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "#nested_braces" },
+            { "include": "source.sql" }
+          ]
+        },
+        {
+          "name": "meta.foreign.sql.backtick.fast",
+          "begin": "(@sql)\\s*(`)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(`)",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.sql",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "source.sql" }
+          ]
+        },
+        {
+          "name": "meta.foreign.c.hash.fast",
+          "begin": "((?:@c|\\bc\\s*!))\\s*(#\\{)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.c",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "source.c" }
+          ]
+        },
+        {
+          "name": "meta.foreign.c.backtick.fast",
+          "begin": "(@c)\\s*(`)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(`)",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.c",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "source.c" }
+          ]
+        },
+        {
+          "name": "meta.foreign.cpp.hash.fast",
+          "begin": "((?:@cpp|\\bcpp\\s*!))\\s*(#\\{)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.cpp",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "source.cpp" }
+          ]
+        },
+        {
+          "name": "meta.foreign.js.hash.fast",
+          "begin": "(@(?:js|javascript))\\s*(#\\{)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.javascript",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "source.js" }
+          ]
+        },
+        {
+          "name": "meta.foreign.js.backtick.fast",
+          "begin": "(@(?:js|javascript))\\s*(`)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(`)",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.javascript",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "source.js" }
+          ]
+        },
+        {
+          "name": "meta.foreign.ts.hash.fast",
+          "begin": "(@(?:ts|typescript))\\s*(#\\{)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.typescript",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "source.ts" }
+          ]
+        },
+        {
+          "name": "meta.foreign.json.hash.fast",
+          "begin": "(@json)\\s*(#\\{)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.json",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "source.json" }
+          ]
+        },
+        {
+          "name": "meta.foreign.python.hash.fast",
+          "begin": "(@(?:py|python))\\s*(#\\{)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.python",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "#nested_braces" },
+            { "include": "source.python" }
+          ]
+        },
+        {
+          "name": "meta.foreign.rust.hash.fast",
+          "begin": "(@(?:rs|rust))\\s*(#\\{)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.rust",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "source.rust" }
+          ]
+        },
+        {
+          "name": "meta.foreign.lua.hash.fast",
+          "begin": "(@lua)\\s*(#\\{)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.lua",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "source.lua" }
+          ]
+        },
+        {
+          "name": "meta.foreign.toml.hash.fast",
+          "begin": "(@toml)\\s*(#\\{)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.toml",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "#nested_braces" },
+            { "include": "source.toml" }
+          ]
+        },
+        {
+          "name": "meta.foreign.yaml.hash.fast",
+          "begin": "(@(?:yaml|yml))\\s*(#\\{)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.yaml",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "#nested_braces" },
+            { "include": "source.yaml" }
+          ]
+        },
+        {
+          "name": "meta.foreign.xml.hash.fast",
+          "begin": "(@xml)\\s*(#\\{)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.xml",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "#nested_braces" },
+            { "include": "text.xml" }
+          ]
+        },
+        {
+          "name": "meta.foreign.shell.hash.fast",
+          "begin": "(@(?:sh|bash))\\s*(#\\{)",
+          "beginCaptures": {
+            "1": { "name": "entity.name.label.foreign.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.shellscript",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "source.shell" }
+          ]
+        },
+        {
+          "name": "meta.foreign.regexp.hash.fast",
+          "begin": "\\b(r)(#\\{)",
+          "beginCaptures": {
+            "1": { "name": "storage.type.string.regexp.fast" },
+            "2": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "string.regexp.fast",
+          "patterns": [
+            { "include": "#nested_braces" },
+            { "include": "source.regexp" }
+          ]
+        },
+        {
+          "name": "meta.foreign.autodetect.html.fast",
+          "begin": "(#\\{)(?=\\s*<[a-zA-Z!])",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.html",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "#nested_braces" },
+            { "include": "text.html.basic" }
+          ]
+        },
+        {
+          "name": "meta.foreign.autodetect.sql.fast",
+          "begin": "(#\\{)(?=\\s*(?i:SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|WITH)\\b)",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.begin.fast" }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.foreign.end.fast" }
+          },
+          "contentName": "meta.embedded.block.sql",
+          "patterns": [
+            { "include": "#template_interpolation" },
+            { "include": "#nested_braces" },
+            { "include": "source.sql" }
+          ]
+        },
+        {
+          "name": "meta.block.tokenstream.fast",
+          "begin": "(#\\{)",
+          "beginCaptures": {
+            "1": {
+              "name": "punctuation.definition.block.tokenstream.begin.fast"
+            }
+          },
+          "end": "(\\})",
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.block.tokenstream.end.fast" }
+          },
+          "patterns": [
+            { "include": "#comments" },
+            { "include": "#template_interpolation" },
+            { "include": "#strings" },
+            { "include": "#keywords" },
+            { "include": "#types" },
+            { "include": "#numbers" },
+            { "include": "#operators" },
+            { "include": "#nested_braces" }
+          ]
+        },
+        {
+          "name": "string.quoted.other.backtick.fast",
+          "begin": "`",
+          "end": "`",
+          "patterns": [{ "include": "#template_interpolation" }]
+        }
+      ]
+    },
+    "macro_syntax": {
+      "patterns": [
+        {
+          "name": "keyword.control.macro.inject.fast",
+          "match": "\\b(return\\s+in|in)(?=\\s*\\{)"
+        },
+        {
+          "match": "(&)\\[([^\\]]+)\\]",
+          "captures": {
+            "1": { "name": "keyword.operator.macro.escape.fast" },
+            "2": { "name": "keyword.operator.macro.token.fast" }
+          }
+        },
+        {
+          "match": "(&)([a-zA-Z_][a-zA-Z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.operator.macro.escape.fast" },
+            "2": { "name": "keyword.control.macro.escaped.fast" }
+          }
+        },
+        {
+          "match": "(\\$)([a-zA-Z_][a-zA-Z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.operator.macro.escape.fast" },
+            "2": { "name": "entity.name.function.macro.escaped.fast" }
+          }
+        },
+        {
+          "match": "(%)(or|if)\\b",
+          "captures": {
+            "1": { "name": "keyword.operator.macro.directive.fast" },
+            "2": { "name": "keyword.control.macro.directive.fast" }
+          }
+        },
+        {
+          "match": "\\[\\s*([a-zA-Z_][a-zA-Z0-9_]*)\\s*:\\s*([a-zA-Z_][a-zA-Z0-9_<>]*)\\s*\\]",
+          "captures": {
+            "1": { "name": "variable.parameter.macro.fast" },
+            "2": { "name": "support.type.macro.capture.fast" }
+          }
         }
       ]
     },
@@ -83,14 +586,14 @@
     "function_definition": {
       "patterns": [
         {
-          "match": "\\b(fn)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+          "match": "\\b(fn|method|micro|macro|lambda)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
           "captures": {
             "1": { "name": "keyword.declaration.function.fast" },
             "2": { "name": "entity.name.function.fast" }
           }
         },
         {
-          "match": "\\b(class|struct|blueprint|custom|block|micro|enum)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
+          "match": "\\b(class|struct|blueprint|custom|block|machine|enum|union)\\s+([a-zA-Z_][a-zA-Z0-9_]*)",
           "captures": {
             "1": { "name": "keyword.declaration.type.fast" },
             "2": { "name": "entity.name.type.class.fast" }
@@ -102,19 +605,23 @@
       "patterns": [
         {
           "name": "keyword.control.fast",
-          "match": "\\b(if|else|while|do|for|in|loop|break|continue|return|yield|leave|goto|match|switch|case|try|catch|throw|del|using|export|import|use)\\b"
+          "match": "\\b(if|else|while|do|for|in|loop|break|continue|return|yield|leave|goto|match|switch|case|try|catch|throw|del|exit|defer|using|export|import|use)\\b"
         },
         {
           "name": "keyword.declaration.fast",
-          "match": "\\b(fn|class|struct|blueprint|custom|block|micro|enum|impl|handle|init|constructor|let|const|set|new|flag)\\b"
+          "match": "\\b(fn|method|micro|macro|lambda|class|struct|blueprint|custom|block|machine|enum|union|impl|handle|init|constructor|let|const|set|new|flag|extern|as|share|where)\\b"
         },
         {
           "name": "keyword.other.visibility.fast",
-          "match": "\\b(public|private|static|enable|restricted|extends)\\b"
+          "match": "\\b(public|private|static|enable|restricted|extends|override)\\b"
         },
         {
           "name": "constant.language.boolean.fast",
           "match": "\\b(true|false)\\b"
+        },
+        {
+          "name": "constant.language.null.fast",
+          "match": "\\b(null|undefined|undefine)\\b"
         },
         {
           "name": "variable.language.this.fast",
@@ -122,7 +629,7 @@
         },
         {
           "name": "support.constant.enum.variant.fast",
-          "match": "\\b(Some|None)\\b"
+          "match": "\\b(Some|None|Ok|Err)\\b"
         }
       ]
     },
@@ -130,11 +637,11 @@
       "patterns": [
         {
           "name": "entity.name.type.primitive.fast",
-          "match": "\\b(int|int8|int16|int32|int64|int128|float|float32|float64|float128|bool|char|void|string|type)\\b"
+          "match": "\\b(int|int8|int16|int32|int64|int128|uint|uint8|uint16|uint32|uint64|uint128|usize|isize|float|float32|float64|float128|bool|char|str|void|string|type|auto|unknown|num|function|object|number)\\b"
         },
         {
           "name": "entity.name.type.smartptr.fast",
-          "match": "\\b(name|modify|copy|scope|flag|param|Fn|method)\\b"
+          "match": "\\b(ref|mutRef|name|modify|copy|pointer|raw_ptr|scope|flag|param|Fn|ident|expr|block|extern|condition|TokensStream)\\b"
         },
         {
           "name": "entity.name.type.userdefined.fast",
@@ -176,7 +683,7 @@
       "patterns": [
         {
           "name": "keyword.operator.fast",
-          "match": "(->|=>|==|!=|<=|>=|\\+=|-=|\\*=|/=|%=|&&|\\|\\||\\+|-|\\*|/|%|<|>|=|!)"
+          "match": "(:=|-\\.|::|\\.\\.\\.|\\.\\.|->|=>|\\|>|==|!=|<=|>=|\\+=|-=|\\*=|/=|%=|\\+\\+|--|&&|\\|\\||<<|>>|\\+|-|\\*|/|%|<|>|=|!|\\?|\\||&|~|\\^)"
         }
       ]
     }

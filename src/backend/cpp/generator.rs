@@ -1454,7 +1454,8 @@ impl CodeGenerator {
                     type_alias: None, ..
                 })
                 | Stmt::Declaration(Decl::DestructureDecl { .. })
-                | Stmt::Declaration(Decl::VarDecl { .. }) => {
+                | Stmt::Declaration(Decl::VarDecl { .. })
+                | Stmt::UsingStmt(_) => {
                     self.visit_statement(stmt);
                 }
                 Stmt::Declaration(Decl::Import {
@@ -1472,7 +1473,18 @@ impl CodeGenerator {
                             let cpp_namespace = if first == "std" {
                                 "fast_std".to_string()
                             } else {
-                                module_path.join("_")
+                                let joined = module_path.join("_");
+                                if self.is_known_namespace(&joined) {
+                                    joined
+                                } else if let Some(last) = module_path.last() {
+                                    if self.is_known_namespace(last) {
+                                        last.clone()
+                                    } else {
+                                        joined
+                                    }
+                                } else {
+                                    joined
+                                }
                             };
                             if let Some(alias_name) = alias {
                                 self.emit(&format!(
@@ -1483,7 +1495,7 @@ impl CodeGenerator {
                                 for sym in selected {
                                     self.emit(&format!("using {}::{};", cpp_namespace, sym));
                                 }
-                            } else if cpp_namespace != "fast_std" {
+                            } else if cpp_namespace != "fast_std" && self.is_known_namespace(&cpp_namespace) {
                                 self.emit(&format!("using namespace {};", cpp_namespace));
                             }
                         }

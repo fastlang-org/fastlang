@@ -3293,7 +3293,7 @@ d.print(); // dog is 10 years old
 //    - Top priority for this week: Finalize the official Native C backend to deliver a pure, zero-dependency, ultra-fast native backend.
 
 
-// we may add a feature for making a fn a method of a type
+// we may add a feature for making a fn a method of a type (UFCS)
 // if the first arg (param) has the type of the object 
 // that will not work with generics
 // ex :
@@ -3368,4 +3368,145 @@ i_take_many_nd_def(1 , 2 , 3 , 4 , 5 , 6); // 1 2 3 4 5 6
 i_take_many_nd_def(1 , 2 , 3 , c = 6); // 1 2 3 10 20 6
 // that will work with any parm
 set exit *[int32] -> void; // exit(69) , exit{69} , exit[69] , exit<69> or exit 69 , not sure exit|69|
- 
+// add window  in the html api
+// we choose to use undefined ; the plan was to delete them in the runtime 
+// and we will implement that in this version
+// we use Gamma then Beta then Alpha then Stable (release)
+// it is reversed from the normal way of naming the versions
+// also we will name the versions like this in future
+// v0.1.16g1 , (0 for the major updates ).(1 for the minor updates ).(16 for the patch updates )(g for the gamma version )(1 for the git commit number)
+// gamma updates : fixes for the last release
+// beta updates : small needed features from last release and some fixes for gamma updates
+// alpha updates : new features and some fixes for beta updates
+// stable updates (release) : some fixes , stablization , enhancements for last updates (g , b, a) and needed sacandary things for compiler and the lang (ex : installer , website (docs) , etc..)
+// for identfing the stablity of the updates if it unstable , we will add (ns) if it not stable or (nf) if it not finished or (nsnf) if it not stable and not finished
+// so for the coming update (this) will be v0.1.16a3nf
+// undefined :
+// as we said any var with undefined value is not defined 
+// so if you have a code like this what will happen ?
+ int x = 10; 
+ b := true;
+ if(b){
+    x = undefined; 
+ }else{
+    x = 20;
+ }
+ println(x);
+// we said before undefined var will be removed from the runtime 
+// how we will handle this ?
+// we may make a runtime representation for undefined var or throw a compile error for that
+// if we make a representation for it :
+// we that sound like a bad idea 
+// but we may make it runtime (or mix) and if the var is undefined in any moment in runtime
+// it will have some unique behavior 
+// so in the first ex 
+// we can do this in the if-block
+if(b){
+    x = undefined; 
+    char y = undefined;
+    if(y == x){
+        println("unique behavior only for undefined vars");
+        // so any type will maybe have a undefined flag and get/set methods for it
+        // and in the pre-gen == handle 
+        // will check first (this.undefined == true && this.undefined == true )?  true : false ;
+    }
+ }else{
+    x = 20;
+}
+// that will be also bad and will take alot of memory and time (at runtime)
+// for sure we have a comtime for it (undefined()) 
+// i really don't know what to do with it 
+// also may (x == y is true) is a unexpected behavior for some jerks
+// if we make it a compile time error :
+// it -yes- is easier and understandable but i think we can make some thing better for it
+// so we *undefined may a comtime val*
+// we will make a three varaints for undefined :
+// the optimizer we will make it must make Dead Code Elimination any way so no need to link undefined to it
+// so to be clear we will not add a varaint for undefined
+// we will add null (again) *null will be good for making a low level code and for some cases and you have the Option<T>*
+// maybe unsafe (we need unsafe)
+// null for (raw_ptr and address only)
+
+// more meta-programming features (we are going to make most of the lang depend on meta-programming) to make it faster and more flexible and more powerful
+// all of the handles will be replaced with a certain macro 
+// if we having :
+int i = 10;
+println(++i);
+// that will change while the compile time to be like this :
+int i = 10;
+i = i + 1;
+println(i);
+// so the handle for ++ will a macro will inject an line before or after for doning the needed operation
+// but what if we return the value of the ++i or i++ ?
+fn x() -> int {
+    int i = 10;
+    return i++; // that will return 10 normaly 
+}
+// what if we have a ref or a ptr for i , then we need to make sure the value of i is updated after the return
+// i need to check how the c/c++ handle it and how the rust handle it and how the zig handle it
+// the best way i think we will do : we will make a temp var for the old val of i ,
+// like this :
+fn x(n : mutRef<int>) -> int {
+    return n++;
+}
+// after the macro injection it will be like this :
+fn x(n : mutRef<int>) -> int {
+    int temp = n;
+    n = n + 1;
+    return temp;
+}
+// for loops and ifs :
+mutRef<int> i = 10;
+while(i++ < 20) {
+    println(i);
+}
+// that will be like this :
+mutRef<int> i = 10;
+while(i < 20) {
+    i = i + 1;
+    println(i);
+} // so any change in the condition for the loops will be injected
+// at the end of the loop or after the condition check that depends on if it ++i or i++
+if(i++ < 20) {
+    println(i);
+}
+// that will be like this :
+if(i < 20) {
+    println(i);
+}
+i = i + 1;
+// and for ++i :
+if(++i < 20) {
+    println(i);
+}
+// will be like this :
+i = i + 1;
+if(i < 20) {
+    println(i);
+}
+// we must make sue normal macros can do this through (return in {} and in {}) not the pre-ones (built-ins)
+// clean up all the mess (micros)
+
+fn add using insert; // we need to make the syntax easer or make do something else 
+macro _map_<K,V> &[map : ident]&{
+  ...[[key : K]&[:][val:V]]
+} -> {
+    //key[] //val[]
+    return in {
+      kay.map((k , i)-> {
+        map.insert(k , val[i]);
+      })
+    }
+} 
+
+macro _map_<K,V> [map : ident]{
+    ...[
+        [key  : K]&[:][val: V]
+    ]
+} -> {
+    return in {
+        key.map((k,i)=> {
+            map.insert(k , val[i]);
+        })
+    }
+}

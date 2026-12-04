@@ -49,7 +49,6 @@ impl SemanticAnalyzer {
             | BaseType::Lambda { return_type, params, .. }
             | BaseType::Method { return_type, params, .. }
             | BaseType::Function { return_type, params, .. }
-            | BaseType::Micro { return_type, params, .. }
             | BaseType::Macro { return_type, params, .. } => {
                 self.is_known_type(return_type) && params.iter().all(|p| self.is_known_type(p))
             }

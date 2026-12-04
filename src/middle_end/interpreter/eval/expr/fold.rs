@@ -249,7 +249,6 @@ impl Interpreter {
                                 let mut val_interp = Interpreter {
                                     env: InterpreterEnv::with_parent(self.env.clone()),
                                     functions: self.functions.clone(),
-                                    micros: self.micros.clone(),
                                     macros: self.macros.clone(),
                                     var_types: self.var_types.clone(),
                                     current_env: self.current_env.clone(),
@@ -487,9 +486,9 @@ impl Interpreter {
                         _ => None,
                     };
                     if let Some(ref name) = m_name {
-                        self.micros.get(name).cloned().or_else(|| {
+                        self.macros.get(name).and_then(|ov| ov.first().cloned()).or_else(|| {
                             if let Some(short) = name.split("::").last() {
-                                self.micros.get(short).cloned()
+                                self.macros.get(short).and_then(|ov| ov.first().cloned())
                             } else {
                                 None
                             }
@@ -904,7 +903,6 @@ impl Interpreter {
                     let mut cond_interp = Interpreter {
                         env: InterpreterEnv::with_parent(self.env.clone()),
                         functions: self.functions.clone(),
-                        micros: self.micros.clone(),
                         macros: self.macros.clone(),
                         var_types: self.var_types.clone(),
                         current_env: self.current_env.clone(),
@@ -1006,7 +1004,6 @@ impl Interpreter {
                                 let mut val_interp = Interpreter {
                                     env: InterpreterEnv::with_parent(self.env.clone()),
                                     functions: self.functions.clone(),
-                                    micros: self.micros.clone(),
                                     macros: self.macros.clone(),
                                     var_types: self.var_types.clone(),
                                     current_env: self.current_env.clone(),

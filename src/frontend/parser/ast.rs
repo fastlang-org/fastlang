@@ -34,15 +34,13 @@ impl Size {
         }
     }
 }
-#[derive(Debug, Clone, PartialEq, Copy)]
-#[derive(Default)]
+#[derive(Debug, Clone, PartialEq, Copy, Default)]
 pub enum ExecutionMode {
     #[default]
     Runtime,
     FullyCompilable,
     CompileRuntimeMix,
 }
-
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum BaseType {
@@ -114,12 +112,6 @@ pub enum BaseType {
         mode: ExecutionMode,
     },
     Fn {
-        name: Option<String>,
-        params: Vec<BaseType>,
-        return_type: Box<BaseType>,
-        mode: ExecutionMode,
-    },
-    Micro {
         name: Option<String>,
         params: Vec<BaseType>,
         return_type: Box<BaseType>,
@@ -234,7 +226,6 @@ impl BaseType {
                 | BaseType::Fn { .. }
                 | BaseType::Method { .. }
                 | BaseType::Lambda { .. }
-                | BaseType::Micro { .. }
                 | BaseType::Macro { .. }
         )
     }
@@ -340,24 +331,6 @@ impl BaseType {
                 } else {
                     format!(
                         "Method::{}<({}), {}>",
-                        name.as_ref().unwrap().as_str(),
-                        p_strs.join(", "),
-                        return_type.as_str()
-                    )
-                }
-            }
-            BaseType::Micro {
-                name,
-                params,
-                return_type,
-                ..
-            } => {
-                let p_strs: Vec<String> = params.iter().map(|p| p.as_str()).collect();
-                if name.clone().is_none() {
-                    format!("Micro<({}), {}>", p_strs.join(", "), return_type.as_str())
-                } else {
-                    format!(
-                        "Micro::{}<({}), {}>",
                         name.as_ref().unwrap().as_str(),
                         p_strs.join(", "),
                         return_type.as_str()
@@ -533,7 +506,10 @@ impl BaseType {
                     if let (Some(idx), true) = (inner.find('<'), inner.ends_with('>')) {
                         let name = &inner[..idx];
                         let g_inner = &inner[idx + 1..inner.len() - 1];
-                        let generics = g_inner.split(',').map(|p| BaseType::from_str(p.trim())).collect();
+                        let generics = g_inner
+                            .split(',')
+                            .map(|p| BaseType::from_str(p.trim()))
+                            .collect();
                         BaseType::Blueprint {
                             name: name.to_string(),
                             fields: Box::new(std::collections::HashMap::new()),
@@ -552,7 +528,10 @@ impl BaseType {
                     if let (Some(idx), true) = (inner.find('<'), inner.ends_with('>')) {
                         let name = &inner[..idx];
                         let g_inner = &inner[idx + 1..inner.len() - 1];
-                        let generics = g_inner.split(',').map(|p| BaseType::from_str(p.trim())).collect();
+                        let generics = g_inner
+                            .split(',')
+                            .map(|p| BaseType::from_str(p.trim()))
+                            .collect();
                         BaseType::Class {
                             name: name.to_string(),
                             fields: Box::new(std::collections::HashMap::new()),
@@ -573,7 +552,10 @@ impl BaseType {
                     if let (Some(idx), true) = (inner.find('<'), inner.ends_with('>')) {
                         let name = &inner[..idx];
                         let g_inner = &inner[idx + 1..inner.len() - 1];
-                        let generics = g_inner.split(',').map(|p| BaseType::from_str(p.trim())).collect();
+                        let generics = g_inner
+                            .split(',')
+                            .map(|p| BaseType::from_str(p.trim()))
+                            .collect();
                         BaseType::Struct {
                             name: name.to_string(),
                             fields: Box::new(std::collections::HashMap::new()),
@@ -592,7 +574,10 @@ impl BaseType {
                     if let (Some(idx), true) = (inner.find('<'), inner.ends_with('>')) {
                         let name = &inner[..idx];
                         let g_inner = &inner[idx + 1..inner.len() - 1];
-                        let generics = g_inner.split(',').map(|p| BaseType::from_str(p.trim())).collect();
+                        let generics = g_inner
+                            .split(',')
+                            .map(|p| BaseType::from_str(p.trim()))
+                            .collect();
                         BaseType::Enum {
                             name: name.to_string(),
                             underlying_type: None,
@@ -642,11 +627,8 @@ impl BaseType {
                     || s.starts_with("Lambda<(")
                     || s.starts_with("method<(")
                     || s.starts_with("Method<(")
-                    || s.starts_with("micro<(")
-                    || s.starts_with("Micro<(")
                 {
                     let is_method = s.starts_with("method<(") || s.starts_with("Method<(");
-                    let is_micro = s.starts_with("micro<(") || s.starts_with("Micro<(");
                     let is_lambda = s.starts_with("lambda<(") || s.starts_with("Lambda<(");
                     let (params_str, ret_str) = if s.starts_with("fn(") {
                         let rp = s.rfind(')');
@@ -688,13 +670,6 @@ impl BaseType {
                     }
                     if is_method {
                         BaseType::Method {
-                            name: None,
-                            params,
-                            return_type: Box::new(BaseType::from_str(ret_str)),
-                            mode: ExecutionMode::Runtime,
-                        }
-                    } else if is_micro {
-                        BaseType::Micro {
                             name: None,
                             params,
                             return_type: Box::new(BaseType::from_str(ret_str)),
@@ -882,11 +857,6 @@ impl BaseType {
                 return_type,
                 ..
             }
-            | BaseType::Micro {
-                params,
-                return_type,
-                ..
-            }
             | BaseType::Macro {
                 params,
                 return_type,
@@ -927,7 +897,10 @@ impl BaseType {
     ) -> BaseType {
         match self {
             BaseType::GenericParam(name) => {
-                if let Some(concrete) = map.get(name).or_else(|| map.get(&format!("blueprint::{}", name))) {
+                if let Some(concrete) = map
+                    .get(name)
+                    .or_else(|| map.get(&format!("blueprint::{}", name)))
+                {
                     concrete.clone()
                 } else {
                     BaseType::GenericParam(name.clone())
@@ -947,17 +920,6 @@ impl BaseType {
                 return_type,
                 mode,
             } => BaseType::Fn {
-                name: name.clone(),
-                params: params.iter().map(|p| p.substitute_generics(map)).collect(),
-                return_type: Box::new(return_type.substitute_generics(map)),
-                mode: *mode,
-            },
-            BaseType::Micro {
-                name,
-                params,
-                return_type,
-                mode,
-            } => BaseType::Micro {
                 name: name.clone(),
                 params: params.iter().map(|p| p.substitute_generics(map)).collect(),
                 return_type: Box::new(return_type.substitute_generics(map)),
@@ -1046,7 +1008,10 @@ impl BaseType {
                 methods,
                 generics,
             } => {
-                if let Some(concrete) = map.get(name).or_else(|| map.get(&format!("blueprint::{}", name))) {
+                if let Some(concrete) = map
+                    .get(name)
+                    .or_else(|| map.get(&format!("blueprint::{}", name)))
+                {
                     concrete.clone()
                 } else {
                     let substituted_generics = generics
@@ -1073,7 +1038,10 @@ impl BaseType {
             | BaseType::Struct { generics, .. }
             | BaseType::Enum { generics, .. } => {
                 for g in generics {
-                    let g_name = g.type_name().map(|s| s.to_string()).unwrap_or_else(|| g.as_str());
+                    let g_name = g
+                        .type_name()
+                        .map(|s| s.to_string())
+                        .unwrap_or_else(|| g.as_str());
                     res.push(g_name);
                 }
             }
@@ -1186,7 +1154,6 @@ pub enum ScopeType {
     Handle,
     Method,
     Machine,
-    Micro,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Param {
@@ -1980,15 +1947,15 @@ impl MacroKeyword {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum MacroDelimiter {
-    None,                           // Bare: [x : T] at definition means no enclosing brackets at call-site
-    Bracket,                        // [[x : T]] at definition means [ ... ] at call-site
-    Brace,                          // [{x : T}] or {x : T} at definition means { ... } at call-site
-    Paren,                          // [(x : T)] or (x : T) at definition means ( ... ) at call-site
-    Angle,                          // [<x : T>] or <x : T> at definition means < ... > at call-site
-    Pipe,                           // [|x : T|] or |x : T| at definition means | ... | at call-site
-    UniversalAny,                   // *[x : T] accepts all delimiters including None
-    BracketedAny,                   // ^[x : T] accepts any bracket ({}, [], (), <>) excluding None
-    Excluded(Vec<MacroDelimiter>),  // [[{}, []] ^ [x : T]] accepts any bracket except excluded ones
+    None,         // Bare: [x : T] at definition means no enclosing brackets at call-site
+    Bracket,      // [[x : T]] at definition means [ ... ] at call-site
+    Brace,        // [{x : T}] or {x : T} at definition means { ... } at call-site
+    Paren,        // [(x : T)] or (x : T) at definition means ( ... ) at call-site
+    Angle,        // [<x : T>] or <x : T> at definition means < ... > at call-site
+    Pipe,         // [|x : T|] or |x : T| at definition means | ... | at call-site
+    UniversalAny, // *[x : T] accepts all delimiters including None
+    BracketedAny, // ^[x : T] accepts any bracket ({}, [], (), <>) excluding None
+    Excluded(Vec<MacroDelimiter>), // [[{}, []] ^ [x : T]] accepts any bracket except excluded ones
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -2001,8 +1968,8 @@ pub enum MacroBlockKind {
 pub enum MacroPatternItem {
     Operator(MacroOperator),
     Keyword(MacroKeyword),
-    LabelParam(Param),  // @[name : str] - matches @name at call-site
-    HashParam(Param),   // #[name : str] - matches #name at call-site
+    LabelParam(Param), // @[name : str] - matches @name at call-site
+    HashParam(Param),  // #[name : str] - matches #name at call-site
     ParamGroup {
         delimiter: MacroDelimiter,
         params: Vec<Param>,

@@ -1,6 +1,6 @@
 use super::*;
-use std::collections::HashMap;
 use crate::frontend::parser::ast::*;
+use std::collections::HashMap;
 
 impl Interpreter {
     pub fn eval_macro(
@@ -192,7 +192,9 @@ impl Interpreter {
                                     }
                                     if op == "=" {
                                         arr[u_idx] = val;
-                                    } else if let Some(res) = apply_reassign_op(&arr[u_idx], op, &val) {
+                                    } else if let Some(res) =
+                                        apply_reassign_op(&arr[u_idx], op, &val)
+                                    {
                                         arr[u_idx] = res;
                                     }
                                     self.env.assign(name, Expr::ArrayLiteral(arr))?;
@@ -292,7 +294,6 @@ impl Interpreter {
         }
     }
 
-
     #[allow(clippy::type_complexity)]
     pub fn try_split_mixed_branches(
         &mut self,
@@ -319,9 +320,10 @@ impl Interpreter {
                     if !expr_references_params(condition, params, generics) {
                         let mut cond_clone = condition.clone();
                         if self.fold_expr(&mut cond_clone).is_ok()
-                            && matches!(cond_clone, Expr::LiteralBool(_)) {
-                                continue;
-                            }
+                            && matches!(cond_clone, Expr::LiteralBool(_))
+                        {
+                            continue;
+                        }
                     }
                     if is_compile_condition(condition) {
                         let mut curr = s;
@@ -447,7 +449,9 @@ impl Interpreter {
                     let all_literals = true;
                     for a in args.iter() {
                         let is_lit = if let Expr::Identifier(id) = a {
-                            self.env.get_ref(id).map_or_else(|| is_literal(a), is_literal)
+                            self.env
+                                .get_ref(id)
+                                .map_or_else(|| is_literal(a), is_literal)
                         } else {
                             is_literal(a)
                         };
@@ -589,11 +593,12 @@ impl Interpreter {
                     let mut prev_vars = Vec::new();
                     if let Some(i) = init {
                         if let Stmt::Declaration(Decl::VarDecl {
-                                name,
-                                type_node,
-                                value,
-                                ..
-                            }) = &mut **i {
+                            name,
+                            type_node,
+                            value,
+                            ..
+                        }) = &mut **i
+                        {
                             self.fold_expr(value)?;
                             let mut ty_name = self.resolve_type_str(&type_node.as_str());
                             if (ty_name == "unknown" || ty_name == "auto")
@@ -710,7 +715,8 @@ impl Interpreter {
                                         let start = switch_type.find('<').unwrap() + 1;
                                         let end = switch_type.rfind('>').unwrap();
                                         let generic_part = &switch_type[start..end];
-                                        let gen_types: Vec<&str> = generic_part.split(',').map(|s| s.trim()).collect();
+                                        let gen_types: Vec<&str> =
+                                            generic_part.split(',').map(|s| s.trim()).collect();
                                         let inner_t = if gen_types.len() == 1 {
                                             gen_types[0].to_string()
                                         } else if variant_name == "Err" && gen_types.len() > 1 {
@@ -746,10 +752,7 @@ impl Interpreter {
                     self.current_switch_type = prev_switch_type;
                     new_stmts.push(stmt);
                 }
-                Stmt::TryCatchStmt {
-                    try_block,
-                    catches,
-                } => {
+                Stmt::TryCatchStmt { try_block, catches } => {
                     self.evaluate_ast(try_block)?;
                     for c in catches {
                         self.evaluate_ast(&mut c.body)?;
@@ -807,19 +810,23 @@ impl Interpreter {
                             name.trim_start_matches('$').to_string(),
                             format!("${}", name),
                             name.split("::").last().unwrap_or(name).to_string(),
-                            name.split("::").last().unwrap_or(name).trim_start_matches('$').to_string(),
+                            name.split("::")
+                                .last()
+                                .unwrap_or(name)
+                                .trim_start_matches('$')
+                                .to_string(),
                         ];
                         let mut found = None;
                         for cand in &candidates {
                             if let Some(overloads) = self.macros.get(cand) {
-                                if let Some((params, body)) = overloads.iter().find(|(p, _)| p.len() == call_args.len()).or_else(|| overloads.first()) {
+                                if let Some((params, body)) = overloads
+                                    .iter()
+                                    .find(|(p, _)| p.len() == call_args.len())
+                                    .or_else(|| overloads.first())
+                                {
                                     found = Some((params.clone(), call_args.clone(), body.clone()));
                                     break;
                                 }
-                            }
-                            if let Some((params, body)) = self.micros.get(cand) {
-                                found = Some((params.clone(), call_args.clone(), body.clone()));
-                                break;
                             }
                         }
                         found
@@ -834,12 +841,18 @@ impl Interpreter {
                         let param_map = self.build_micro_param_map(&params, &call_args);
                         let mut expanded = Vec::new();
                         for s in &body {
-                            if let Stmt::ReturnStmt(Some(Expr::BlockExpr { statements, final_expr })) = s {
+                            if let Stmt::ReturnStmt(Some(Expr::BlockExpr {
+                                statements,
+                                final_expr,
+                            })) = s
+                            {
                                 for st in statements {
                                     expanded.push(substitute_stmt(st, &param_map));
                                 }
                                 if let Some(fe) = final_expr {
-                                    expanded.push(Stmt::ExpressionStmt(substitute_expr(fe, &param_map)));
+                                    expanded.push(Stmt::ExpressionStmt(substitute_expr(
+                                        fe, &param_map,
+                                    )));
                                 }
                             } else {
                                 expanded.push(substitute_stmt(s, &param_map));
@@ -1283,6 +1296,4 @@ impl Interpreter {
             EitherBlock::External(expr) => self.fold_expr(expr),
         }
     }
-
-
 }

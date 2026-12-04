@@ -1,0 +1,561 @@
+// working (already implemented)
+// 1 :
+public macro _ffi_scope_ @[scope_kind : str]#{inner : str} -> {
+    return in {
+        Document[scope_kind](DocumentPayload {
+            name = "." + scope_kind,
+            content = inner,
+            created = Time::now(),
+            updated = Time::now(),
+        });
+    };
+}
+// usage :
+ Document template_doc = @html #{
+            <div id="counter-card" style="background: #1e293b; padding: 32px; border-radius: 12px; border: 1px solid #334155; max-width: 420px; margin: 0 auto; box-shadow: 0 4px 12px rgba(0,0,0,0.3);">
+                <h2 style="color: #38bdf8; margin-top: 0;">Interactive HTMX Component</h2>
+                <p style="color: #94a3b8; font-size: 1.1rem;">Current Clicks: <span style="color: #f43f5e; font-weight: bold; font-size: 1.5rem;">{{count}}</span></p>
+                <button hx-post="/increment" hx-target="#counter-card" hx-swap="outerHTML"
+                        style="background: #2563eb; color: white; border: none; padding: 12px 28px; border-radius: 8px; font-weight: bold; font-size: 1rem; cursor: pointer;">
+                    Increment Dynamic Counter
+                </button>
+            </div>
+        };
+// 2 :
+
+public macro _range_ [start: int]&[..][end: int] -> {
+    return in range(start, end);
+}
+// usage :
+for r in 0..10 {
+    print(r, " ");
+}
+
+// 3 :
+public @compile :: {
+    macro $throw[e: Error] -> {
+        throw e;
+    }
+}
+// usage :
+ @compile::throw new Error("An error occurred", 1);
+
+// what we will implement next :
+// 1 :
+macro _map_<K,V> [map : ident]{ // identifier
+    ...[
+        [key  : K]&[:][val: V]
+    ]
+} -> {
+    return in {
+        key.map((k,i)=> {
+            map.insert(k , val[i]);
+        })
+    }
+}
+// usage :
+HashMap<str, int32> map = new HashMap<str, int32>();
+map {
+    "one" : 1,
+    "two" : 2,
+    "three" : 3
+};
+// 2 :
+macro _py_if_ &if [cond : bool]&[:][then : block]&else&[:][else : block]&end -> { // we need to make sure the block will close properly
+    return in {
+        if (cond) {
+            then
+        } else {
+            else
+        }
+    }
+}
+// usage : 
+if true : 
+  print("yes");
+else :
+  print("no");
+end
+// 3 :
+macro _py_for_ &for [var : ident]&in&[:][iterable :ident]&[:][body : block]&end -> { // we need to make sure the block will close properly
+    return in {
+        for (var in iterable) {
+            body
+        }
+    }
+}
+// usage :
+for i in 0..5 :
+    print(i);
+end
+// 4 :
+macro _alien_code_ &[::]&[_]&[::] #{code/* : TokensStream*/} -> {
+    return in {
+        alien_translator(code);
+    }
+}
+// usage :
+AlienLang xx = ::_:: #{
+    ⟁ ◈[Ψ₀] ⟶ ⊕( "Greetings, Cosmos" ) ⟲ ∅
+}
+// 5 :
+macro _route_ @[router : ident][route : str]#{body /*TokensStream*/} -> {
+    @compile {
+        if(!typeof(router).has_method("add")) throw Error("not a valid router");
+    }
+    return in {
+        router.add(route, (res : Response) => {
+           res.send(body);
+        });
+    }
+}
+// usage :
+@app "/" #{
+    <html>
+        <head>
+            <title>My FastLang App</title>
+        </head>
+        <body>
+            <h1>Welcome to My FastLang App!</h1>
+        </body>
+}
+// 6 :
+macro _html_ @[tag : str]#{body /*TokensStream*/} -> {
+    return in {
+        "<" + tag + ">" + body + "</" + tag + ">";
+    }
+}
+// usage :
+@html #{
+    <div>
+        <h1>Hello, World!</h1>
+        <p>This is a simple HTML snippet.</p>
+    </div>
+}
+// 7 :
+macro _css_ @[selector : str]#{body /*TokensStream*/} -> {
+    return in {
+        selector + " {" + body + "}";
+    }
+}
+// usage :
+@body #{
+    background-color: #f0f0f0;
+    font-family: Arial, sans-serif;
+    color: #333;
+}
+
+// =========================================================================
+// Creative Macro Extensions (8 - 16)
+// =========================================================================
+
+// 8 : Embedded SQL Query DSL with Compile-Time Connection Validation
+macro _sql_ @[db : ident]&[?] #{query /* : TokensStream */} -> {
+    @compile {
+        if (!typeof(db).has_method("exec_query")) {
+            throw new Error("Target identifier does not implement 'exec_query'");
+        }
+    }
+    return in {
+        db.exec_query(query);
+    };
+}
+// usage :
+users := @db? #{
+    SELECT id, name, email FROM users WHERE active = 1 ORDER BY created_at DESC
+};
+
+// 9 : Functional Pipe Operator Chain (|>)
+macro _pipe_ [initial : expr] ...[ &[|>] [step : expr] ] -> {
+    return in {
+        step.reduce(initial, (acc, fn_expr) => {
+            return fn_expr(acc);
+        });
+    };
+}
+// usage :
+clean_title := "  fastlang macros  "
+    |> trim
+    |> to_upper;
+
+// 10 : Pre/Post Scope Injection — Execution Timer / Benchmark Block
+macro _measure_ &measure [label : str] [body : block] -> {
+    in {
+        _bench_start := Time::now();
+    }
+    return in {
+        body;
+    };
+    in {
+        _bench_elapsed := Time::now() - _bench_start;
+        println("[BENCHMARK] ", label, " took: ", _bench_elapsed);
+    }
+}
+// usage :
+measure "Heavy Loop Computation" {
+    total := 0;
+    for i in 0..10000 {
+        total = total + i;
+    }
+}
+
+// 11 : Go-Style Deferred Cleanup Statement (Scope-Exit Injection)
+macro _defer_ &defer [cleanup : expr]&[;] -> {
+    return in {
+        // no-op at declaration site
+    };
+    in {
+        cleanup;
+    }
+}
+// usage :
+fn read_config() -> void {
+    file := io::open("fast.toml");
+    defer file.close();
+    println(file.as_str());
+}
+
+// 12 : Expression-Level Pattern Matching Arm Builder
+macro _match_expr_ &match [target : expr] {
+    ...[
+        [pattern : expr] &[=>] [result : expr]&[,]
+    ]
+} -> {
+    @compile {
+        if (pattern.len == 0) {
+            throw new Error("match expression requires at least one arm");
+        }
+    }
+    return in {
+        pattern.find_index((p) => p == target)
+            |> (idx) => result[idx];
+    };
+}
+// usage :
+status_msg := match http_code {
+    200 => "OK",
+    404 => "Not Found",
+    500 => "Internal Server Error",
+};
+
+// 13 : Structured JSON Payload Builder inside Hash Scope
+macro _json_obj_ &json {
+    ...[
+        [key : str]&[:][val : expr]&[,]
+    ]
+} -> {
+    @compile {
+        for v in val {
+            if (!typeof(v).printable) {
+                throw new Error("JSON value must be serializable/printable");
+            }
+        }
+    }
+    return in {
+        Document::Json(DocumentPayload {
+            name = ".json",
+            content = json_serialize(key, val),
+            created = Time::now(),
+            updated = Time::now(),
+        });
+    };
+}
+// usage :
+payload := json {
+    "author" : "Trezone",
+    "version" : 1,
+    "active" : true,
+};
+
+// 14 : Compile-Time Registered Test Suite & Custom Assertion Operator (==!)
+macro _test_ &test [title : str] [body : block] -> {
+    @compile {
+        @compile::print("[TEST REGISTERED] ", title);
+    }
+    return in {
+        println("Running test: ", title);
+        body;
+        println("Passed: ", title);
+    };
+}
+
+macro _expect_eq_ [actual : expr] &[==!] [expected : expr]&[;] -> {
+    return in {
+        if (actual != expected) {
+            throw new Error("Assertion failed: actual value did not match expected");
+        }
+    };
+}
+// usage :
+test "Range summation check" {
+    sum := 0;
+    for n in 0..5 {
+        sum = sum + n;
+    }
+    sum ==! 10;
+}
+
+// 15 : Compile-Time Validated Raw Regex Literal (r#{...})
+macro _regex_ &[r]#{pattern /* : TokensStream */} -> {
+    @compile {
+        if (!regex_is_valid(pattern)) {
+            throw new Error("Invalid compile-time regular expression pattern");
+        }
+    }
+    return in {
+        Regex::compile(pattern);
+    };
+}
+// usage :
+email_pattern := r#{ ^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$ };
+
+// 16 : Direct Backend C/ABI Inline Injection Block (@c! #{...})
+macro _inline_c_ &c &[!] #{raw_c /* : TokensStream */} -> {
+    @compile {
+        if (@compile::backend() != Backend::Cpp && @compile::backend() != Backend::C) {
+            throw new Error("@c! inline block requires a C or C++ compilation backend");
+        }
+    }
+    return in {
+        __emit_raw_c(raw_c);
+    };
+}
+// usage :
+ c! #{
+    static inline int fast_xor_swap(int a, int b) {
+        return a ^ b;
+    }
+}
+// =========================================================================
+// Domain-Specific & Application Architecture Macros (17 - 26)
+// =========================================================================
+
+// 17 : Server Controller & Typed HTTP Endpoints with Middleware Pipeline
+macro _server_group_ @[server : ident] &group [prefix : str] {
+    ...[
+        [method : ident] [path : str] &[=>] [handler : expr]
+    ]
+} -> {
+    @compile {
+        if (!typeof(server).has_method("register_route")) {
+            throw new Error("Target server does not implement 'register_route'");
+        }
+        for m in method {
+            if (m != "GET" && m != "POST" && m != "PUT" && m != "DELETE") {
+                throw new Error("Unsupported HTTP method in server group");
+            }
+        }
+    }
+    return in {
+        method.map((m, i) => {
+            server.register_route(m, prefix + path[i], handler[i]);
+        });
+    };
+}
+// usage :
+@server group "/api/v1" {
+    GET "/users" => list_users,
+    POST "/users" => create_user,
+    DELETE "/users/:id" => delete_user,
+};
+
+// 18 : Declarative Request Validation & Body Extractor
+macro _validate_req_ &validate [req : ident] &[->] [schema : ident] {
+    ...[
+        [field : ident] &[:] [rule : str]&[,]
+    ]
+} -> {
+    @compile {
+        for f in field {
+            if (!typeof(schema).has_field(f)) {
+                throw new Error("Validation field does not exist on target schema");
+            }
+        }
+    }
+    return in {
+        field.map((f, i) => {
+            req.assert_rule(f, rule[i]);
+        });
+    };
+}
+// usage :
+validate request -> UserDTO {
+    email : "required|email",
+    age   : "min:18",
+};
+
+// 19 : Declarative Native Window & Nested Component Tree (e.g. Raylib / GUI)
+macro _window_ &window [title : str] &[=>] [width : int32] &x [height : int32] {
+    ...[
+        &component [comp_name : ident] {
+            ...[
+                [prop : ident] &[:] [val : expr]&[,]
+            ]
+        }
+    ]
+} -> {
+    @compile {
+        if (width <= 0 || height <= 0) {
+            throw new Error("Window dimensions must be positive integers");
+        }
+    }
+    return in {
+        win := Window::create(title, width, height);
+        comp_name.map((c, i) => {
+            win.mount(c, prop[i], val[i]);
+        });
+        win.run();
+    };
+}
+// usage :
+window "FastLang Studio" => 1280 x 720 {
+    component Sidebar {
+        width : 260,
+        collapsible : true,
+    }
+    component CanvasView {
+        fps_limit : 60,
+        clear_color : "#0f172a",
+    }
+};
+
+// 20 : Reusable UI Style Sheet Macro with Compile-Time Property Check
+macro _ui_style_ &style [style_name : ident] {
+    ...[
+        [attr : ident] &[:] [value : expr]&[,]
+    ]
+} -> {
+    @compile {
+        if (attr.len == 0) {
+            throw new Error("Style block cannot be empty");
+        }
+    }
+    return in {
+        style_name := StyleSheet::build(attr, value);
+    };
+}
+// usage :
+style PrimaryButton {
+    bg_color : "#2563eb",
+    text_color : "#ffffff",
+    padding_x : 20,
+    padding_y : 10,
+    border_radius : 8,
+};
+
+// 21 : UI Component Definition with Automatic Layout & Style Binding
+macro _ui_component_ &component [name : ident] &using [applied_style : ident] {
+    ...[
+        [slot_name : ident] &[=>] [render_fn : expr]
+    ]
+} -> {
+    return in {
+        blueprint name = {
+            StyleSheet style = applied_style;
+        };
+        impl name {
+            fn render() -> HtmlElement {
+                return UI::compose(this.style, slot_name, render_fn);
+            }
+        }
+    };
+}
+// usage :
+component ActionCard using PrimaryButton {
+    header => || "Compiler Metrics",
+    body   => || "Zero-overhead AST expansion active",
+};
+
+// 22 : Reactive State Variable with Auto-Sync Hook on Mutation
+macro _reactive_state_ &state [var_name : ident] &[:] [T : type] &[=] [init_val : expr] &on_change [callback : expr] -> {
+    in {
+        var_name := StateCell<T>::new(init_val, callback);
+    }
+    return in {
+        var_name;
+    };
+}
+// usage :
+state click_count : int32 = 0 on_change (new_val) => {
+    ui.refresh("#counter-card", new_val);
+};
+
+// 23 : Scoped Critical Section / Mutex Guard (Pre/Post Scope Injection)
+macro _synchronized_ &sync [lock_obj : expr] [body : block] -> {
+    @compile {
+        if (!typeof(lock_obj).has_method("lock") || !typeof(lock_obj).has_method("unlock")) {
+            throw new Error("sync requires an object implementing 'lock' and 'unlock'");
+        }
+    }
+    in {
+        lock_obj.lock();
+    }
+    return in {
+        body;
+    };
+    in {
+        lock_obj.unlock();
+    }
+}
+// usage :
+sync shared_buffer_mutex {
+    shared_buffer.push(packet);
+}
+
+// 24 : Typed Event Bus Subscription & Dispatch (@bus)
+macro _event_bus_ @[bus : str] &on [event_name : str] &[->] [payload_type : type] [handler : block] -> {
+    @compile {
+        if (!typeof(bus).has_method("subscribe")) {
+            throw new Error("Target identifier is not a valid EventBus");
+        }
+    }
+    return in {
+        bus.subscribe(event_name, (raw_data : payload_type) => {
+            handler;
+        });
+    };
+}
+// usage :
+@events on "player_damaged" -> DamageEvent {
+    println("Player took damage: ", raw_data.amount);
+}
+
+// 25 : Declarative State Machine Transition Table
+macro _fsm_ &fsm [machine_name : ident] &[start] [initial_state : ident] {
+    ...[
+        [from_state : ident] &[--] [event : ident] &[->] [to_state : ident]
+    ]
+} -> {
+    @compile {
+        if (from_state.len == 0) {
+            throw new Error("FSM must define at least one transition rule");
+        }
+    }
+    return in {
+        machine_name := StateMachine::compile(initial_state, from_state, event, to_state);
+    };
+}
+// usage :
+fsm ConnectionFSM start Disconnected {
+    Disconnected -- Connect    -> Connecting,
+    Connecting   -- Handshake  -> Connected,
+    Connected    -- Disconnect -> Disconnected,
+};
+
+// 26 : Compile-Time Auto-Derive for Struct/Blueprint Serialization
+macro _derive_ &derive &[::] [trait_name : ident] &for [target_type : ident] -> {
+    @compile {
+        if (trait_name != "JsonSerialize" && trait_name != "DebugDisplay") {
+            throw new Error("Unsupported derive target");
+        }
+    }
+    return in {
+        impl target_type {
+            fn display() -> str {
+                return @compile::reflect_format(this);
+            }
+        }
+    };
+}
+// usage :
+derive :: DebugDisplay for DocumentPayload;

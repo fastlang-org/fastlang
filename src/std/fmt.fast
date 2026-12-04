@@ -64,10 +64,14 @@ public method numberfy = (s: char[]) -> number {
         throw new Error("Invalid number: string contains only sign");
     }
 
-    // Check Hex prefixes: 0x, 0X, #, #hex
+    // Check hexadecimal and binary prefixes: 0x/0X, 0b/0B, #, #hex
     bool is_hex = false;
+    bool is_binary = false;
     if (idx + 1 < s.len && s[idx] == '0' && (s[idx + 1] == 'x' || s[idx + 1] == 'X')) {
         is_hex = true;
+        idx = idx + 2;
+    } else if (idx + 1 < s.len && s[idx] == '0' && (s[idx + 1] == 'b' || s[idx + 1] == 'B')) {
+        is_binary = true;
         idx = idx + 2;
     } else if (s[idx] == '#') {
         is_hex = true;
@@ -97,6 +101,21 @@ public method numberfy = (s: char[]) -> number {
             hex_val = hex_val * 16.0 + digit;
         }
         return hex_val * sign;
+    }
+
+    if (is_binary) {
+        if (idx >= s.len) {
+            throw new Error("Invalid binary number in numberfy");
+        }
+        float64 binary_val = 0.0;
+        for (usize i = idx; i < s.len; i = i + 1) {
+            char c = s[i];
+            if (c != '0' && c != '1') {
+                throw new Error("Invalid binary character in numberfy");
+            }
+            binary_val = binary_val * 2.0 + ((c - '0') as int32) as float64;
+        }
+        return binary_val * sign;
     }
 
     // Decimal parsing with optional single dot '.'
@@ -133,4 +152,55 @@ public method numberfy = (s: char[]) -> number {
     }
 
     return (int_part + frac_part) * sign;
+}
+
+// Convert an integer to a string in base 2, 10, or 16.
+// A positive width pads with zeroes; binary and hexadecimal use 16-bit values.
+public fn stringify(value: int32, base: int32, width: int32) -> str {
+    if (base != 2 && base != 10 && base != 16) {
+        throw new Error("stringify supports bases 2, 10, and 16");
+    }
+
+    int32 normalized = value;
+    bool negative = false;
+    if (base == 2 || base == 16) {
+        if (normalized < 0) {
+            normalized = normalized + 65536;
+        }
+    } else if (normalized < 0) {
+        negative = true;
+        normalized = 0 - normalized;
+    }
+
+    char digits[] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'A', 'B', 'C', 'D', 'E', 'F'];
+    char buffer[] = new char[](32);
+    int32 count = 0;
+    if (normalized == 0) {
+        buffer[0] = '0';
+        count = 1;
+    } else {
+        while (normalized > 0) {
+            buffer[count] = digits[normalized % base];
+            normalized = normalized / base;
+            count = count + 1;
+        }
+    }
+
+    if (negative) {
+        buffer[count] = '-';
+        count = count + 1;
+    }
+
+    int32 output_len = count;
+    if (width > output_len) {
+        output_len = width;
+    }
+    char result[] = new char[](output_len);
+    for (int32 i = 0; i < output_len; i = i + 1) {
+        result[i] = '0';
+    }
+    for (int32 i = 0; i < count; i = i + 1) {
+        result[output_len - i - 1] = buffer[i];
+    }
+    return result;
 }

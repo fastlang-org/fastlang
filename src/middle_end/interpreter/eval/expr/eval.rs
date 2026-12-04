@@ -873,10 +873,9 @@ impl Interpreter {
                     }
                 }
                 if let Some((params, body)) = self
-                    .micros
+                    .macros
                     .get(&target_fn_name)
-                    .cloned()
-                    .or_else(|| self.macros.get(&target_fn_name).and_then(|ov| ov.first().cloned()))
+                    .and_then(|ov| ov.first().cloned())
                 {
                     let mut eval_args = Vec::new();
                     for a in args {
@@ -885,7 +884,6 @@ impl Interpreter {
                     let mut micro_interp = Interpreter {
                         env: InterpreterEnv::with_parent(self.env.clone()),
                         functions: self.functions.clone(),
-                        micros: self.micros.clone(),
                         macros: self.macros.clone(),
                         var_types: self.var_types.clone(),
                         current_env: self.current_env.clone(),
@@ -956,7 +954,6 @@ impl Interpreter {
                         let mut func_interp = Interpreter {
                             env: InterpreterEnv::with_parent(self.env.clone()),
                             functions: self.functions.clone(),
-                            micros: self.micros.clone(),
                             macros: self.macros.clone(),
                             var_types: self.var_types.clone(),
                             current_env: self.current_env.clone(),

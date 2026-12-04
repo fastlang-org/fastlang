@@ -76,11 +76,6 @@ pub(crate) fn type_to_cpp(t: &BaseType) -> String {
             params,
             ..
         }
-        | BaseType::Micro {
-            return_type,
-            params,
-            ..
-        }
         | BaseType::Lambda {
             return_type,
             params,
@@ -188,7 +183,9 @@ pub(crate) fn expr_uses_flag(expr: &Expr, flag: &Flag) -> bool {
     let flag_str = flag.as_str();
     match expr {
         Expr::Identifier(id) => Flag::from_str(id) == *flag || id == &flag_str,
-        Expr::PropertyAccess { property, .. } => Flag::from_str(property) == *flag || property == &flag_str,
+        Expr::PropertyAccess { property, .. } => {
+            Flag::from_str(property) == *flag || property == &flag_str
+        }
         Expr::BinaryOp { left, right, .. } => {
             expr_uses_flag(left, flag) || expr_uses_flag(right, flag)
         }

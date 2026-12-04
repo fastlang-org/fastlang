@@ -555,9 +555,9 @@ impl SemanticAnalyzer {
                         for arg in args {
                             self.visit_expression(arg)?;
                         }
-                        let ret_type = if let Some(start) = obj_type.find('<') {
-                            if let Some(end) = obj_type.rfind('>') {
-                                let inner = &obj_type[start + 1..end];
+                        let ret_type = if let Some(start) = normalized_type.find('<') {
+                            if let Some(end) = normalized_type.rfind('>') {
+                                let inner = &normalized_type[start + 1..end];
                                 let arg_types: Vec<BaseType> = inner.split(',').map(|s| BaseType::from_str(s.trim())).collect();
                                 let mut gen_map = std::collections::HashMap::new();
                                 let mut gen_names = Vec::new();
@@ -636,9 +636,9 @@ impl SemanticAnalyzer {
                         for arg in args {
                             self.visit_expression(arg)?;
                         }
-                        let ret_type = if let Some(start) = obj_type.find('<') {
-                            if let Some(end) = obj_type.rfind('>') {
-                                let inner = &obj_type[start + 1..end];
+                        let ret_type = if let Some(start) = normalized_type.find('<') {
+                            if let Some(end) = normalized_type.rfind('>') {
+                                let inner = &normalized_type[start + 1..end];
                                 let arg_types: Vec<BaseType> = inner.split(',').map(|s| BaseType::from_str(s.trim())).collect();
                                 let mut gen_map = std::collections::HashMap::new();
                                 let mut gen_names = Vec::new();
