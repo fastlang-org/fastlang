@@ -513,90 +513,90 @@ impl Parser {
         // Set visibility to Public
         match &mut stmt {
             Decl::FnDecl {
-                ref mut visibility, ..
+                visibility, ..
             } => {
                 *visibility = Visibility::Public;
             }
             Decl::BlockDecl {
-                ref mut visibility, ..
+                visibility, ..
             } => {
                 *visibility = Visibility::Public;
             }
             Decl::ClassDecl {
-                ref mut visibility, ..
+                visibility, ..
             } => {
                 *visibility = Visibility::Public;
             }
             Decl::StructDecl {
-                ref mut visibility, ..
+                visibility, ..
             } => {
                 *visibility = Visibility::Public;
             }
             Decl::BlueprintDecl {
-                ref mut visibility, ..
+                visibility, ..
             } => {
                 *visibility = Visibility::Public;
             }
             Decl::EnumDecl {
-                ref mut visibility, ..
+                visibility, ..
             } => {
                 *visibility = Visibility::Public;
             }
             Decl::MacroDecl {
-                ref mut visibility, ..
+                visibility, ..
             } => {
                 *visibility = Visibility::Public;
             }
             Decl::NamespaceDecl {
-                ref mut visibility, ..
+                visibility, ..
             } => {
                 *visibility = Visibility::Public;
             }
             Decl::MachineDecl {
-                ref mut visibility, ..
+                visibility, ..
             } => {
                 *visibility = Visibility::Public;
             }
             Decl::DefineDecl {
-                ref mut visibility, ..
+                visibility, ..
             } => {
                 *visibility = Visibility::Public;
             }
-            Decl::CompileDecl { ref mut decls, .. } => {
+            Decl::CompileDecl { decls, .. } => {
                 for d in decls {
                     match d {
                         Decl::FnDecl {
-                            ref mut visibility, ..
+                            visibility, ..
                         }
                         | Decl::BlockDecl {
-                            ref mut visibility, ..
+                            visibility, ..
                         }
                         | Decl::ClassDecl {
-                            ref mut visibility, ..
+                            visibility, ..
                         }
                         | Decl::StructDecl {
-                            ref mut visibility, ..
+                            visibility, ..
                         }
                         | Decl::BlueprintDecl {
-                            ref mut visibility, ..
+                            visibility, ..
                         }
                         | Decl::EnumDecl {
-                            ref mut visibility, ..
+                            visibility, ..
                         }
                         | Decl::MacroDecl {
-                            ref mut visibility, ..
+                            visibility, ..
                         }
                         | Decl::MachineDecl {
-                            ref mut visibility, ..
+                            visibility, ..
                         }
                         | Decl::DefineDecl {
-                            ref mut visibility, ..
+                            visibility, ..
                         }
                         | Decl::VarDecl {
-                            ref mut visibility, ..
+                            visibility, ..
                         }
                         | Decl::DestructureDecl {
-                            ref mut visibility, ..
+                            visibility, ..
                         } => {
                             *visibility = Visibility::Public;
                         }
@@ -605,23 +605,23 @@ impl Parser {
                 }
             }
             Decl::VarDecl {
-                ref mut visibility, ..
+                visibility, ..
             } => {
                 *visibility = Visibility::Public;
             }
             Decl::ImplDecl { .. } => {}
             Decl::DestructureDecl {
-                ref mut visibility, ..
+                visibility, ..
             } => {
                 *visibility = Visibility::Public;
             }
             Decl::ArrayDecl {
-                ref mut visibility, ..
+                visibility, ..
             } => {
                 *visibility = Visibility::Public;
             }
             Decl::ObjectDecl {
-                ref mut visibility, ..
+                visibility, ..
             } => {
                 *visibility = Visibility::Public;
             }

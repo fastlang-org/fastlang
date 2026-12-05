@@ -711,13 +711,13 @@ impl ProjectLoader {
                             Stmt::UsingStmt(_) => top_stmts.push(s),
                             Stmt::Declaration(mut d) => {
                                 match &mut d {
-                                    Decl::FnDecl { ref mut visibility, .. }
-                                    | Decl::BlueprintDecl { ref mut visibility, .. }
-                                    | Decl::ClassDecl { ref mut visibility, .. }
-                                    | Decl::StructDecl { ref mut visibility, .. }
-                                    | Decl::EnumDecl { ref mut visibility, .. }
-                                    | Decl::MachineDecl { ref mut visibility, .. }
-                                    | Decl::MacroDecl { ref mut visibility, .. } => {
+                                    Decl::FnDecl { visibility, .. }
+                                    | Decl::BlueprintDecl { visibility, .. }
+                                    | Decl::ClassDecl { visibility, .. }
+                                    | Decl::StructDecl { visibility, .. }
+                                    | Decl::EnumDecl { visibility, .. }
+                                    | Decl::MachineDecl { visibility, .. }
+                                    | Decl::MacroDecl { visibility, .. } => {
                                         *visibility = Visibility::Public;
                                     }
                                     _ => {}

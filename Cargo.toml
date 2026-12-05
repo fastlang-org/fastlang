@@ -1,7 +1,7 @@
 [package]
 name = "fast_lang"
-version = "0.1.6-a5nsnf"
-edition = "2021"
+version = "0.1.6-a6nf"
+edition = "2024"
 
 [dependencies]
 colored = "2.1"

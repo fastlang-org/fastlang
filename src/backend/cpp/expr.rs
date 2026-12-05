@@ -116,9 +116,9 @@ impl CodeGenerator {
                 let mut struct_code = "([]() { struct __Anon {\n".to_string();
                 let old_indent = self.indent_level;
                 self.indent_level += 1;
-                let captured = self.capture_output(|gen| {
+                let captured = self.capture_output(|r#gen| {
                     for s in stmts {
-                        gen.visit_statement(s);
+                        r#gen.visit_statement(s);
                     }
                 });
                 self.indent_level = old_indent;
@@ -713,7 +713,7 @@ impl CodeGenerator {
                                 );
                                 let old_indent = self.indent_level;
                                 self.indent_level += 1;
-                                let captured = self.capture_output(|gen| {
+                                let captured = self.capture_output(|r#gen| {
                                     for s in stmts {
                                         match s {
                                             Stmt::Declaration(Decl::VarDecl {
@@ -722,7 +722,7 @@ impl CodeGenerator {
                                                 assign_op,
                                                 ..
                                             }) => {
-                                                let v = gen.visit_expression(value);
+                                                let v = r#gen.visit_expression(value);
                                                 if !matches!(value, Expr::Default(None))
                                                     && v != "{}"
                                                 {
@@ -731,19 +731,19 @@ impl CodeGenerator {
                                                     } else {
                                                         assign_op.as_str()
                                                     };
-                                                    gen.emit(&format!(
+                                                    r#gen.emit(&format!(
                                                         "__payload.{} {} {};",
                                                         name, op, v
                                                     ));
                                                 }
                                             }
                                             Stmt::ReassignStmt { target, value, op } => {
-                                                let t = gen.visit_expression(target);
-                                                let v = gen.visit_expression(value);
-                                                gen.emit(&format!("__payload.{} {} {};", t, op, v));
+                                                let t = r#gen.visit_expression(target);
+                                                let v = r#gen.visit_expression(value);
+                                                r#gen.emit(&format!("__payload.{} {} {};", t, op, v));
                                             }
                                             _ => {
-                                                gen.visit_statement(s);
+                                                r#gen.visit_statement(s);
                                             }
                                         }
                                     }
@@ -771,7 +771,7 @@ impl CodeGenerator {
                         let mut struct_code = format!("([&]() {{\n    {} __obj;\n", target_code);
                         let old_indent = self.indent_level;
                         self.indent_level += 1;
-                        let captured = self.capture_output(|gen| {
+                        let captured = self.capture_output(|r#gen| {
                             for s in stmts {
                                 match s {
                                     Stmt::Declaration(Decl::VarDecl {
@@ -780,23 +780,23 @@ impl CodeGenerator {
                                         assign_op,
                                         ..
                                     }) => {
-                                        let v = gen.visit_expression(value);
+                                        let v = r#gen.visit_expression(value);
                                         if !matches!(value, Expr::Default(None)) && v != "{}" {
                                             let op = if assign_op.is_empty() {
                                                 "="
                                             } else {
                                                 assign_op.as_str()
                                             };
-                                            gen.emit(&format!("__obj.{} {} {};", name, op, v));
+                                            r#gen.emit(&format!("__obj.{} {} {};", name, op, v));
                                         }
                                     }
                                     Stmt::ReassignStmt { target, value, op } => {
-                                        let t = gen.visit_expression(target);
-                                        let v = gen.visit_expression(value);
-                                        gen.emit(&format!("__obj.{} {} {};", t, op, v));
+                                        let t = r#gen.visit_expression(target);
+                                        let v = r#gen.visit_expression(value);
+                                        r#gen.emit(&format!("__obj.{} {} {};", t, op, v));
                                     }
                                     _ => {
-                                        gen.visit_statement(s);
+                                        r#gen.visit_statement(s);
                                     }
                                 }
                             }
@@ -985,9 +985,9 @@ impl CodeGenerator {
 
                 let old_indent = self.indent_level;
                 self.indent_level += 1;
-                let captured = self.capture_output(|gen| {
+                let captured = self.capture_output(|r#gen| {
                     for s in body {
-                        gen.visit_statement(s);
+                        r#gen.visit_statement(s);
                     }
                 });
                 self.indent_level = old_indent;

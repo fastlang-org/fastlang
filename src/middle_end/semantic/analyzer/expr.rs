@@ -1393,7 +1393,7 @@ impl SemanticAnalyzer {
                         return Ok("void".to_string());
                     }
                 } else if let Expr::IndexAccess { object, indices } = &**callee {
-                    if let Expr::Identifier(ref name) = &**object {
+                    if let Expr::Identifier(name) = &**object {
                         if let Some(meta) = self.global_metadata.get(name) {
                             if matches!(meta.ty, BaseType::Enum { .. }) {
                                 for arg in args {
@@ -1606,7 +1606,7 @@ impl SemanticAnalyzer {
 
                 let obj_type = self.visit_expression(object)?;
 
-                if let Expr::Identifier(ref name) = &**object {
+                if let Expr::Identifier(name) = &**object {
                     if let Some(meta) = self.global_metadata.get(name) {
                         if matches!(meta.ty, BaseType::Enum { .. }) {
                             if indices.len() != 1 {

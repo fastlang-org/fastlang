@@ -759,7 +759,7 @@ impl Interpreter {
                         Expr::PropertyAccess { property, .. } => {
                             matches!(property.as_str(), "select" | "insert" | "get_content")
                         }
-                        Expr::Identifier(ref fn_name) => {
+                        Expr::Identifier(fn_name) => {
                             matches!(fn_name.as_str(), "create_ident")
                                 || fn_name.starts_with("@compile::")
                         }

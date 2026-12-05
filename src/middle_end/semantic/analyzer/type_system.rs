@@ -368,19 +368,19 @@ impl SemanticAnalyzer {
         ) {
             return true;
         }
-        if matches!((expected, actual), (BaseType::Str, BaseType::Array { ref base_type, .. }) if **base_type == BaseType::Char || matches!(**base_type, BaseType::GenericParam(_)) || self.is_generic_type(&base_type.as_str()) || self.scope.in_generic_template)
+        if matches!((expected, actual), (BaseType::Str, BaseType::Array { base_type, .. }) if **base_type == BaseType::Char || matches!(**base_type, BaseType::GenericParam(_)) || self.is_generic_type(&base_type.as_str()) || self.scope.in_generic_template)
         {
             return true;
         }
-        if matches!((expected, actual), (BaseType::Array { ref base_type, .. }, BaseType::Str) if **base_type == BaseType::Char || matches!(**base_type, BaseType::GenericParam(_)) || self.is_generic_type(&base_type.as_str()) || self.scope.in_generic_template)
+        if matches!((expected, actual), (BaseType::Array { base_type, .. }, BaseType::Str) if **base_type == BaseType::Char || matches!(**base_type, BaseType::GenericParam(_)) || self.is_generic_type(&base_type.as_str()) || self.scope.in_generic_template)
         {
             return true;
         }
-        if matches!((expected, actual), (BaseType::UStr, BaseType::Array { ref base_type, .. }) if **base_type == BaseType::UChar || matches!(**base_type, BaseType::GenericParam(_)) || self.is_generic_type(&base_type.as_str()) || self.scope.in_generic_template)
+        if matches!((expected, actual), (BaseType::UStr, BaseType::Array { base_type, .. }) if **base_type == BaseType::UChar || matches!(**base_type, BaseType::GenericParam(_)) || self.is_generic_type(&base_type.as_str()) || self.scope.in_generic_template)
         {
             return true;
         }
-        if matches!((expected, actual), (BaseType::Array { ref base_type, .. }, BaseType::UStr) if **base_type == BaseType::UChar || matches!(**base_type, BaseType::GenericParam(_)) || self.is_generic_type(&base_type.as_str()) || self.scope.in_generic_template)
+        if matches!((expected, actual), (BaseType::Array { base_type, .. }, BaseType::UStr) if **base_type == BaseType::UChar || matches!(**base_type, BaseType::GenericParam(_)) || self.is_generic_type(&base_type.as_str()) || self.scope.in_generic_template)
         {
             return true;
         }

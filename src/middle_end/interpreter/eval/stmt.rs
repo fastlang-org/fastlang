@@ -361,7 +361,7 @@ impl Interpreter {
                     {
                         for c in cases {
                             if let Stmt::CaseStmt { option, body, .. } = c {
-                                if matches!(option, Expr::Identifier(ref id) if id == "void") {
+                                if matches!(option, Expr::Identifier(id) if id == "void") {
                                     raw_branches.push((None, body.clone()));
                                 } else {
                                     let cond = Expr::BinaryOp {
@@ -1053,7 +1053,7 @@ impl Interpreter {
                     || ty_name.starts_with("type<")
                     || type_node.as_str() == "type"
                 {
-                    if let Expr::LiteralString(ref s) = value {
+                    if let &mut Expr::LiteralString(ref s) = value {
                         if s.starts_with("type<") {
                             self.env.define(name.clone(), value.clone());
                         }

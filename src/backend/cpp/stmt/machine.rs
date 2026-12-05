@@ -282,7 +282,7 @@ impl CodeGenerator {
                         self.emit(&format!("case {}:", state_id));
                         self.emit(&format!("{}: {{", clean));
                         self.indent_level += 1;
-                        if let Some(ref expr) = max_runs {
+                        if let Some(expr) = max_runs {
                             let limit_code = self.visit_expression(expr);
                             self.emit(&format!("if (++this->__run_count_{} > {}) {{", clean, limit_code));
                             self.indent_level += 1;

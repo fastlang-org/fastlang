@@ -8,7 +8,7 @@ impl SemanticAnalyzer {
         definition: &BlueprintDef,
         share_directive: &Option<crate::frontend::parser::ast::BlueprintShareDirective>,
     ) -> Result<(), String> {
-        if let Some(ref sd) = share_directive {
+        if let Some(sd) = share_directive {
             let is_self_shareable = self
                 .current_env
                 .borrow()
