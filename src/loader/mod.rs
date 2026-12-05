@@ -49,6 +49,12 @@ pub fn get_std_dirs() -> Vec<PathBuf> {
             dirs.push(p);
         }
     }
+    for installed in ["/usr/share/fastlang/std", "/usr/local/share/fastlang/std"] {
+        let path = PathBuf::from(installed);
+        if path.exists() && !dirs.contains(&path) {
+            dirs.push(path);
+        }
+    }
     if let Ok(exe) = std::env::current_exe() {
         let mut curr = exe.clone();
         for _ in 0..5 {

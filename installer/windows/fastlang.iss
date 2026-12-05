@@ -1,5 +1,5 @@
 #ifndef AppVersion
-  #define AppVersion "0.1.6-a6nf"
+  #define AppVersion "0.1.6-a8nf"
 #endif
 
 [Setup]
@@ -377,8 +377,12 @@ end;
 procedure InitializeUserConfig;
 var
   ConfigPath: String;
+  UserProfile: String;
 begin
-  ConfigPath := ExpandConstant('{userprofile}\.fast\config.toml');
+  UserProfile := GetEnv('USERPROFILE');
+  if UserProfile = '' then
+    RaiseException('Could not determine the current user profile directory.');
+  ConfigPath := UserProfile + '\.fast\config.toml';
   if FileExists(ConfigPath) then
     Exit;
   if not ForceDirectories(ExtractFileDir(ConfigPath)) then
@@ -457,6 +461,7 @@ var
   CompilerInstalled: Boolean;
   RustMissing: Boolean;
   RustupPath: String;
+  UserProfile: String;
   ResultCode: Integer;
 begin
   if CurStep = ssPostInstall then
@@ -497,7 +502,11 @@ begin
       begin
         RustupPath := SearchOnPath('rustup.exe');
         if RustupPath = '' then
-          RustupPath := ExpandConstant('{userprofile}\.cargo\bin\rustup.exe');
+        begin
+          UserProfile := GetEnv('USERPROFILE');
+          if UserProfile <> '' then
+            RustupPath := UserProfile + '\.cargo\bin\rustup.exe';
+        end;
         if FileExists(RustupPath) then
         begin
           if not Exec(RustupPath, 'toolchain install stable', '', SW_HIDE,

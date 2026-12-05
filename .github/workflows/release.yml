@@ -20,6 +20,8 @@ jobs:
         run: cargo build --release
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
+      - name: Check installer script paths and config preservation
+        run: python installer\scripts\check_windows_installer.py
       - name: Build Windows setup wizard
         shell: pwsh
         run: |
@@ -64,19 +66,54 @@ jobs:
           path: installer/dist/FastLang-Setup-*-win64.exe
           if-no-files-found: error
 
-  linux-packages:
+  linux-cli-packages:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - name: Fetch ignored SQLite source if needed
         run: python installer/scripts/fetch_sqlite.py
-      - name: Install GUI and package build dependencies
+      - name: Install RPM package builder
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends rpm
+      - name: Build compiler
+        run: cargo build --release
+      - name: Package headless CLI
+        run: bash installer/scripts/package_linux.sh "${GITHUB_REF_NAME#v}"
+      - name: Verify CLI packages are headless and install the Debian package
+        run: |
+          deb="$(find installer/dist -maxdepth 1 -name 'FastLang-Setup-*-linux-x64.deb' -print -quit)"
+          rpm="$(find installer/dist -maxdepth 1 -name 'FastLang-Setup-*-linux-x64.rpm' -print -quit)"
+          deb_dependencies="$(dpkg-deb --field "$deb" Depends)"
+          rpm_dependencies="$(rpm -qp --requires "$rpm")"
+          if grep -Eiq 'libx11|libxkbcommon|libwayland|libxcb|libxcursor|libxi|libxrandr|libxinerama' <<< "$deb_dependencies $rpm_dependencies"; then
+            echo "Headless CLI package unexpectedly depends on GUI libraries: $deb_dependencies $rpm_dependencies" >&2
+            exit 1
+          fi
+          sudo apt-get install --yes "./$deb"
+          fast --help
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-cli-packages
+          path: |
+            installer/dist/FastLang-Setup-*-linux-x64.deb
+            installer/dist/FastLang-Setup-*-linux-x64.rpm
+          if-no-files-found: error
+
+  linux-portable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Fetch ignored SQLite source if needed
+        run: python installer/scripts/fetch_sqlite.py
+      - name: Install optional GUI build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            build-essential pkg-config libx11-dev libxkbcommon-dev rpm
-      - name: Build compiler
+            build-essential pkg-config libx11-dev libxkbcommon-dev
+      - name: Build compiler for portable bundle
         run: cargo build --release
       - name: Check and test Linux GUI installer
         run: |
@@ -84,17 +121,17 @@ jobs:
           cargo test --manifest-path installer/gui/Cargo.toml
       - name: Build Linux GUI installer
         run: cargo build --release --manifest-path installer/gui/Cargo.toml --bin fastlang-setup-linux-x64
-      - name: Package Linux installers
-        run: bash installer/scripts/package_linux.sh "${GITHUB_REF_NAME#v}"
+      - name: Package portable Linux bundle
+        run: bash installer/scripts/package_portable_linux.sh "${GITHUB_REF_NAME#v}"
       - uses: actions/upload-artifact@v4
         with:
-          name: linux-installers
-          path: installer/dist/FastLang-Setup-*
+          name: linux-portable
+          path: installer/dist/FastLang-Setup-*-portable-linux-x64.tar.gz
           if-no-files-found: error
 
   publish:
     runs-on: ubuntu-latest
-    needs: [windows-installer, linux-packages]
+    needs: [windows-installer, linux-cli-packages, linux-portable]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4

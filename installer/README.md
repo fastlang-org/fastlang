@@ -27,10 +27,22 @@ The setup executable is written to `installer/dist/FastLang-Setup-<version>-win6
 
 ## Linux
 
-Build the root compiler first, then check, test, and build the standalone GUI crate on Linux:
+### Headless CLI packages
+
+The CLI and its `.deb`/`.rpm` packages have no GUI build or runtime dependencies:
 
 ```sh
 cargo build --release
+bash installer/scripts/package_linux.sh 0.1.6-a8nf
+```
+
+The packages install `fast` and `std/` into system paths; install the Debian package with `sudo apt install ./installer/dist/FastLang-Setup-<version>-linux-x64.deb`. The compiler discovers the bundled standard library at `/usr/share/fastlang/std`.
+
+### Optional GUI portable bundle
+
+Only this standalone `egui` installer needs GUI development libraries. Check, test, and build it separately on Linux:
+
+```sh
 cargo check --manifest-path installer/gui/Cargo.toml --bin fastlang-setup-linux-x64
 cargo test --manifest-path installer/gui/Cargo.toml
 cargo build --release --manifest-path installer/gui/Cargo.toml --bin fastlang-setup-linux-x64
@@ -38,13 +50,13 @@ cargo build --release --manifest-path installer/gui/Cargo.toml --bin fastlang-se
 
 The Linux binary embeds the compiler and standard library and is produced at `installer/gui/target/release/fastlang-setup-linux-x64`. The wizard installs to `~/.local/share/fastlang` by default, optionally adds `~/.local/bin` to the user's shell PATH, and can initialize `~/.fast/config.toml`. It supports `g++`, `clang++`, `cl.exe`, or a custom compiler command/path, which can be entered or browsed to; optional dependency installation uses `apt-get`, `dnf`, or `pacman` and never blocks the installer when unavailable.
 
-To package Linux release artifacts after building both binaries, install `rpm` and run:
+Install the `rpm` package builder and create the portable archive:
 
 ```sh
-bash installer/scripts/package_linux.sh 0.1.6-a6nf
+bash installer/scripts/package_portable_linux.sh 0.1.6-a8nf
 ```
 
-This writes `FastLang-Setup-<version>-linux-x64.deb`, `FastLang-Setup-<version>-linux-x64.rpm`, and `FastLang-Setup-<version>-portable-linux-x64.tar.gz` into `installer/dist/`. The portable archive contains `fast`, the GUI installer, `std/`, `clib/`, and `lib/`.
+The portable archive contains `fast`, the GUI installer, `std/`, `clib/`, and `lib/`.
 
 ## Configuration safety
 
