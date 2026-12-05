@@ -54,16 +54,22 @@ macro double_val = (val: int32) -> int32 {
 };
 
 macro decrement_val = (i: mutRef<int32>) -> {
-    i -= 1;
+    return in {
+        i -= 1;
+    }
 };
 
 macro break_it = () -> {
-    break;
+    return in {
+        break;
+    }
 };
 
 macro multi_stmt_micro = (count: mutRef<int32>) -> {
-    count += 10;
-    count += 5;
+    return in {
+        count += 10;
+        count += 5;
+    }
 };
 
 fn test_methods_and_micros() -> void {

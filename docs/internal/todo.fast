@@ -3380,7 +3380,7 @@ set exit *[int32] -> void; // exit(69) , exit{69} , exit[69] , exit<69> or exit 
 // alpha updates : new features and some fixes for beta updates
 // stable updates (release) : some fixes , stablization , enhancements for last updates (g , b, a) and needed sacandary things for compiler and the lang (ex : installer , website (docs) , etc..)
 // for identfing the stablity of the updates if it unstable , we will add (ns) if it not stable or (nf) if it not finished or (nsnf) if it not stable and not finished
-// so for the coming update (this) will be v0.1.16a3nf
+// so for the coming update (this) will be v0.1.6a3nf
 // undefined :
 // as we said any var with undefined value is not defined 
 // so if you have a code like this what will happen ?
@@ -3510,3 +3510,28 @@ macro _map_<K,V> [map : ident]{
         })
     }
 }
+/*
+        HashMap<char*, int32_t> scores = HashMap<char*, int32_t>();
+        fastlang_array_map_indexed(fastlang_array_create<std::decay_t<decltype(fastlang_string_create_from_ptr("alice"))>>({fastlang_string_create_from_ptr("alice"), fastlang_string_create_from_ptr("bob"), fastlang_string_create_from_ptr("carol")}), ([&](auto k, auto i) {
+            return scores.insert(k, fastlang_array_create<std::decay_t<decltype(90)>>({90, 85, 95})[i]);
+        }));
+*/
+// we will allow to "return in" in a loop
+// so to make the loop run at compile time and make the code cleaner and faster
+macro _map_<K,V> [map : ident]{
+    ...[
+        [key  : K]&[:][val: V]
+    ]
+} -> {
+     int i = 0;
+     for k in key {
+        return in {
+            map.insert(k , val[i]);
+        }
+        i++;
+     }
+}
+//! there is a bug or we need to enhance something
+// in the implementation of the array.map() we was not able to override :
+//map(lambda<k->void>) is treated as map(lambda<k,i->void>) and we need to fix that
+// we need to make sure avery fn with a different arguments will be treated as a different fn and not as the same type "general" 

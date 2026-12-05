@@ -417,6 +417,12 @@ impl Interpreter {
             let arg_ty = self.get_expr_type(arg);
             let mapped = if param_ty != "unknown"
                 && param_ty != "void"
+                && param_ty != "expr"
+                && param_ty != "auto"
+                && param_ty != "ident"
+                && !matches!(p.type_node, BaseType::GenericParam(_))
+                && !param_ty.starts_with("block")
+                && !param_ty.starts_with("object")
                 && arg_ty != "unknown"
                 && param_ty != arg_ty
             {
@@ -430,6 +436,104 @@ impl Interpreter {
             map.insert(p.name.clone(), mapped);
         }
         map
+    }
+
+    /// If `e` is a macro call (explicit `Expr::MacroCall` or a `Call` that
+    /// resolves to a registered macro), execute the macro body at compile time
+    /// and return the statements it injects into the caller. Returns `None`
+    /// when `e` is not a macro call.
+    fn try_expand_macro_call(&mut self, e: &Expr) -> Result<Option<Vec<Stmt>>, String> {
+        let call_info = match e {
+            Expr::MacroCall { callee, args } => {
+                let m_name = match &**callee {
+                    Expr::Identifier(id) => Some(id.clone()),
+                    Expr::NamespaceAccess {
+                        namespace,
+                        property,
+                    } => {
+                        if let Expr::Identifier(p) = &**property {
+                            Some(format!("{}::{}", namespace, p))
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                m_name.map(|name| (name, args.clone()))
+            }
+            Expr::Call { callee, args, .. } => {
+                let m_name = match &**callee {
+                    Expr::Identifier(id) => Some(id.clone()),
+                    Expr::NamespaceAccess {
+                        namespace,
+                        property,
+                    } => {
+                        if let Expr::Identifier(p) = &**property {
+                            Some(format!("{}::{}", namespace, p))
+                        } else {
+                            None
+                        }
+                    }
+                    _ => None,
+                };
+                m_name.map(|name| (name, args.clone()))
+            }
+            _ => None,
+        };
+
+        let inline_info = if let Some((ref name, ref call_args)) = call_info {
+            let candidates = vec![
+                name.clone(),
+                name.trim_start_matches('$').to_string(),
+                format!("${}", name),
+                name.split("::").last().unwrap_or(name).to_string(),
+                name.split("::")
+                    .last()
+                    .unwrap_or(name)
+                    .trim_start_matches('$')
+                    .to_string(),
+            ];
+            let mut found = None;
+            for cand in &candidates {
+                let resolved = self
+                    .macro_aliases
+                    .get(cand)
+                    .map(String::as_str)
+                    .unwrap_or(cand);
+                if let Some(overloads) = self.macros.get(resolved) {
+                    if let Some((params, body)) = overloads
+                        .iter()
+                        .find(|(p, _)| p.len() == call_args.len())
+                        .or_else(|| overloads.first())
+                    {
+                        found = Some((params.clone(), call_args.clone(), body.clone()));
+                        break;
+                    }
+                }
+            }
+            found
+        } else {
+            None
+        };
+
+        if let Some((params, mut call_args, body)) = inline_info {
+            for a in call_args.iter_mut() {
+                self.fold_expr(a)?;
+            }
+            let param_map = self.build_micro_param_map(&params, &call_args);
+            let substituted_body: Vec<Stmt> = body
+                .iter()
+                .map(|s| substitute_stmt(s, &param_map))
+                .collect();
+            // Execute the macro body at compile time. Only
+            // `in { ... }` / `return in { ... }` blocks inject
+            // statements into the caller; everything else is
+            // evaluated purely at compile time.
+            let mut emitted = self.exec_macro_body(&substituted_body)?;
+            self.evaluate_ast(&mut emitted)?;
+            return Ok(Some(emitted));
+        }
+        Ok(None)
     }
 
     pub fn evaluate_ast(&mut self, stmts: &mut Vec<Stmt>) -> Result<(), String> {
@@ -470,7 +574,11 @@ impl Interpreter {
                 }
                 Stmt::Declaration(decl) => {
                     if let Decl::MacroDecl {
-                        name, params, body, ..
+                        name,
+                        params,
+                        pattern,
+                        body,
+                        ..
                     } = decl
                     {
                         let clean_m = name.trim_start_matches('$');
@@ -483,6 +591,13 @@ impl Interpreter {
                                 .entry(clean_m.to_string())
                                 .or_default()
                                 .push((params.clone(), body.clone()));
+                        }
+                        for item in pattern {
+                            if let MacroPatternItem::Keyword(MacroKeyword::Custom(kw)) = item {
+                                self.macro_aliases
+                                    .entry(kw.clone())
+                                    .or_insert_with(|| name.clone());
+                            }
                         }
                         // Macros are pure compile-time AST inlined templates.
                         // Strip their declaration from the AST so C++ codegen never generates code for them!
@@ -536,6 +651,21 @@ impl Interpreter {
                 }
                 Stmt::ReturnStmt(opt_expr) => {
                     if let Some(e) = opt_expr {
+                        // A macro call in tail position (implicit `return` of
+                        // the last expression) must still be expanded. If the
+                        // macro produces a single expression (e.g. `_ffi_scope_`
+                        // yielding a `Document`), keep it as the return value;
+                        // otherwise splice the emitted statements.
+                        if let Some(emitted) = self.try_expand_macro_call(e)? {
+                            if emitted.len() == 1 {
+                                if let Stmt::ExpressionStmt(inner_e) = &emitted[0] {
+                                    new_stmts.push(Stmt::ReturnStmt(Some(inner_e.clone())));
+                                    continue;
+                                }
+                            }
+                            new_stmts.extend(emitted);
+                            continue;
+                        }
                         self.fold_expr(e)?;
                     }
                     new_stmts.push(stmt);
@@ -766,100 +896,8 @@ impl Interpreter {
                     new_stmts.push(stmt);
                 }
                 Stmt::CallStmt(e) | Stmt::ExpressionStmt(e) => {
-                    let call_info = match e {
-                        Expr::MacroCall { callee, args } => {
-                            let m_name = match &**callee {
-                                Expr::Identifier(id) => Some(id.clone()),
-                                Expr::NamespaceAccess {
-                                    namespace,
-                                    property,
-                                } => {
-                                    if let Expr::Identifier(p) = &**property {
-                                        Some(format!("{}::{}", namespace, p))
-                                    } else {
-                                        None
-                                    }
-                                }
-                                _ => None,
-                            };
-                            m_name.map(|name| (name, args.clone()))
-                        }
-                        Expr::Call { callee, args, .. } => {
-                            let m_name = match &**callee {
-                                Expr::Identifier(id) => Some(id.clone()),
-                                Expr::NamespaceAccess {
-                                    namespace,
-                                    property,
-                                } => {
-                                    if let Expr::Identifier(p) = &**property {
-                                        Some(format!("{}::{}", namespace, p))
-                                    } else {
-                                        None
-                                    }
-                                }
-                                _ => None,
-                            };
-                            m_name.map(|name| (name, args.clone()))
-                        }
-                        _ => None,
-                    };
-
-                    let inline_info = if let Some((ref name, ref call_args)) = call_info {
-                        let candidates = vec![
-                            name.clone(),
-                            name.trim_start_matches('$').to_string(),
-                            format!("${}", name),
-                            name.split("::").last().unwrap_or(name).to_string(),
-                            name.split("::")
-                                .last()
-                                .unwrap_or(name)
-                                .trim_start_matches('$')
-                                .to_string(),
-                        ];
-                        let mut found = None;
-                        for cand in &candidates {
-                            if let Some(overloads) = self.macros.get(cand) {
-                                if let Some((params, body)) = overloads
-                                    .iter()
-                                    .find(|(p, _)| p.len() == call_args.len())
-                                    .or_else(|| overloads.first())
-                                {
-                                    found = Some((params.clone(), call_args.clone(), body.clone()));
-                                    break;
-                                }
-                            }
-                        }
-                        found
-                    } else {
-                        None
-                    };
-
-                    if let Some((params, mut call_args, body)) = inline_info {
-                        for a in call_args.iter_mut() {
-                            self.fold_expr(a)?;
-                        }
-                        let param_map = self.build_micro_param_map(&params, &call_args);
-                        let mut expanded = Vec::new();
-                        for s in &body {
-                            if let Stmt::ReturnStmt(Some(Expr::BlockExpr {
-                                statements,
-                                final_expr,
-                            })) = s
-                            {
-                                for st in statements {
-                                    expanded.push(substitute_stmt(st, &param_map));
-                                }
-                                if let Some(fe) = final_expr {
-                                    expanded.push(Stmt::ExpressionStmt(substitute_expr(
-                                        fe, &param_map,
-                                    )));
-                                }
-                            } else {
-                                expanded.push(substitute_stmt(s, &param_map));
-                            }
-                        }
-                        self.evaluate_ast(&mut expanded)?;
-                        new_stmts.extend(expanded);
+                    if let Some(emitted) = self.try_expand_macro_call(e)? {
+                        new_stmts.extend(emitted);
                         continue;
                     }
 
@@ -1212,6 +1250,7 @@ impl Interpreter {
                         Decl::MacroDecl {
                             name: m_name,
                             params,
+                            pattern,
                             body,
                             ..
                         } => {
@@ -1232,6 +1271,13 @@ impl Interpreter {
                                 .entry(clean_m.to_string())
                                 .or_default()
                                 .push((params.clone(), body.clone()));
+                            for item in pattern {
+                                if let MacroPatternItem::Keyword(MacroKeyword::Custom(kw)) = item {
+                                    self.macro_aliases
+                                        .entry(kw.clone())
+                                        .or_insert_with(|| m_name.clone());
+                                }
+                            }
                         }
                         _ => {}
                     }
@@ -1260,6 +1306,7 @@ impl Interpreter {
                         Decl::MacroDecl {
                             name: m_name,
                             params,
+                            pattern,
                             body,
                             ..
                         } => {
@@ -1280,6 +1327,13 @@ impl Interpreter {
                                 .entry(clean_m.to_string())
                                 .or_default()
                                 .push((params.clone(), body.clone()));
+                            for item in pattern {
+                                if let MacroPatternItem::Keyword(MacroKeyword::Custom(kw)) = item {
+                                    self.macro_aliases
+                                        .entry(kw.clone())
+                                        .or_insert_with(|| m_name.clone());
+                                }
+                            }
                         }
                         _ => {}
                     }

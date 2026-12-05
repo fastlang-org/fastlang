@@ -348,31 +348,64 @@ impl SemanticAnalyzer {
                 let mut resolved_macro_name = String::new();
 
                 for cand in &macro_name_candidates {
-                    if let Some(overloads) = self.macro_overloads.get(cand) {
-                        if !overloads.is_empty() {
-                            resolved_overloads = overloads.clone();
-                            resolved_macro_name = cand.clone();
-                            break;
+                    let resolved = self
+                        .macro_aliases
+                        .get(cand)
+                        .map(String::as_str)
+                        .unwrap_or(cand);
+                    let lookup_keys = [cand.as_str(), resolved];
+                    for key in &lookup_keys {
+                        if let Some(overloads) = self.macro_overloads.get(*key) {
+                            if !overloads.is_empty() {
+                                resolved_overloads = overloads.clone();
+                                resolved_macro_name = key.to_string();
+                                break;
+                            }
+                        }
+                        if let Some(info) = self.current_env.borrow().lookup(*key) {
+                            if let SymbolKind::Macro {
+                                params,
+                                return_type,
+                                body,
+                            } = info.kind
+                            {
+                                resolved_overloads.push((params, return_type, body));
+                                resolved_macro_name = key.to_string();
+                                break;
+                            }
                         }
                     }
-                    if let Some(info) = self.current_env.borrow().lookup(cand) {
-                        if let SymbolKind::Macro {
-                            params,
-                            return_type,
-                            body,
-                        } = info.kind
-                        {
-                            resolved_overloads.push((params, return_type, body));
-                            resolved_macro_name = cand.clone();
-                            break;
-                        }
+                    if !resolved_overloads.is_empty() {
+                        break;
                     }
                 }
 
                 if !resolved_overloads.is_empty() {
                     let mut arg_types = Vec::with_capacity(args.len());
-                    for a in args.iter() {
-                        arg_types.push(self.visit_expression(a)?);
+                    for (i, a) in args.iter().enumerate() {
+                        // `ident` params bind a caller-scope identifier name
+                        // and `block` captures are spliced into the macro
+                        // expansion after semantic analysis, so their contents
+                        // may reference bindings introduced by the macro body
+                        // itself (e.g. a `for` loop variable). Analyzing them
+                        // here in the caller scope would produce false
+                        // "not defined" errors, so treat them as opaque.
+                        let is_opaque_arg = resolved_overloads.iter().any(|(params, _, _)| {
+                            params.get(i).map(|p| {
+                                matches!(p.type_node, BaseType::Identifier)
+                                    || (matches!(p.type_node, BaseType::Block { .. })
+                                        && matches!(
+                                            a,
+                                            Expr::BlockExpr { .. } | Expr::ObjectLiteral(_)
+                                        ))
+                            })
+                            .unwrap_or(false)
+                        });
+                        if is_opaque_arg {
+                            arg_types.push("unknown".to_string());
+                        } else {
+                            arg_types.push(self.visit_expression(a)?);
+                        }
                     }
 
                     let mut matched_ret = None;
@@ -386,9 +419,25 @@ impl SemanticAnalyzer {
                         }
 
                         let mut types_match = true;
-                        for (arg_type, param) in arg_types.iter().zip(params.iter()) {
+                        for ((arg, arg_type), param) in args.iter().zip(arg_types.iter()).zip(params.iter()) {
                             let param_type_str = param.type_node.as_str();
-                            if arg_type != "unknown"
+                            let is_block_arg = matches!(
+                                param.type_node,
+                                BaseType::Block { .. }
+                            ) && matches!(
+                                arg,
+                                Expr::BlockExpr { .. } | Expr::ObjectLiteral(_)
+                            );
+                            // `ident` params bind a caller-scope identifier and
+                            // generic params (K, V, ...) bind any captured type,
+                            // so neither participates in rigid type checking.
+                            let is_flexible_param = matches!(
+                                param.type_node,
+                                BaseType::Identifier | BaseType::GenericParam(_)
+                            );
+                            if !is_block_arg
+                                && !is_flexible_param
+                                && arg_type != "unknown"
                                 && param_type_str != "unknown"
                                 && !self.types_are_compatible(&param_type_str, arg_type)
                             {

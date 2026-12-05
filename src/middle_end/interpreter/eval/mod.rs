@@ -1,10 +1,13 @@
 pub mod expr;
+pub mod macro_exec;
 pub mod reflection;
 pub mod stmt;
 pub mod substitute;
 
 #[allow(unused_imports)]
 pub use expr::*;
+#[allow(unused_imports)]
+pub use macro_exec::*;
 #[allow(unused_imports)]
 pub use reflection::*;
 #[allow(unused_imports)]
@@ -244,6 +247,8 @@ pub struct Interpreter {
     pub env: InterpreterEnv,
     pub functions: HashMap<String, (Vec<BaseType>, Vec<Param>, Vec<Stmt>)>,
     pub macros: HashMap<String, Vec<(Vec<Param>, Vec<Stmt>)>>,
+    pub macro_aliases: HashMap<String, String>,
+    pub macro_hygiene_id: u64,
     pub var_types: HashMap<String, String>,
     pub current_env: Option<Rc<RefCell<Environment>>>,
     pub fn_overloads: HashMap<String, Vec<FnSignature>>,
@@ -267,6 +272,8 @@ impl Interpreter {
             env: InterpreterEnv::new(),
             functions: HashMap::new(),
             macros: HashMap::new(),
+            macro_aliases: HashMap::new(),
+            macro_hygiene_id: 0,
             var_types: HashMap::new(),
             current_env: None,
             fn_overloads: HashMap::new(),
@@ -303,7 +310,11 @@ impl Interpreter {
                         self.functions.insert(name, (generics, params, body));
                     }
                     Decl::MacroDecl {
-                        name, params, body, ..
+                        name,
+                        params,
+                        pattern,
+                        body,
+                        ..
                     } => {
                         let clean_m = name.trim_start_matches('$');
                         self.macros
@@ -314,7 +325,14 @@ impl Interpreter {
                             self.macros
                                 .entry(clean_m.to_string())
                                 .or_default()
-                                .push((params, body));
+                                .push((params.clone(), body.clone()));
+                        }
+                        for item in pattern {
+                            if let MacroPatternItem::Keyword(MacroKeyword::Custom(kw)) = item {
+                                self.macro_aliases
+                                    .entry(kw.clone())
+                                    .or_insert_with(|| name.clone());
+                            }
                         }
                     }
                     Decl::ImplDecl {

@@ -1,15 +1,44 @@
 // Comprehensive Suite 10: Metaprogramming, Defines, Type Variables, Sizeof, Typeof, and Macros
 import std::fmt;
+import std::collections;
+import std::range;
 
 define UserID = int32;
 define MAX_COUNT = 100;
 
 macro custom_log[tag: str, code: int32] -> {
-    println("[", tag, "] Code: ", code);
+    return in {
+        println("[", tag, "] Code: ", code);
+    }
 }
 
 macro emit_metric[service: str, metric: str, val: int32] -> {
-    println("METRIC: ", service, ".", metric, " = ", val);
+    return in {
+        println("METRIC: ", service, ".", metric, " = ", val);
+    }
+}
+
+// Keyword-led macro with unbraced keyword-delimited block captures.
+// Note: the `else` branch parameter is named `otherwise` because `else` is a
+// reserved word and cannot be used as a parameter name.
+macro _py_if_ &if [cond : bool]&[:][then : block]&else&[:][otherwise : block]&end -> {
+    return in {
+        if (cond) {
+            then
+        } else {
+            otherwise
+        }
+    }
+}
+
+// Keyword-led macro with an unbraced keyword-delimited block capture.
+// Note: the spec's `&in&[:]` sequence was dropped because the usage form
+// `for i in 0..5 :` has no colon after `in`; `iterable` uses `expr` so range
+// expressions like `0..5` (via the std::range infix macro) are accepted.
+macro _py_for_ &for [var : ident]&in[iterable : expr]&[:][body : block]&end -> {
+    for var in iterable {
+        return in { body }
+    }
 }
 
 fn print_variadic<...T>(...args: ...T) -> void {
@@ -29,6 +58,17 @@ macro @dependency #{ffi : str} -> {
 @dependency {
 [dependency]
 sqlite3 = "3.36.0"
+}
+
+// Runtime (non-literal) condition: the whole if/else must be emitted as a
+// runtime statement, not resolved at compile time. `py_val` is a function
+// parameter so the compiler cannot constant-fold the condition.
+fn py_if_runtime_test(py_val: int32) -> void {
+    if py_val > 5 :
+        println("py_if runtime then");
+    else :
+        println("py_if runtime else");
+    end
 }
 
 fn main() -> int32 {
@@ -122,6 +162,68 @@ fn main() -> int32 {
     if (deps.len > 0) {
         println("comptime toml select passed: ", deps[0]); // EXPECT: comptime toml select passed: sqlite3 = "3.36.0"
     }
+
+    // _map_<K,V> identifier-led macro with repetition capture arrays (std)
+    HashMap<str, int32> scores = new HashMap<str, int32>();
+    scores {
+        "alice" : 90,
+        "bob" : 85,
+        "carol" : 95
+    };
+    println(scores.get("alice").get_or(0)); // EXPECT: 90
+    println(scores.get("bob").get_or(0));   // EXPECT: 85
+    println(scores.get("carol").get_or(0)); // EXPECT: 95
+
+    HashMap<int32, str> ids = new HashMap<int32, str>();
+    ids {
+        1 : "one",
+        2 : "two"
+    };
+    println(ids.get(1).get_or("")); // EXPECT: one
+    println(ids.get(2).get_or("")); // EXPECT: two
+
+    // _py_if_ keyword-led macro with unbraced keyword-delimited block captures
+    if true :
+        println("py_if then branch"); // EXPECT: py_if then branch
+    else :
+        println("py_if else branch");
+    end
+
+    if false :
+        println("py_if then branch 2");
+    else :
+        println("py_if else branch 2"); // EXPECT: py_if else branch 2
+    end
+
+    py_if_runtime_test(10); // EXPECT: py_if runtime then
+
+    // Normal if statements must still parse normally with _py_if_ registered
+    if (1 + 1 == 2) {
+        println("normal if still works"); // EXPECT: normal if still works
+    } else {
+        println("normal if broken");
+    }
+
+    // _py_for_ keyword-led macro with unbraced keyword-delimited block capture
+    for i in 0..3 :
+        println("py_for range ", i);
+    end
+    // EXPECT: py_for range 0
+    // EXPECT: py_for range 1
+    // EXPECT: py_for range 2
+
+    int32 py_nums[] = [7, 8, 9];
+    for n in py_nums :
+        println("py_for array ", n);
+    end
+    // EXPECT: py_for array 7
+    // EXPECT: py_for array 8
+    // EXPECT: py_for array 9
+
+    // Normal for-in loops must still parse normally with _py_for_ registered
+    for k in 0..2 { println("normal for ", k); }
+    // EXPECT: normal for 0
+    // EXPECT: normal for 1
 
     println("ALL 10_METAPROGRAMMING TESTS PASSED"); // EXPECT: ALL 10_METAPROGRAMMING TESTS PASSED
     return 0;

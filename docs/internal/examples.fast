@@ -132,8 +132,8 @@ macro _html_ @[tag : str]#{body /*TokensStream*/} -> {
         <p>This is a simple HTML snippet.</p>
     </div>
 }
-// 7 :
-macro _css_ @[selector : str]#{body /*TokensStream*/} -> {
+// 7 :macro _css_ @[selector : str]#{body /*TokensStream*/} -> {
+
     return in {
         selector + " {" + body + "}";
     }
@@ -559,3 +559,36 @@ macro _derive_ &derive &[::] [trait_name : ident] &for [target_type : ident] -> 
 }
 // usage :
 derive :: DebugDisplay for DocumentPayload;
+// 27 
+macro _state_while_  [name : ident] &[=>] &while (cond : expr)  {body : block} -> {
+    in  {
+        machine name {
+            @loop {
+                if (cond) {
+                    body;
+                    goto @loop;
+                }
+            }
+            @done {
+                leave;
+            }
+            handle {
+                fn call() -> {
+                    goto  @loop;
+                }
+                fn leave() -> {
+                    return;
+                }
+            }
+        }
+    }
+    return in {
+       name();
+    };
+}
+// usage :
+int32 counter = 0;
+loopy => while (counter < 10) {
+    println("Counter is: ", counter);
+    counter = counter + 1;
+}

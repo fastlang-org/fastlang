@@ -250,6 +250,8 @@ impl Interpreter {
                                     env: InterpreterEnv::with_parent(self.env.clone()),
                                     functions: self.functions.clone(),
                                     macros: self.macros.clone(),
+                                    macro_aliases: self.macro_aliases.clone(),
+                                    macro_hygiene_id: self.macro_hygiene_id,
                                     var_types: self.var_types.clone(),
                                     current_env: self.current_env.clone(),
                                     fn_overloads: self.fn_overloads.clone(),
@@ -382,7 +384,12 @@ impl Interpreter {
                     ];
                     let mut macro_match = None;
                     for cand in &candidates {
-                        if let Some(overloads) = self.macros.get(cand) {
+                        let resolved = self
+                            .macro_aliases
+                            .get(cand)
+                            .map(String::as_str)
+                            .unwrap_or(cand);
+                        if let Some(overloads) = self.macros.get(resolved) {
                             if let Some((params, body)) = overloads.iter().find(|(p, _)| p.len() == args.len()) {
                                 macro_match = Some((params.clone(), body.clone()));
                                 break;
@@ -542,7 +549,12 @@ impl Interpreter {
                         ];
                         let mut found = None;
                         for cand in &candidates {
-                            if let Some(overloads) = self.macros.get(cand) {
+                            let resolved = self
+                                .macro_aliases
+                                .get(cand)
+                                .map(String::as_str)
+                                .unwrap_or(cand);
+                            if let Some(overloads) = self.macros.get(resolved) {
                                 if let Some((params, body)) = overloads.iter().find(|(p, _)| p.len() == args.len()) {
                                     found = Some((params.clone(), body.clone()));
                                     break;
@@ -904,6 +916,8 @@ impl Interpreter {
                         env: InterpreterEnv::with_parent(self.env.clone()),
                         functions: self.functions.clone(),
                         macros: self.macros.clone(),
+                        macro_aliases: self.macro_aliases.clone(),
+                        macro_hygiene_id: self.macro_hygiene_id,
                         var_types: self.var_types.clone(),
                         current_env: self.current_env.clone(),
                         fn_overloads: self.fn_overloads.clone(),
@@ -1005,6 +1019,8 @@ impl Interpreter {
                                     env: InterpreterEnv::with_parent(self.env.clone()),
                                     functions: self.functions.clone(),
                                     macros: self.macros.clone(),
+                                    macro_aliases: self.macro_aliases.clone(),
+                                    macro_hygiene_id: self.macro_hygiene_id,
                                     var_types: self.var_types.clone(),
                                     current_env: self.current_env.clone(),
                                     fn_overloads: self.fn_overloads.clone(),

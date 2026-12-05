@@ -665,7 +665,14 @@ impl Parser {
                 if postfix_bp < min_bp {
                     break;
                 }
+                let before = self.current;
                 lhs = self.parse_postfix(lhs)?;
+                if self.current == before {
+                    // Postfix handler declined to consume (e.g. a `{` that
+                    // belongs to a control-flow body, not a struct literal or
+                    // macro call). Stop to avoid an infinite loop.
+                    break;
+                }
 
                 continue;
             }
@@ -1263,6 +1270,21 @@ impl Parser {
         false
     }
 
+    /// True when the previous token is an identifier naming a macro that
+    /// declares a `block` parameter, so a following `{ ... }` is a macro
+    /// block argument rather than a struct instantiation.
+    pub(crate) fn is_macro_block_ahead(&self) -> bool {
+        if self.peek().kind != TokenKind::LBrace || self.current == 0 {
+            return false;
+        }
+        if let TokenKind::Identifier(name) = &self.tokens[self.current - 1].kind {
+            if let Some(sig) = self.macro_call_signature(name) {
+                return sig.has_block_param;
+            }
+        }
+        false
+    }
+
     pub(crate) fn is_generic_call_ahead(&self) -> bool {
         let mut offset = 1;
         let mut depth = 1;
@@ -1441,6 +1463,14 @@ impl Parser {
         false
     }
 
+    /// True when an identifier-led macro (pattern starts with `[param : ident]`
+    /// followed by a brace group) is registered and the upcoming `{ ... }`
+    /// body contains a top-level `:` separator, so it may be a pattern-matched
+    /// macro call rather than a struct literal or plain block.
+    fn is_ident_led_macro_ahead(&self) -> bool {
+        self.is_ident_led_macro_call_ahead()
+    }
+
     pub(crate) fn postfix_binding_power(&self) -> Option<u8> {
         match &self.peek().kind {
             TokenKind::Dot => Some(20),         // property access: obj.field
@@ -1456,8 +1486,11 @@ impl Parser {
             }
             TokenKind::LBracket => Some(20), // array indexing: arr[0]
             TokenKind::LBrace => {
-                if self.is_struct_instantiation_ahead() {
-                    Some(20) // object instantiation: TypeName { ... }
+                if self.is_struct_instantiation_ahead()
+                    || self.is_macro_block_ahead()
+                    || self.is_ident_led_macro_ahead()
+                {
+                    Some(20) // object instantiation, macro block arg, or pattern-matched macro call
                 } else {
                     None
                 }
@@ -1700,15 +1733,52 @@ impl Parser {
                 }
             }
 
-            // --- TypeName { ... } instantiation ---
+            // --- TypeName { ... } instantiation or macro { ... } block arg ---
             TokenKind::LBrace => {
+                let macro_name = match &lhs {
+                    Expr::Identifier(id) => Some(id.clone()),
+                    _ => None,
+                };
+                let is_macro_block = macro_name
+                    .as_deref()
+                    .and_then(|n| self.macro_call_signature(n))
+                    .map(|s| s.has_block_param)
+                    .unwrap_or(false);
+
+                // Identifier-led pattern-matched macro call: `map { "k" : v, ... }`
+                // matched against a registered macro whose pattern starts with
+                // `[param : ident]`. Falls back to struct literal / block parsing
+                // when no pattern matches.
+                if let Some(mc) = self.try_match_ident_led_macro(&lhs) {
+                    return Ok(mc);
+                }
+
+                // No macro pattern matched and this is not a struct
+                // instantiation or name-based macro block: leave the `{` for
+                // the caller (e.g. a control-flow body such as
+                // `for x in xs { ... }`). The permissive ident-led lookahead
+                // may have fired here without a real macro call.
+                if !is_macro_block && !self.is_struct_instantiation_ahead() {
+                    return Ok(lhs);
+                }
+
                 self.advance();
                 let stmts = self.parse_block("object".to_string())?;
                 self.consume(TokenKind::RBrace, "Expected '}' after object literal")?;
-                Ok(Expr::Instantiate {
-                    target: Box::new(lhs),
-                    args: vec![Expr::ObjectLiteral(stmts)],
-                })
+                if is_macro_block {
+                    Ok(Expr::MacroCall {
+                        callee: Box::new(lhs),
+                        args: vec![Expr::BlockExpr {
+                            statements: stmts,
+                            final_expr: None,
+                        }],
+                    })
+                } else {
+                    Ok(Expr::Instantiate {
+                        target: Box::new(lhs),
+                        args: vec![Expr::ObjectLiteral(stmts)],
+                    })
+                }
             }
 
             TokenKind::Question => {

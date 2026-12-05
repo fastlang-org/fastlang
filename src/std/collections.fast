@@ -459,3 +459,17 @@ public class HashMap<K, V> -> {
         }
     }
 }
+
+macro _map_<K,V> [map : ident]{
+    ...[
+        [key  : K]&[:][val: V]
+    ]
+} -> {
+    int i = 0;
+    for k in key {
+        return in {
+            map.insert(k, val[i]);
+        }
+        i++;
+    }
+}

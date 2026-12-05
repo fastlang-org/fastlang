@@ -348,17 +348,14 @@ impl SemanticAnalyzer {
         &mut self,
         name: &str,
         params: &[Param],
+        pattern: &[MacroPatternItem],
         body: &[Stmt],
         visibility: &Visibility,
     ) -> Result<(), String> {
-        for s in body {
-            if matches!(s, Stmt::Declaration(Decl::VarDecl { .. } | Decl::DestructureDecl { .. } | Decl::ObjectDestructureDecl { .. } | Decl::ArrayDecl { .. })) {
-                return Err(format!(
-                    "Semantic Error: Local variable declarations are forbidden inside macro '{}'.",
-                    name
-                ));
-            }
-        }
+        // Macro bodies execute at compile time, so local variable
+        // declarations are allowed: they live in the compile-time
+        // interpreter environment and are never spliced into the caller
+        // (only `in { ... }` / `return in { ... }` blocks inject code).
         self.macro_overloads
             .entry(name.to_string())
             .or_default()
@@ -369,6 +366,13 @@ impl SemanticAnalyzer {
                 .entry(without_dollar.to_string())
                 .or_default()
                 .push((params.to_vec(), BaseType::Void, body.to_vec()));
+        }
+        for item in pattern {
+            if let MacroPatternItem::Keyword(MacroKeyword::Custom(kw)) = item {
+                self.macro_aliases
+                    .entry(kw.clone())
+                    .or_insert_with(|| name.to_string());
+            }
         }
         let info = SymbolInfo {
             name: name.to_string(),

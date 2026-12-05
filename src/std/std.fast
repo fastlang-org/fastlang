@@ -66,7 +66,9 @@ public @compile :: {
     }
     */
     macro todo *[msg: str] -> void {
-        throw new Error("TODO: " + msg);
+        return in {
+            throw new Error("TODO: " + msg);
+        }
     }
     method cast<Target, Source>(val: Source) -> Target {
         if (!Source.primitive()) {

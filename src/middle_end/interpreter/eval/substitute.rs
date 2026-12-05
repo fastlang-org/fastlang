@@ -263,7 +263,80 @@ pub fn substitute_either_block(
 
 pub fn substitute_stmt(stmt: &Stmt, param_map: &HashMap<String, Expr>) -> Stmt {
     match stmt {
-        Stmt::Declaration(decl) => Stmt::Declaration(decl.clone()),
+        Stmt::Declaration(decl) => Stmt::Declaration(match decl {
+            Decl::VarDecl {
+                visibility,
+                editability,
+                type_node,
+                place,
+                assign_op,
+                name,
+                value,
+            } => Decl::VarDecl {
+                visibility: visibility.clone(),
+                editability: editability.clone(),
+                type_node: type_node.clone(),
+                place: place.clone(),
+                assign_op: assign_op.clone(),
+                name: match param_map.get(name) {
+                    Some(Expr::Identifier(new_name)) => new_name.clone(),
+                    _ => name.clone(),
+                },
+                value: substitute_expr(value, param_map),
+            },
+            Decl::DestructureDecl {
+                visibility,
+                editability,
+                type_node,
+                pattern,
+                assignments,
+                assign_op,
+            } => Decl::DestructureDecl {
+                visibility: visibility.clone(),
+                editability: editability.clone(),
+                type_node: type_node.clone(),
+                pattern: pattern.clone(),
+                assignments: assignments
+                    .iter()
+                    .map(|(n, e)| (n.clone(), substitute_expr(e, param_map)))
+                    .collect(),
+                assign_op: assign_op.clone(),
+            },
+            Decl::ObjectDestructureDecl {
+                visibility,
+                editability,
+                type_name,
+                fields,
+                rhs,
+            } => Decl::ObjectDestructureDecl {
+                visibility: visibility.clone(),
+                editability: editability.clone(),
+                type_name: type_name.clone(),
+                fields: fields.clone(),
+                rhs: substitute_expr(rhs, param_map),
+            },
+            Decl::ArrayDecl {
+                visibility,
+                editability,
+                type_node,
+                assign_op,
+                name,
+                length,
+                value,
+            } => Decl::ArrayDecl {
+                visibility: visibility.clone(),
+                editability: editability.clone(),
+                type_node: type_node.clone(),
+                assign_op: assign_op.clone(),
+                name: match param_map.get(name) {
+                    Some(Expr::Identifier(new_name)) => new_name.clone(),
+                    _ => name.clone(),
+                },
+                length: substitute_expr(length, param_map),
+                value: substitute_expr(value, param_map),
+            },
+            other => other.clone(),
+        }),
         Stmt::Block(stmts) => Stmt::Block(
             stmts
                 .iter()
@@ -298,6 +371,26 @@ pub fn substitute_stmt(stmt: &Stmt, param_map: &HashMap<String, Expr>) -> Stmt {
                 .collect(),
         },
         Stmt::ReturnStmt(opt_expr) => {
+            // A lone block-typed parameter in statement position (e.g. `then`
+            // inside `if (cond) { then }`) is parsed as `return then;` due to
+            // implicit-return block semantics. Splice the captured block's
+            // statements instead of emitting `return <block>`.
+            if let Some(Expr::Identifier(id)) = opt_expr {
+                let mapped = param_map.get(id);
+                let block_stmts = match mapped {
+                    Some(Expr::ObjectLiteral(stmts)) => Some(stmts.clone()),
+                    Some(Expr::BlockExpr { statements, .. }) => Some(statements.clone()),
+                    _ => None,
+                };
+                if let Some(stmts) = block_stmts {
+                    return Stmt::Splice(
+                        stmts
+                            .iter()
+                            .map(|s| substitute_stmt(s, param_map))
+                            .collect(),
+                    );
+                }
+            }
             Stmt::ReturnStmt(opt_expr.as_ref().map(|e| substitute_expr(e, param_map)))
         }
         Stmt::ForIn {
@@ -315,8 +408,32 @@ pub fn substitute_stmt(stmt: &Stmt, param_map: &HashMap<String, Expr>) -> Stmt {
         Stmt::YieldStmt(opt_expr) => {
             Stmt::YieldStmt(opt_expr.as_ref().map(|e| substitute_expr(e, param_map)))
         }
-        Stmt::CallStmt(e) => Stmt::CallStmt(substitute_expr(e, param_map)),
-        Stmt::ExpressionStmt(e) => Stmt::ExpressionStmt(substitute_expr(e, param_map)),
+        Stmt::CallStmt(e) | Stmt::ExpressionStmt(e) => {
+            if let Expr::Identifier(id) = e {
+                let mut mapped = param_map.get(id);
+                while let Some(Expr::Cast { expr: inner, .. }) = mapped {
+                    mapped = Some(inner.as_ref());
+                }
+                let block_stmts = match mapped {
+                    Some(Expr::ObjectLiteral(stmts)) => Some(stmts.clone()),
+                    Some(Expr::BlockExpr { statements, .. }) => Some(statements.clone()),
+                    _ => None,
+                };
+                if let Some(stmts) = block_stmts {
+                    return Stmt::Splice(
+                        stmts
+                            .iter()
+                            .map(|s| substitute_stmt(s, param_map))
+                            .collect(),
+                    );
+                }
+            }
+            if matches!(stmt, Stmt::CallStmt(_)) {
+                Stmt::CallStmt(substitute_expr(e, param_map))
+            } else {
+                Stmt::ExpressionStmt(substitute_expr(e, param_map))
+            }
+        }
         Stmt::ThrowStmt(e) => Stmt::ThrowStmt(substitute_expr(e, param_map)),
         Stmt::TryCatchStmt {
             try_block,
@@ -404,6 +521,79 @@ pub fn substitute_stmt(stmt: &Stmt, param_map: &HashMap<String, Expr>) -> Stmt {
         Stmt::Splice(stmts) => Stmt::Splice(
             stmts.iter().map(|s| substitute_stmt(s, param_map)).collect(),
         ),
+    }
+}
+
+/// Collects names of local variables declared by statements that
+/// `substitute_stmt` can rewrite (VarDecl / ArrayDecl), recursing through
+/// all statement containers. Used for macro-expansion hygiene mangling.
+pub fn collect_declared_names(stmts: &[Stmt], out: &mut std::collections::HashSet<String>) {
+    fn either_block_names(b: &EitherBlock, out: &mut std::collections::HashSet<String>) {
+        if let EitherBlock::Inline(stmts) = b {
+            collect_declared_names(stmts, out);
+        }
+    }
+    for s in stmts {
+        match s {
+            Stmt::Declaration(decl) => match decl {
+                Decl::VarDecl { name, .. } | Decl::ArrayDecl { name, .. } => {
+                    out.insert(name.clone());
+                }
+                _ => {}
+            },
+            Stmt::Splice(inner) | Stmt::Block(inner) | Stmt::ThisBlock(inner) => {
+                collect_declared_names(inner, out)
+            }
+            Stmt::IfStmt {
+                then_block,
+                else_block,
+                ..
+            } => {
+                collect_declared_names(then_block, out);
+                if let Some(eb) = else_block {
+                    collect_declared_names(eb, out);
+                }
+            }
+            Stmt::LoopStmt { body, .. }
+            | Stmt::WhileStmt { body, .. }
+            | Stmt::DoWhileStmt { body, .. } => either_block_names(body, out),
+            Stmt::ForStmt {
+                init,
+                increment,
+                body,
+                ..
+            } => {
+                if let Some(i) = init {
+                    collect_declared_names(std::slice::from_ref(i.as_ref()), out);
+                }
+                if let Some(inc) = increment {
+                    collect_declared_names(std::slice::from_ref(inc.as_ref()), out);
+                }
+                either_block_names(body, out);
+            }
+            Stmt::ForInStmt { item, body, .. } => {
+                collect_declared_names(std::slice::from_ref(item.as_ref()), out);
+                either_block_names(body, out);
+            }
+            Stmt::ForIn {
+                item_decl,
+                body,
+                ..
+            } => {
+                collect_declared_names(std::slice::from_ref(item_decl.as_ref()), out);
+                collect_declared_names(body, out);
+            }
+            Stmt::TryCatchStmt { try_block, catches } => {
+                collect_declared_names(try_block, out);
+                for c in catches {
+                    collect_declared_names(&c.body, out);
+                }
+            }
+            Stmt::SwitchStmt { cases, .. } => collect_declared_names(cases, out),
+            Stmt::CaseStmt { body, .. } => collect_declared_names(body, out),
+            Stmt::CompileValidation { body, .. } => collect_declared_names(body, out),
+            _ => {}
+        }
     }
 }
 

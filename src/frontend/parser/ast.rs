@@ -1853,6 +1853,7 @@ pub enum MacroOperator {
     Hash,        // #
     Dollar,      // $
     Assign,      // =
+    SemiColon,   // ;
 }
 
 impl MacroOperator {
@@ -1886,6 +1887,7 @@ impl MacroOperator {
             TokenKind::Hash => Some(MacroOperator::Hash),
             TokenKind::DollarSign => Some(MacroOperator::Dollar),
             TokenKind::Assign => Some(MacroOperator::Assign),
+            TokenKind::SemiColon => Some(MacroOperator::SemiColon),
             _ => None,
         }
     }
@@ -1977,6 +1979,19 @@ pub enum MacroPatternItem {
     BlockParam {
         kind: MacroBlockKind,
         param: Param,
+    },
+    /// `...[ ... ]` (or `...(...)`, `...{...}`, `...<...>`): the inner items
+    /// repeat at the call site, separated by `,` or `;`. The delimiter is
+    /// declaration syntax only; repeated items bind as parallel arrays.
+    Repetition {
+        delimiter: MacroDelimiter,
+        items: Vec<MacroPatternItem>,
+    },
+    /// A brace-delimited pattern group `{ ... }` that contains complex
+    /// (non bare-parameter) content, e.g. `{ ...[key : K &[:][val : V]] }`.
+    Group {
+        delimiter: MacroDelimiter,
+        items: Vec<MacroPatternItem>,
     },
 }
 

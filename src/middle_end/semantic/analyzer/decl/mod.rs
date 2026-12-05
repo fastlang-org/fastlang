@@ -245,11 +245,12 @@ impl SemanticAnalyzer {
             Decl::MacroDecl {
                 name,
                 params,
+                pattern,
                 body,
                 visibility,
                 ..
             } => {
-                self.visit_macro_decl(name, params, body, visibility)
+                self.visit_macro_decl(name, params, pattern, body, visibility)
             }
 
             Decl::Import { .. } => Ok(()),

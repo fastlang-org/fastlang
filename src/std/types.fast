@@ -914,6 +914,11 @@ public impl array<T> -> {
             this[i] = transform(this[i]);
         }
     }
+    fn map_indexed(transform: lambda<(T, usize) -> void>) -> void {
+        for (usize i = 0; i < this.len; i = i + 1) {
+            transform(this[i], i);
+        }
+    }
     fn chain(other: T[]) -> T[] {
         return [...this, ...other];
     }

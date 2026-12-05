@@ -10,6 +10,14 @@ use crate::frontend::parser::parser::Parser;
 
 impl Parser {
     pub(crate) fn parse_statement(&mut self, scope: ScopeType) -> Result<Option<Stmt>, String> {
+        // General pattern-driven macro matching: any registered macro pattern
+        // may start with the current token (keyword, operator, or leading
+        // parameter). Failed matches restore the parser position, so blocks,
+        // struct literals, and control-flow statements fall through to the
+        // normal dispatch below unchanged.
+        if let Some(stmt) = self.try_match_macro_statement() {
+            return Ok(Some(stmt));
+        }
         let result: Result<crate::frontend::parser::ast::Stmt, String> = match &self.peek().kind {
             TokenKind::SemiColon => {
                 self.advance();
@@ -361,7 +369,10 @@ impl Parser {
                                     &temp_str
                                 }
                             };
-                            if !block_text.is_empty() && !block_text.ends_with('\n') && !block_text.ends_with(' ') {
+                            if !block_text.is_empty()
+                                && !block_text.ends_with('\n')
+                                && !block_text.ends_with(' ')
+                            {
                                 block_text.push(' ');
                             }
                             block_text.push_str(tok_str);
@@ -372,10 +383,13 @@ impl Parser {
                 if self.peek().kind == TokenKind::SemiColon {
                     self.advance();
                 }
+                // ! remove this shit
                 if self.macro_metadata.contains("@dependency")
                     || self.macro_metadata.iter().any(|m| m.contains("dependency"))
                 {
-                    let macro_name = self.macro_metadata.iter()
+                    let macro_name = self
+                        .macro_metadata
+                        .iter()
                         .find(|m| m.as_str() == "@dependency" || m.contains("dependency"))
                         .cloned()
                         .unwrap_or_else(|| "@dependency".to_string());
@@ -451,6 +465,9 @@ impl Parser {
                 }
             }
 
+            TokenKind::Identifier(_) if self.is_macro_call_start() => {
+                self.parse_expression_or_reassignment()
+            }
             TokenKind::Identifier(_) if self.is_namespace_decl_start() => {
                 self.parse_namespace_decl().map(Stmt::Declaration)
             }
@@ -495,6 +512,25 @@ impl Parser {
                     return Err("Syntax Error: 'super' is not allowed in this scope".to_string());
                 }
                 self.parse_expression_or_reassignment()
+            }
+
+            TokenKind::In => {
+                self.advance(); // consume 'in'
+                if self.peek().kind != TokenKind::LBrace {
+                    return Err("Expected '{' after 'in' scope injection block".to_string());
+                }
+                self.advance(); // consume '{'
+                let mut stmts = Vec::new();
+                while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
+                    if let Some(s) = self.parse_statement(ScopeType::Block)? {
+                        stmts.push(s);
+                    }
+                }
+                self.consume(TokenKind::RBrace, "Expected '}' after 'in' scope injection block")?;
+                if self.peek().kind == TokenKind::SemiColon {
+                    self.advance();
+                }
+                Ok(Stmt::Splice(stmts))
             }
 
             TokenKind::Goto => {

@@ -101,7 +101,9 @@ public class labelLimitError extends Error -> {
 
 public @compile :: {
     macro $throw[e: Error] -> {
-        throw e;
+        return in {
+            throw e;
+        }
     }
 }
 
