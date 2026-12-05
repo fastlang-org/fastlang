@@ -6,6 +6,8 @@
 /output.exe
 **/*.rs.bk
 **/*.py
+!installer/scripts/generate_assets.py
+!installer/scripts/fetch_sqlite.py
 **/*.txt
 **/*.exe
 **/*.cpp
@@ -35,3 +37,8 @@ Cargo.lock
 *.log
 # Large third-party C amalgamations
 src/std/clib/sqlite3.c
+
+# Installer build outputs
+/installer/dist/
+/installer/gui/target/
+!installer/gui/Cargo.lock

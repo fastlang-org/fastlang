@@ -3535,3 +3535,6 @@ macro _map_<K,V> [map : ident]{
 // in the implementation of the array.map() we was not able to override :
 //map(lambda<k->void>) is treated as map(lambda<k,i->void>) and we need to fix that
 // we need to make sure avery fn with a different arguments will be treated as a different fn and not as the same type "general" 
+//! the all of the files in clib is inserted anyway even if we don't use them in the code 
+//! and the sqlite3 is always be built and it gave multiples errors stoping the build process
+//! and the build process only works if there is a sqlite3.o which is dum 

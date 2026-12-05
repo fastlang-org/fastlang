@@ -145,6 +145,10 @@ fast --help         Show compiler and CLI options
 
 Project configuration lives in `Fast.toml`. It defines package metadata, the entry point, backend selection, dependencies, scripts, and native link flags.
 
+## Installers
+
+The Windows and Linux GUI installer sources, branding assets, and release build instructions are in [installer/README.md](installer/README.md).
+
 ## Documentation
 
 The complete, feature-by-feature language and compiler documentation is available in the [FastLang documentation index](docs/index.md).

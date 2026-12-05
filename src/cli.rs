@@ -11,7 +11,7 @@ use crate::project::{
 
 pub fn print_help() {
     println!(
-        r#"FastLang Compiler (fast / fast_lang) v0.1.6-alpha
+        r#"FastLang Compiler (fast / fast_lang) v{}
 High-performance compiled language with fine-grained memory management and explicit scopes.
 
 USAGE:
@@ -77,7 +77,8 @@ EXAMPLES:
     fast lib list
     fast main.fast -o build/main.exe
     fast clean
-"#
+"#,
+        env!("CARGO_PKG_VERSION")
     );
 }
 
