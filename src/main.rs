@@ -259,6 +259,45 @@ fn module_import_deps(ast: &[Stmt]) -> Vec<(String, Option<Vec<String>>)> {
         .collect()
 }
 
+fn collect_used_clib_sources(ast_sets: &[&[Stmt]]) -> (HashSet<String>, HashSet<String>) {
+    let mut used_headers = HashSet::new();
+    let mut used_sources = HashSet::new();
+
+    for ast in ast_sets {
+        for stmt in *ast {
+            if let Stmt::Declaration(Decl::Import {
+                module_path,
+                abi,
+                ..
+            }) = stmt
+            {
+                let is_c_import = abi.as_deref().is_some_and(|value| value.eq_ignore_ascii_case("c"));
+                let header = module_path.first().map(|value| value.as_str());
+                if !is_c_import && abi.is_some() {
+                    continue;
+                }
+                if let Some(header) = header {
+                    let normalized = header.replace('\\', "/");
+                    let file_name = normalized.rsplit('/').next().unwrap_or(normalized.as_str());
+                    if normalized.contains("clib/") && file_name.ends_with(".h") {
+                        used_headers.insert(file_name.to_string());
+                        let stem = file_name.trim_end_matches(".h");
+                        used_sources.insert(format!("{}.c", stem));
+                        used_sources.insert(format!("{}.o", stem));
+                        if stem == "sql" {
+                            used_sources.insert("sqlite3.c".to_string());
+                            used_sources.insert("sqlite3.o".to_string());
+                            used_headers.insert("sqlite3.h".to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    (used_headers, used_sources)
+}
+
 fn inject_module_exports(
     analyzer: &mut SemanticAnalyzer,
     dep_name: &str,
@@ -1206,11 +1245,22 @@ fn main() {
     let _ = std::fs::create_dir_all(&lib_dir);
     let _ = std::fs::create_dir_all(&clib_dir);
 
+    let mut used_ast_sets = Vec::with_capacity(program.modules.len() + 1);
+    used_ast_sets.push(program.main_ast.as_slice());
+    for module in &program.modules {
+        used_ast_sets.push(module.ast.as_slice());
+    }
+    let (used_headers, used_clib_sources) = collect_used_clib_sources(&used_ast_sets);
+
     // Copy C library headers/sources to build/clib
     let std_dirs = loader::get_std_dirs();
     let std_clib = std_dirs.iter().map(|d| d.join("clib")).find(|p| p.exists());
     if let Some(ref clib_src) = std_clib {
         for entry in std::fs::read_dir(clib_src).into_iter().flatten().flatten() {
+            let file_name = entry.file_name().to_string_lossy().into_owned();
+            if !used_headers.contains(&file_name) && !used_clib_sources.contains(&file_name) {
+                continue;
+            }
             let target2 = clib_dir.join(entry.file_name());
             let should_copy = if target2.exists() {
                 std::fs::read(entry.path()).ok() != std::fs::read(&target2).ok()
@@ -1236,19 +1286,21 @@ fn main() {
         }
     }
 
-    // Collect all C source files and precompiled object files in build/clib to pass directly to g++/gcc
+    // Collect only C sources/objects required by C imports in the loaded program.
     let mut clib_c_files = Vec::new();
     let mut clib_o_files = Vec::new();
     if clib_dir.exists() {
         for entry in std::fs::read_dir(&clib_dir).into_iter().flatten().flatten() {
             let p = entry.path();
-            if p.extension().and_then(|e| e.to_str()) == Some("o") {
+            let file_name = p.file_name().and_then(|name| name.to_str()).unwrap_or("");
+            if p.extension().and_then(|e| e.to_str()) == Some("o") && used_clib_sources.contains(file_name) {
                 clib_o_files.push(p);
             }
         }
         for entry in std::fs::read_dir(&clib_dir).into_iter().flatten().flatten() {
             let p = entry.path();
-            if p.extension().and_then(|e| e.to_str()) == Some("c") {
+            let file_name = p.file_name().and_then(|name| name.to_str()).unwrap_or("");
+            if p.extension().and_then(|e| e.to_str()) == Some("c") && used_clib_sources.contains(file_name) {
                 let o_path = p.with_extension("o");
                 if !o_path.exists() {
                     clib_c_files.push(p);
@@ -1264,29 +1316,19 @@ fn main() {
         Some(std::path::PathBuf::from("packages")),
     ];
     for p_dir in check_pkg_dirs.into_iter().flatten() {
-        if p_dir.exists() {
-            for pkg_entry in std::fs::read_dir(&p_dir).into_iter().flatten().flatten() {
-                if pkg_entry.path().is_dir() {
-                    for f in std::fs::read_dir(pkg_entry.path())
-                        .into_iter()
-                        .flatten()
-                        .flatten()
-                    {
-                        let p = f.path();
-                        let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-                        let already_linked = clib_o_files.iter().any(|existing| {
-                            existing.file_stem().and_then(|s| s.to_str()) == Some(stem)
-                        }) || clib_c_files.iter().any(|existing| {
-                            existing.file_stem().and_then(|s| s.to_str()) == Some(stem)
-                        });
-                        if !already_linked {
-                            if p.extension().and_then(|e| e.to_str()) == Some("o") {
-                                clib_o_files.push(p);
-                            } else if p.extension().and_then(|e| e.to_str()) == Some("c") {
-                                let o_path = p.with_extension("o");
-                                if !o_path.exists() {
-                                    clib_c_files.push(p);
-                                }
+        if p_dir.exists() && used_clib_sources.iter().any(|name| name.starts_with("sqlite3")) {
+            let sqlite_dir = p_dir.join("sqlite3");
+            if sqlite_dir.exists() {
+                for f in std::fs::read_dir(&sqlite_dir).into_iter().flatten().flatten() {
+                    let p = f.path();
+                    let file_name = p.file_name().and_then(|name| name.to_str()).unwrap_or("");
+                    if used_clib_sources.contains(file_name) {
+                        if p.extension().and_then(|e| e.to_str()) == Some("o") {
+                            clib_o_files.push(p);
+                        } else if p.extension().and_then(|e| e.to_str()) == Some("c") {
+                            let o_path = p.with_extension("o");
+                            if !o_path.exists() {
+                                clib_c_files.push(p);
                             }
                         }
                     }
@@ -1294,6 +1336,36 @@ fn main() {
             }
         }
     }
+
+    let compiled_clib_c_files = clib_c_files.clone();
+    for c_file in &compiled_clib_c_files {
+        let o_file = c_file.with_extension("o");
+        if !o_file.exists() {
+            let mut gcc_compile = std::process::Command::new("gcc");
+            gcc_compile
+                .arg("-c").arg(c_file).arg("-o").arg(&o_file)
+                .arg("-std=c99").arg("-I.")
+                .arg(format!("-I{}", build_dir.display()))
+                .arg(format!("-I{}", clib_dir.display()))
+                .arg(format!("-I{}", lib_dir.display()))
+                .arg("-Isrc/std").arg("-Isrc");
+            match gcc_compile.status() {
+                Ok(status) if status.success() => {}
+                Ok(_) => {
+                    eprintln!("C dependency compilation failed for {}", c_file.display());
+                    std::process::exit(1);
+                }
+                Err(error) => {
+                    eprintln!("Could not compile C dependency {}: {}", c_file.display(), error);
+                    std::process::exit(1);
+                }
+            }
+        }
+        if !clib_o_files.contains(&o_file) {
+            clib_o_files.push(o_file);
+        }
+    }
+    clib_c_files.clear();
 
     if backend == "cranelift" {
         if debug {
@@ -1521,8 +1593,6 @@ fn main() {
     let mut fast_std_content = String::new();
     fast_std_content.push_str("#pragma once\n");
     fast_std_content.push_str("#include <clib/fast_runtime.h>\n");
-    fast_std_content.push_str("#include <clib/fmt.h>\n");
-    fast_std_content.push_str("#include <clib/io.h>\n");
     let core_prelude = ["std_types.hpp", "std_error.hpp", "std.hpp"];
     for h in &core_prelude {
         if lib_dir.join(h).exists() || base_std_headers.contains(&h.to_string()) {

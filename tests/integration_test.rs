@@ -73,6 +73,10 @@ fn test_project_system_cli() {
     assert!(!app_dir.join("build/lib/std_mem.hpp").exists(), "std_mem.hpp must NOT be generated if unimported");
     assert!(!app_dir.join("build/lib/std_string.hpp").exists(), "std_string.hpp must NOT be generated if unimported");
     assert!(!app_dir.join("build/lib/std_range.hpp").exists(), "std_range.hpp must NOT be generated if unimported");
+    assert!(app_dir.join("build/clib/fmt.c").exists(), "fmt.c should be linked because fmt is imported");
+    assert!(!app_dir.join("build/clib/sql.c").exists(), "sql.c must not be linked when SQL is unimported");
+    assert!(!app_dir.join("build/clib/sqlite3.c").exists(), "sqlite3.c must not be linked when SQL is unimported");
+    assert!(!app_dir.join("build/clib/io.c").exists(), "io.c must not be linked when io is unimported");
 
     // 3. Test 'fast run <script>'
     let toml_path = app_dir.join("Fast.toml");
