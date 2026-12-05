@@ -14,6 +14,7 @@ static STDLIB: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/../../src/std");
 #[derive(Clone, Debug)]
 enum InstallEvent {
     Progress(f32, String),
+    Warning(String),
     Finished(Result<(), String>),
 }
 
@@ -23,7 +24,11 @@ struct SetupApp {
     add_to_path: bool,
     initialize_config: bool,
     detected: Vec<(&'static str, bool)>,
-    compiler: String,
+    compiler_kind: String,
+    compiler_path: String,
+    cli_name: String,
+    install_missing_tools: bool,
+    install_warning: Option<String>,
     logo: egui::TextureHandle,
     progress: f32,
     progress_message: String,
@@ -51,7 +56,7 @@ impl SetupApp {
             ("rustc", available("rustc")),
             ("cargo", available("cargo")),
         ];
-        let compiler = if detected
+        let compiler_kind = if detected
             .iter()
             .any(|(name, found)| *name == "g++" && *found)
         {
@@ -65,6 +70,7 @@ impl SetupApp {
             "g++"
         }
         .to_string();
+        let compiler_path = compiler_kind.clone();
 
         let image = image::load_from_memory(LOGO_PNG).expect("embedded logo PNG must be valid");
         let rgba = image.to_rgba8();
@@ -88,7 +94,11 @@ impl SetupApp {
             add_to_path: true,
             initialize_config: true,
             detected,
-            compiler,
+            compiler_kind,
+            compiler_path,
+            cli_name: "fast".to_string(),
+            install_missing_tools: false,
+            install_warning: None,
             logo: texture,
             progress: 0.0,
             progress_message: "Ready to install".to_string(),
@@ -97,20 +107,41 @@ impl SetupApp {
         }
     }
 
+    fn compiler_setting(&self) -> String {
+        if self.compiler_path.trim().is_empty() {
+            self.compiler_kind.clone()
+        } else {
+            self.compiler_path.clone()
+        }
+    }
+
     fn start_install(&mut self) {
         let root = PathBuf::from(self.install_path.trim());
         let add_to_path = self.add_to_path;
         let initialize_config = self.initialize_config;
-        let compiler = self.compiler.clone();
+        let compiler = self.compiler_setting();
+        let compiler_kind = self.compiler_kind.clone();
+        let cli_name = self.cli_name.trim().to_string();
+        let install_missing_tools = self.install_missing_tools;
         let (sender, receiver) = mpsc::channel();
         self.receiver = Some(receiver);
         self.progress = 0.0;
         self.progress_message = "Preparing installation".to_string();
         self.error = None;
+        self.install_warning = None;
         self.stage = 3;
 
         std::thread::spawn(move || {
-            let result = install(&root, add_to_path, initialize_config, &compiler, &sender);
+            let result = install(
+                &root,
+                add_to_path,
+                initialize_config,
+                &compiler,
+                &compiler_kind,
+                &cli_name,
+                install_missing_tools,
+                &sender,
+            );
             let _ = sender.send(InstallEvent::Finished(result));
         });
     }
@@ -126,6 +157,9 @@ impl SetupApp {
                 InstallEvent::Progress(progress, message) => {
                     self.progress = progress;
                     self.progress_message = message;
+                }
+                InstallEvent::Warning(warning) => {
+                    self.install_warning = Some(warning);
                 }
                 InstallEvent::Finished(Ok(())) => {
                     self.progress = 1.0;
@@ -154,13 +188,42 @@ impl SetupApp {
         ui.separator();
     }
 
-    fn draw_toolchain(&self, ui: &mut egui::Ui) {
+    fn draw_toolchain(&mut self, ui: &mut egui::Ui) {
         ui.heading("Toolchain status");
         ui.add_space(8.0);
         for (name, found) in &self.detected {
             let status = if *found { "Detected" } else { "Not found" };
             ui.label(format!("{name}: {status}"));
         }
+        let previous_kind = self.compiler_kind.clone();
+        egui::ComboBox::from_label("C++ compiler")
+            .selected_text(&self.compiler_kind)
+            .show_ui(ui, |ui| {
+                for kind in ["g++", "clang++", "cl.exe", "Custom"] {
+                    ui.selectable_value(&mut self.compiler_kind, kind.to_string(), kind);
+                }
+            });
+        if self.compiler_kind != previous_kind {
+            self.compiler_path = if self.compiler_kind == "Custom" {
+                String::new()
+            } else {
+                self.compiler_kind.clone()
+            };
+        }
+        ui.label("Executable path or command");
+        ui.horizontal(|ui| {
+            ui.text_edit_singleline(&mut self.compiler_path);
+            if ui.button("Browse...").clicked() {
+                if let Some(path) = choose_compiler_executable() {
+                    self.compiler_kind = "Custom".to_string();
+                    self.compiler_path = path.to_string_lossy().into_owned();
+                }
+            }
+        });
+        ui.checkbox(
+            &mut self.install_missing_tools,
+            "Try installing missing C++/Rust tools using apt, dnf, or pacman",
+        );
         if !self
             .detected
             .iter()
@@ -185,11 +248,10 @@ impl SetupApp {
             &mut self.initialize_config,
             "Initialize ~/.fast/config.toml (never overwrite an existing file)",
         );
-        ui.add_space(8.0);
-        ui.label(format!(
-            "Detected C++ compiler for config: {}",
-            self.compiler
-        ));
+        ui.add_space(10.0);
+        ui.label("CLI command name");
+        ui.text_edit_singleline(&mut self.cli_name);
+        ui.label("The compiler binary and PATH alias use this name.");
     }
 
     fn draw_progress(&self, ui: &mut egui::Ui) {
@@ -227,7 +289,10 @@ impl eframe::App for SetupApp {
                     ui.heading("FastLang is ready");
                     ui.add_space(10.0);
                     ui.label(format!("Installed to {}", self.install_path));
-                    ui.label("Open a new terminal to use the fast command.");
+                    ui.label(format!("Open a new terminal to use the {} command.", self.cli_name));
+                    if let Some(warning) = &self.install_warning {
+                        ui.colored_label(egui::Color32::from_rgb(170, 95, 10), warning);
+                    }
                 }
             }
 
@@ -241,7 +306,10 @@ impl eframe::App for SetupApp {
                             self.stage += 1;
                         }
                     } else if self.stage == 2 {
-                        let disabled = self.install_path.trim().is_empty();
+                        let disabled = self.install_path.trim().is_empty()
+                            || validate_cli_name(&self.cli_name).is_err()
+                            || (self.compiler_kind == "Custom"
+                                && self.compiler_path.trim().is_empty());
                         if ui.add_enabled(!disabled, egui::Button::new("Install")).clicked() {
                             self.start_install();
                         }
@@ -263,14 +331,30 @@ fn install(
     add_to_path: bool,
     initialize_config: bool,
     compiler: &str,
+    compiler_kind: &str,
+    cli_name: &str,
+    install_missing_tools: bool,
     sender: &Sender<InstallEvent>,
 ) -> Result<(), String> {
+    validate_cli_name(cli_name)?;
+    if install_missing_tools {
+        if let Some(warning) = attempt_install_missing_tools(compiler, compiler_kind) {
+            let _ = sender.send(InstallEvent::Warning(warning));
+        }
+    }
+
     fs::create_dir_all(root).map_err(|error| error.to_string())?;
     let root = fs::canonicalize(root).map_err(|error| error.to_string())?;
     fs::create_dir_all(root.join("bin")).map_err(|error| error.to_string())?;
     fs::create_dir_all(root.join("lib")).map_err(|error| error.to_string())?;
-    let binary_path = root.join("bin").join("fast");
+    let binary_path = root.join("bin").join(cli_name);
     fs::write(&binary_path, FASTLANG_BINARY).map_err(|error| error.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&binary_path, fs::Permissions::from_mode(0o755))
+            .map_err(|error| error.to_string())?;
+    }
     set_progress(sender, 0.15, "Installing the compiler");
 
     let total = count_files(&STDLIB) + STDLIB.get_dir("clib").map(count_files).unwrap_or(0);
@@ -304,7 +388,7 @@ fn install(
     set_progress(sender, 0.92, "Saving selected options");
 
     if add_to_path {
-        add_path_entry(&binary_path).map_err(|error| error.to_string())?;
+        add_path_entry(&binary_path, cli_name).map_err(|error| error.to_string())?;
     }
     set_progress(sender, 1.0, "Installation complete");
     Ok(())
@@ -381,8 +465,9 @@ fn ensure_config(path: &Path, compiler: &str) -> std::io::Result<bool> {
 }
 
 fn config_contents(compiler: &str) -> String {
+    let compiler = toml::Value::String(compiler.to_string()).to_string();
     format!(
-        "library_paths = []\ndefault_backend = \"cpp\"\ncxx_compiler = \"{compiler}\"\n\
+        "library_paths = []\ndefault_backend = \"cpp\"\ncxx_compiler = {compiler}\n\
          \n[dependencies.sqlite3]\nname = \"sqlite3\"\nversion = \"3.36.0\"\nurl = \"https://www.sqlite.org/2021/sqlite-amalgamation-3360000.zip\"\ndescription = \"SQLite Embedded Database Engine C Amalgamation\"\n\
          \n[dependencies.curl]\nname = \"curl\"\nversion = \"7.80.0\"\nurl = \"https://github.com/curl/curl/archive/refs/tags/curl-7_80_0.zip\"\ndescription = \"Command line tool and library for transferring data with URLs\"\n\
          \n[dependencies.zlib]\nname = \"zlib\"\nversion = \"1.2.11\"\nurl = \"https://github.com/madler/zlib/archive/refs/tags/v1.2.11.zip\"\ndescription = \"Zlib Compression Library\"\n\
@@ -390,7 +475,128 @@ fn config_contents(compiler: &str) -> String {
     )
 }
 
-fn add_path_entry(binary: &Path) -> std::io::Result<()> {
+fn validate_cli_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || !name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.'))
+    {
+        return Err("CLI command must contain only letters, numbers, '.', '_' or '-'.".to_string());
+    }
+    Ok(())
+}
+
+fn choose_compiler_executable() -> Option<PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        rfd::FileDialog::new()
+            .set_title("Select the C++ compiler executable")
+            .pick_file()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        None
+    }
+}
+
+fn command_available(command: &str) -> bool {
+    Command::new(command)
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+fn attempt_install_missing_tools(compiler: &str, compiler_kind: &str) -> Option<String> {
+    let needs_compiler = !command_available(compiler);
+    let needs_rust = !command_available("rustc") || !command_available("cargo");
+    if !needs_compiler && !needs_rust {
+        return None;
+    }
+
+    let manager = ["apt-get", "dnf", "pacman"]
+        .into_iter()
+        .find(|manager| command_available(manager));
+    let Some(manager) = manager else {
+        return Some(
+            "No supported Linux package manager was detected; install missing tools manually."
+                .to_string(),
+        );
+    };
+    if !command_available("pkexec") {
+        return Some(format!(
+            "Could not request administrator access. Install the missing tools manually; detected package manager: {manager}."
+        ));
+    }
+
+    let mut packages = Vec::new();
+    if needs_compiler {
+        let package = match (manager.as_ref(), compiler_kind) {
+            ("apt-get", "g++") => Some("g++"),
+            ("apt-get", "clang++") => Some("clang"),
+            ("dnf", "g++") => Some("gcc-c++"),
+            ("dnf", "clang++") => Some("clang"),
+            ("pacman", "g++") => Some("gcc"),
+            ("pacman", "clang++") => Some("clang"),
+            ("apt-get", "Custom") => Some("build-essential"),
+            ("dnf", "Custom") => Some("gcc-c++"),
+            ("pacman", "Custom") => Some("base-devel"),
+            _ => None,
+        };
+        if let Some(package) = package {
+            packages.push(package);
+        }
+    }
+    if needs_rust {
+        match manager.as_ref() {
+            "apt-get" | "dnf" => packages.extend(["rustc", "cargo"]),
+            "pacman" => packages.push("rust"),
+            _ => {}
+        }
+    }
+    if packages.is_empty() {
+        return Some(
+            "The selected compiler cannot be installed automatically on this system.".to_string(),
+        );
+    }
+
+    let args: Vec<&str> = match manager.as_ref() {
+        "apt-get" | "dnf" => {
+            let mut args = vec!["install", "-y"];
+            args.extend(packages.iter().copied());
+            args
+        }
+        "pacman" => {
+            let mut args = vec!["-S", "--needed", "--noconfirm"];
+            args.extend(packages.iter().copied());
+            args
+        }
+        _ => return Some("No supported Linux package manager was detected.".to_string()),
+    };
+
+    match Command::new("pkexec").arg(manager).args(args).status() {
+        Ok(status) if status.success() && compiler_kind == "cl.exe" && needs_compiler => Some(
+            "The Windows-only cl.exe compiler cannot be installed on Linux; select g++, clang++, or Custom instead."
+                .to_string(),
+        ),
+        Ok(status) if status.success() && compiler_kind == "Custom" && needs_compiler => Some(
+            "Rust tools and general build tools were installed, but the selected custom compiler could not be installed automatically."
+                .to_string(),
+        ),
+        Ok(status) if status.success() => None,
+        _ => Some(format!(
+            "Automatic tool installation did not complete. Install the missing tools manually with {manager}."
+        )),
+    }
+}
+
+#[cfg(unix)]
+fn add_path_entry(binary: &Path, command_name: &str) -> std::io::Result<()> {
     use std::os::unix::fs::symlink;
 
     let home = std::env::var_os("HOME")
@@ -398,7 +604,7 @@ fn add_path_entry(binary: &Path) -> std::io::Result<()> {
         .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "HOME is not set"))?;
     let local_bin = home.join(".local").join("bin");
     fs::create_dir_all(&local_bin)?;
-    let link = local_bin.join("fast");
+    let link = local_bin.join(command_name);
     if link.symlink_metadata().is_ok() {
         if fs::read_link(&link).ok().as_deref() == Some(binary) {
             return Ok(());
@@ -423,9 +629,17 @@ fn add_path_entry(binary: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+#[cfg(not(unix))]
+fn add_path_entry(_binary: &Path, _command_name: &str) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "PATH integration is supported only by the Linux installer.",
+    ))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{config_contents, ensure_config};
+    use super::{config_contents, ensure_config, validate_cli_name};
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -442,6 +656,20 @@ mod tests {
             parsed["dependencies"]["curl"]["url"].as_str(),
             Some("https://github.com/curl/curl/archive/refs/tags/curl-7_80_0.zip")
         );
+    }
+
+    #[test]
+    fn compiler_path_is_escaped_without_changing_its_value() {
+        let compiler = r#"C:\Program Files\LLVM\clang++.exe"#;
+        let parsed: toml::Value = toml::from_str(&config_contents(compiler)).unwrap();
+        assert_eq!(parsed["cxx_compiler"].as_str(), Some(compiler));
+    }
+
+    #[test]
+    fn cli_command_name_cannot_escape_bin_directory() {
+        assert!(validate_cli_name("fast-custom").is_ok());
+        assert!(validate_cli_name("../outside").is_err());
+        assert!(validate_cli_name("two words").is_err());
     }
 
     #[test]

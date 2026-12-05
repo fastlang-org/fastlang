@@ -23,18 +23,28 @@ cargo build --release
 & 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' 'installer\windows\fastlang.iss'
 ```
 
-The setup executable is written to `installer/dist/`. The wizard detects `g++`, `clang++`, `cl.exe`, `rustc`, and `cargo`, lets users choose an install directory, and offers PATH, `.fast` association, and configuration options. The native Inno uninstaller is registered with Windows Apps & Features.
+The setup executable is written to `installer/dist/FastLang-Setup-<version>-win64.exe`. The wizard detects `g++`, `clang++`, `cl.exe`, `rustc`, and `cargo`, lets users choose a compiler executable and CLI command name, and offers PATH, `.fast` association, and configuration options. An optional `winget` task attempts to install missing tools; unavailable tools do not block FastLang installation. The native Inno uninstaller is registered with Windows Apps & Features.
 
 ## Linux
 
-Build the root compiler first, then build the standalone GUI crate on Linux (or inside WSL):
+Build the root compiler first, then check, test, and build the standalone GUI crate on Linux:
 
 ```sh
 cargo build --release
+cargo check --manifest-path installer/gui/Cargo.toml --bin fastlang-setup-linux-x64
+cargo test --manifest-path installer/gui/Cargo.toml
 cargo build --release --manifest-path installer/gui/Cargo.toml --bin fastlang-setup-linux-x64
 ```
 
-The Linux binary embeds the compiler and standard library and is produced at `installer/gui/target/release/fastlang-setup-linux-x64`. The wizard installs to `~/.local/share/fastlang` by default, optionally adds `~/.local/bin` to the user's shell PATH, and can initialize `~/.fast/config.toml`.
+The Linux binary embeds the compiler and standard library and is produced at `installer/gui/target/release/fastlang-setup-linux-x64`. The wizard installs to `~/.local/share/fastlang` by default, optionally adds `~/.local/bin` to the user's shell PATH, and can initialize `~/.fast/config.toml`. It supports `g++`, `clang++`, `cl.exe`, or a custom compiler command/path, which can be entered or browsed to; optional dependency installation uses `apt-get`, `dnf`, or `pacman` and never blocks the installer when unavailable.
+
+To package Linux release artifacts after building both binaries, install `rpm` and run:
+
+```sh
+bash installer/scripts/package_linux.sh 0.1.6-a6nf
+```
+
+This writes `FastLang-Setup-<version>-linux-x64.deb`, `FastLang-Setup-<version>-linux-x64.rpm`, and `FastLang-Setup-<version>-portable-linux-x64.tar.gz` into `installer/dist/`. The portable archive contains `fast`, the GUI installer, `std/`, `clib/`, and `lib/`.
 
 ## Configuration safety
 
@@ -42,4 +52,4 @@ When selected, either installer creates the directory `~/.fast` and writes the d
 
 ## Release builds
 
-The workflow in `.github/workflows/release.yml` runs for `v*` tags, builds both GUI installers from the tagged source, and attaches the Windows x64 setup executable and Linux x64 binary to the GitHub Release. It fetches the ignored SQLite amalgamation source when it is absent from the checkout. Generated release files are kept in the ignored `installer/dist/` directory.
+The workflow in `.github/workflows/release.yml` runs for `v*` tags, builds the Windows setup and Linux `.deb`, `.rpm`, and portable archive from the tagged source, and attaches all artifacts plus `SHA256SUMS.txt` to the GitHub Release. It fetches the ignored SQLite amalgamation source when it is absent from the checkout. Windows signing is skipped unless both `WINDOWS_CERT_BASE64` and `WINDOWS_CERT_PASSWORD` secrets are configured. Release notes include the usual SmartScreen guidance. Generated release files are kept in the ignored `installer/dist/` directory.
