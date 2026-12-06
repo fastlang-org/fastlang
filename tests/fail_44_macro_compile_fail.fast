@@ -1,0 +1,22 @@
+// F1: A core-shaped if macro must be rejected structurally, independent of its name.
+macro _core_if_ &if (condition: bool) { body: block } -> {
+    return in { if (condition) { body } }
+}
+
+// F2: A sealed signature must not be overloaded.
+#[sealed]
+macro sealed_probe[value: int32] -> { return in { value; } }
+macro sealed_probe[value: str] -> { return in { value; } }
+
+// F3: @ cannot be captured through an operator escape.
+macro at_escape &[@][label: str] -> { return in { label; } }
+
+// F4: Unknown Unicode syntax outside #{...} must fail in the lexer.
+int32 invalid_symbol = ⟁;
+
+// F5: This macro expansion intentionally emits a type error; diagnostics should
+// include both the definition and invocation sites once provenance is enabled.
+macro bad_expansion[value: int32] -> { return in { str result = value; } }
+fn invoke_bad_expansion() -> void {
+    bad_expansion 17;
+}

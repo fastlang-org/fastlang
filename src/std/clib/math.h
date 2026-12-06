@@ -1,5 +1,5 @@
-#ifndef FASTLANG_CLIB_MATH_H
-#define FASTLANG_CLIB_MATH_H
+#ifndef FASTLANG_CLIB_FAST_MATH_H
+#define FASTLANG_CLIB_FAST_MATH_H
 
 #ifdef __cplusplus
 extern "C" {
@@ -18,4 +18,3 @@ double fast_ceil(double x);
 #endif
 
 #endif
-

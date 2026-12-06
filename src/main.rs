@@ -9,8 +9,8 @@ use crate::backend::*;
 use crate::frontend::parser::ast::*;
 use crate::frontend::parser::ast_json::ast_to_json_string;
 use crate::middle_end::interpreter::eval::Interpreter;
-use crate::middle_end::semantic::analyzer::decl::make_sig_key;
 use crate::middle_end::semantic::analyzer::SemanticAnalyzer;
+use crate::middle_end::semantic::analyzer::decl::make_sig_key;
 use crate::middle_end::semantic::environment::{Environment, FnSignature};
 
 pub mod backend;
@@ -109,7 +109,10 @@ pub fn locate_semantic_error_in_source(source: &str, err_msg: &str) -> (usize, u
     if err_msg.contains("Return type mismatch") {
         for (idx, line) in lines.iter().enumerate().rev() {
             let trimmed = line.trim();
-            if trimmed.starts_with("return ") || trimmed == "return;" || trimmed.starts_with("return\t") {
+            if trimmed.starts_with("return ")
+                || trimmed == "return;"
+                || trimmed.starts_with("return\t")
+            {
                 let pos = line.find("return").unwrap_or(0);
                 return (idx + 1, pos + 1);
             }
@@ -120,10 +123,20 @@ pub fn locate_semantic_error_in_source(source: &str, err_msg: &str) -> (usize, u
         let var_name = quoted[0];
         for (idx, line) in lines.iter().enumerate() {
             if let Some(pos) = line.find(var_name) {
-                let before = if pos == 0 { ' ' } else { line[..pos].chars().last().unwrap_or(' ') };
+                let before = if pos == 0 {
+                    ' '
+                } else {
+                    line[..pos].chars().last().unwrap_or(' ')
+                };
                 let after_idx = pos + var_name.len();
-                let after = if after_idx >= line.len() { ' ' } else { line[after_idx..].chars().next().unwrap_or(' ') };
-                if (!before.is_alphanumeric() && before != '_') && (!after.is_alphanumeric() && after != '_') {
+                let after = if after_idx >= line.len() {
+                    ' '
+                } else {
+                    line[after_idx..].chars().next().unwrap_or(' ')
+                };
+                if (!before.is_alphanumeric() && before != '_')
+                    && (!after.is_alphanumeric() && after != '_')
+                {
                     return (idx + 1, pos + 1);
                 }
             }
@@ -266,12 +279,12 @@ fn collect_used_clib_sources(ast_sets: &[&[Stmt]]) -> (HashSet<String>, HashSet<
     for ast in ast_sets {
         for stmt in *ast {
             if let Stmt::Declaration(Decl::Import {
-                module_path,
-                abi,
-                ..
+                module_path, abi, ..
             }) = stmt
             {
-                let is_c_import = abi.as_deref().is_some_and(|value| value.eq_ignore_ascii_case("c"));
+                let is_c_import = abi
+                    .as_deref()
+                    .is_some_and(|value| value.eq_ignore_ascii_case("c"));
                 let header = module_path.first().map(|value| value.as_str());
                 if !is_c_import && abi.is_some() {
                     continue;
@@ -350,7 +363,9 @@ fn inject_module_exports(
         for (fn_name, sigs) in mod_overloads {
             let without_dollar = fn_name.trim_start_matches('$');
             let should_inject = match imports {
-                Some(selected) => selected.contains(fn_name) || selected.contains(&without_dollar.to_string()),
+                Some(selected) => {
+                    selected.contains(fn_name) || selected.contains(&without_dollar.to_string())
+                }
                 None => true,
             };
             if should_inject {
@@ -381,7 +396,9 @@ fn inject_module_exports(
         for (m_name, overloads) in mod_macro_overloads {
             let without_dollar = m_name.trim_start_matches('$');
             let should_inject = match imports {
-                Some(selected) => selected.contains(m_name) || selected.contains(&without_dollar.to_string()),
+                Some(selected) => {
+                    selected.contains(m_name) || selected.contains(&without_dollar.to_string())
+                }
                 None => true,
             };
             if should_inject {
@@ -589,11 +606,7 @@ fn prune_decl_for_reachability(
                     })
             };
 
-            if is_kept {
-                Some(decl.clone())
-            } else {
-                None
-            }
+            if is_kept { Some(decl.clone()) } else { None }
         }
 
         Decl::ClassDecl {
@@ -796,11 +809,7 @@ fn prune_decl_for_reachability(
         Decl::ExternFnDecl { name, alias, .. } => {
             let is_kept =
                 reachable.contains(name) || alias.as_ref().is_some_and(|a| reachable.contains(a));
-            if is_kept {
-                Some(decl.clone())
-            } else {
-                None
-            }
+            if is_kept { Some(decl.clone()) } else { None }
         }
 
         Decl::ExternBlockDecl { abi, header, decls } => {
@@ -915,7 +924,10 @@ fn main() {
 
     let mut envs: HashMap<String, Rc<RefCell<Environment>>> = HashMap::new();
     let mut all_fn_overloads: HashMap<String, HashMap<String, Vec<FnSignature>>> = HashMap::new();
-    let mut all_macro_overloads: HashMap<String, HashMap<String, Vec<(Vec<Param>, BaseType, Vec<Stmt>)>>> = HashMap::new();
+    let mut all_macro_overloads: HashMap<
+        String,
+        HashMap<String, Vec<(Vec<Param>, BaseType, Vec<Stmt>)>>,
+    > = HashMap::new();
     let mut analyzed_modules = HashSet::new();
 
     let mut all_module_dep_graphs: HashMap<String, HashSet<String>> = HashMap::new();
@@ -953,8 +965,16 @@ fn main() {
                 .ok();
             }
             if envs.contains_key("std") && module.name != "std" {
-                inject_module_exports(&mut analyzer, "std", &None, &envs, &all_fn_overloads, &all_macro_overloads, debug)
-                    .ok();
+                inject_module_exports(
+                    &mut analyzer,
+                    "std",
+                    &None,
+                    &envs,
+                    &all_fn_overloads,
+                    &all_macro_overloads,
+                    debug,
+                )
+                .ok();
             }
             for (dep_name, imports) in &deps {
                 if let Err(e) = inject_module_exports(
@@ -1293,14 +1313,18 @@ fn main() {
         for entry in std::fs::read_dir(&clib_dir).into_iter().flatten().flatten() {
             let p = entry.path();
             let file_name = p.file_name().and_then(|name| name.to_str()).unwrap_or("");
-            if p.extension().and_then(|e| e.to_str()) == Some("o") && used_clib_sources.contains(file_name) {
+            if p.extension().and_then(|e| e.to_str()) == Some("o")
+                && used_clib_sources.contains(file_name)
+            {
                 clib_o_files.push(p);
             }
         }
         for entry in std::fs::read_dir(&clib_dir).into_iter().flatten().flatten() {
             let p = entry.path();
             let file_name = p.file_name().and_then(|name| name.to_str()).unwrap_or("");
-            if p.extension().and_then(|e| e.to_str()) == Some("c") && used_clib_sources.contains(file_name) {
+            if p.extension().and_then(|e| e.to_str()) == Some("c")
+                && used_clib_sources.contains(file_name)
+            {
                 let o_path = p.with_extension("o");
                 if !o_path.exists() {
                     clib_c_files.push(p);
@@ -1316,10 +1340,18 @@ fn main() {
         Some(std::path::PathBuf::from("packages")),
     ];
     for p_dir in check_pkg_dirs.into_iter().flatten() {
-        if p_dir.exists() && used_clib_sources.iter().any(|name| name.starts_with("sqlite3")) {
+        if p_dir.exists()
+            && used_clib_sources
+                .iter()
+                .any(|name| name.starts_with("sqlite3"))
+        {
             let sqlite_dir = p_dir.join("sqlite3");
             if sqlite_dir.exists() {
-                for f in std::fs::read_dir(&sqlite_dir).into_iter().flatten().flatten() {
+                for f in std::fs::read_dir(&sqlite_dir)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                {
                     let p = f.path();
                     let file_name = p.file_name().and_then(|name| name.to_str()).unwrap_or("");
                     if used_clib_sources.contains(file_name) {
@@ -1343,12 +1375,16 @@ fn main() {
         if !o_file.exists() {
             let mut gcc_compile = std::process::Command::new("gcc");
             gcc_compile
-                .arg("-c").arg(c_file).arg("-o").arg(&o_file)
-                .arg("-std=c99").arg("-I.")
+                .arg("-c")
+                .arg(c_file)
+                .arg("-o")
+                .arg(&o_file)
+                .arg("-std=c99")
+                .arg("-I.")
                 .arg(format!("-I{}", build_dir.display()))
-                .arg(format!("-I{}", clib_dir.display()))
                 .arg(format!("-I{}", lib_dir.display()))
-                .arg("-Isrc/std").arg("-Isrc");
+                .arg("-Isrc/std")
+                .arg("-Isrc");
             match gcc_compile.status() {
                 Ok(status) if status.success() => {}
                 Ok(_) => {
@@ -1356,7 +1392,11 @@ fn main() {
                     std::process::exit(1);
                 }
                 Err(error) => {
-                    eprintln!("Could not compile C dependency {}: {}", c_file.display(), error);
+                    eprintln!(
+                        "Could not compile C dependency {}: {}",
+                        c_file.display(),
+                        error
+                    );
                     std::process::exit(1);
                 }
             }

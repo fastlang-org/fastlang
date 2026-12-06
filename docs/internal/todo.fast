@@ -3538,3 +3538,10 @@ macro _map_<K,V> [map : ident]{
 //! the all of the files in clib is inserted anyway even if we don't use them in the code 
 //! and the sqlite3 is always be built and it gave multiples errors stoping the build process
 //! and the build process only works if there is a sqlite3.o which is dum 
+//! fixed 
+// we need to make sure `fast run` does not build if there is no changes in the code or the dependencies
+// new TokenStream in #{}
+...[] // for repeating at least once
+...[]? // for repeating zero or more times
+ | // maybe for or
+ or // maybe for or

@@ -1,4 +1,4 @@
-use crate::frontend::lexer::token::{Token, TokenKind};
+use crate::frontend::lexer::token::{Span, SyntaxContext, Token, TokenKind};
 
 pub struct Scanner {
     source: Vec<char>,
@@ -9,6 +9,7 @@ pub struct Scanner {
     template_stack: Vec<usize>,
     code_brace_stack: Vec<usize>,
     at_f_pending: bool,
+    token_stream_depth: usize,
 }
 
 impl Scanner {
@@ -40,6 +41,7 @@ impl Scanner {
             template_stack: Vec::new(),
             code_brace_stack: Vec::new(),
             at_f_pending: false,
+            token_stream_depth: 0,
         }
     }
 
@@ -435,6 +437,7 @@ impl Scanner {
 
         let c = self.advance().unwrap();
 
+        let start_offset = self.position.saturating_sub(1);
         let kind = match c {
             'a'..='z' | 'A'..='Z' | '_' | '$' => {
                 if (c == 'u' || c == 'U') && self.peek() == Some('"') {
@@ -847,29 +850,83 @@ impl Scanner {
             '#' => {
                 if let Some('{') = self.peek() {
                     self.advance(); // consume '{'
-                    let _start_line: usize = self.line;
+                    self.token_stream_depth += 1;
                     let mut text = String::new();
-                    let mut depth = 1;
+                    let mut stack = vec!['}'];
+                    let mut in_string = false;
+                    let mut escaped = false;
+                    let mut closed = false;
                     while !self.is_at_end() {
                         let ch = self.advance().unwrap();
-                        if ch == '{' {
-                            depth += 1;
+                        if in_string {
                             text.push(ch);
-                        } else if ch == '}' {
-                            depth -= 1;
-                            if depth == 0 {
-                                break;
+                            if escaped {
+                                escaped = false;
+                            } else if ch == '\\' {
+                                escaped = true;
+                            } else if ch == '"' {
+                                in_string = false;
                             }
-                            text.push(ch);
-                        } else {
                             if ch == '\n' {
                                 self.line += 1;
                                 self.column = 1;
                             }
+                            continue;
+                        }
+                        if ch == '"' {
+                            in_string = true;
                             text.push(ch);
+                            continue;
+                        }
+                        match ch {
+                            '{' => {
+                                stack.push('}');
+                                text.push(ch);
+                            }
+                            '(' => {
+                                stack.push(')');
+                                text.push(ch);
+                            }
+                            '[' => {
+                                stack.push(']');
+                                text.push(ch);
+                            }
+                            '}' | ')' | ']' => {
+                                if stack.last().copied() != Some(ch) {
+                                    self.token_stream_depth =
+                                        self.token_stream_depth.saturating_sub(1);
+                                    return Token::new(
+                                        TokenKind::Error(format!(
+                                            "Mismatched delimiter '{}' in TokenStream at line {}",
+                                            ch, start_line
+                                        )),
+                                        start_line,
+                                        start_column,
+                                    );
+                                }
+                                stack.pop();
+                                if stack.is_empty() {
+                                    closed = true;
+                                    break;
+                                }
+                                text.push(ch);
+                            }
+                            _ => text.push(ch),
+                        }
+                        if ch == '\n' {
+                            self.line += 1;
+                            self.column = 1;
                         }
                     }
-                    TokenKind::TemplateText(text)
+                    self.token_stream_depth = self.token_stream_depth.saturating_sub(1);
+                    if !closed {
+                        TokenKind::Error(format!(
+                            "Unterminated balanced TokenStream block starting at line {}",
+                            start_line
+                        ))
+                    } else {
+                        TokenKind::TokenStream(text)
+                    }
                 } else {
                     TokenKind::Hash
                 }
@@ -891,7 +948,10 @@ impl Scanner {
                     text.push(ch);
                 }
                 if !closed {
-                    TokenKind::Error(format!("Unterminated raw template delimited by backticks at line {}", start_line))
+                    TokenKind::Error(format!(
+                        "Unterminated raw template delimited by backticks at line {}",
+                        start_line
+                    ))
                 } else {
                     let trimmed = text.trim();
                     let inner = if trimmed.starts_with('[') && trimmed.ends_with(']') {
@@ -903,12 +963,29 @@ impl Scanner {
                 }
             }
 
+            other if !other.is_ascii() => TokenKind::Unknown {
+                text: other.to_string(),
+                span: Span {
+                    lo: start_offset,
+                    hi: self.position,
+                    ctxt: SyntaxContext::default(),
+                },
+            },
             other => TokenKind::Error(format!(
                 "Unexpected character '{}' at line {}",
                 other, start_line
             )),
         };
 
-        Token::new(kind, start_line, start_column)
+        Token::with_span(
+            kind,
+            start_line,
+            start_column,
+            Span {
+                lo: start_offset,
+                hi: self.position,
+                ctxt: SyntaxContext::default(),
+            },
+        )
     }
 }

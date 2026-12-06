@@ -1,0 +1,17 @@
+// Compile-time token utilities.
+// TokenStream is currently represented by raw block text at the parser boundary.
+public blueprint TokenStream -> {
+    char content[];
+}
+
+public impl TokenStream -> {
+    fn as_str() -> str {
+        return this.content.as_str();
+    }
+    fn len() -> usize {
+        return this.content.len;
+    }
+    fn tokens() -> str[] {
+        return [this.content];
+    }
+}

@@ -1,0 +1,32 @@
+// Option and Result types and their operations.
+public enum Option<T> -> {
+    Some(T),
+    None,
+}
+public enum Result<T> -> {
+    Ok(T),
+    Err(char[]),
+}
+
+public impl Option<T> -> {
+    fn is_Some() -> bool {
+        match this { Some(_) => return true, None => return false, }
+        return false;
+    }
+    fn is_None() -> bool {
+        match this { Some(_) => return false, None => return true, }
+        return true;
+    }
+    fn get() -> T {
+        match this {
+            Some(val) => { return val; }
+            None => { throw new Error("Option is None"); }
+        }
+    }
+    fn get_or(default_val := T.default()) -> T {
+        match this { Some(val) => { return val; } None => { return default_val; } }
+    }
+    fn as_str() -> str {
+        match this { Some(val) => { return "Some(" + val + ")"; } None => { return "None"; } }
+    }
+}

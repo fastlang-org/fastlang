@@ -1,0 +1,2 @@
+// Generic collection implementations are split into this component during
+// modularization. The compatibility module remains the active entrypoint.

@@ -66,22 +66,58 @@ fn test_project_system_cli() {
     );
 
     // Verify on-demand std: only types, error, and imported fmt are generated
-    assert!(app_dir.join("build/lib/std_types.hpp").exists(), "std_types.hpp should exist");
-    assert!(app_dir.join("build/lib/std_error.hpp").exists(), "std_error.hpp should exist");
-    assert!(app_dir.join("build/lib/std_fmt.hpp").exists(), "std_fmt.hpp should exist");
-    assert!(!app_dir.join("build/lib/std_io.hpp").exists(), "std_io.hpp must NOT be generated if unimported");
-    assert!(!app_dir.join("build/lib/std_mem.hpp").exists(), "std_mem.hpp must NOT be generated if unimported");
-    assert!(!app_dir.join("build/lib/std_string.hpp").exists(), "std_string.hpp must NOT be generated if unimported");
-    assert!(!app_dir.join("build/lib/std_range.hpp").exists(), "std_range.hpp must NOT be generated if unimported");
-    assert!(app_dir.join("build/clib/fmt.c").exists(), "fmt.c should be linked because fmt is imported");
-    assert!(!app_dir.join("build/clib/sql.c").exists(), "sql.c must not be linked when SQL is unimported");
-    assert!(!app_dir.join("build/clib/sqlite3.c").exists(), "sqlite3.c must not be linked when SQL is unimported");
-    assert!(!app_dir.join("build/clib/io.c").exists(), "io.c must not be linked when io is unimported");
+    assert!(
+        app_dir.join("build/lib/std_types.hpp").exists(),
+        "std_types.hpp should exist"
+    );
+    assert!(
+        app_dir.join("build/lib/std_error.hpp").exists(),
+        "std_error.hpp should exist"
+    );
+    assert!(
+        app_dir.join("build/lib/std_fmt.hpp").exists(),
+        "std_fmt.hpp should exist"
+    );
+    assert!(
+        !app_dir.join("build/lib/std_io.hpp").exists(),
+        "std_io.hpp must NOT be generated if unimported"
+    );
+    assert!(
+        !app_dir.join("build/lib/std_mem.hpp").exists(),
+        "std_mem.hpp must NOT be generated if unimported"
+    );
+    assert!(
+        !app_dir.join("build/lib/std_string.hpp").exists(),
+        "std_string.hpp must NOT be generated if unimported"
+    );
+    assert!(
+        !app_dir.join("build/lib/std_range.hpp").exists(),
+        "std_range.hpp must NOT be generated if unimported"
+    );
+    assert!(
+        app_dir.join("build/clib/fmt.c").exists(),
+        "fmt.c should be linked because fmt is imported"
+    );
+    assert!(
+        !app_dir.join("build/clib/sql.c").exists(),
+        "sql.c must not be linked when SQL is unimported"
+    );
+    assert!(
+        !app_dir.join("build/clib/sqlite3.c").exists(),
+        "sqlite3.c must not be linked when SQL is unimported"
+    );
+    assert!(
+        !app_dir.join("build/clib/io.c").exists(),
+        "io.c must not be linked when io is unimported"
+    );
 
     // 3. Test 'fast run <script>'
     let toml_path = app_dir.join("Fast.toml");
     let toml_content = fs::read_to_string(&toml_path).unwrap();
-    let updated_toml = toml_content.replace("[scripts]", "[scripts]\ncheck_version = \"echo FAST_SCRIPT_WORKS\"");
+    let updated_toml = toml_content.replace(
+        "[scripts]",
+        "[scripts]\ncheck_version = \"echo FAST_SCRIPT_WORKS\"",
+    );
     fs::write(&toml_path, updated_toml).unwrap();
 
     let output_script = Command::new(fast_bin)
@@ -229,6 +265,7 @@ fn run_directory_tests(test_dir: &Path, backend: &str) {
                 }
                 println!("--> Starting test: {}", filename);
                 let should_fail = filename.starts_with("fail_")
+                    || filename.starts_with("fail-")
                     || filename.contains("_fail_")
                     || filename.contains("fail");
 

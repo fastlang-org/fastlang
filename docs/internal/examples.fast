@@ -592,3 +592,260 @@ loopy => while (counter < 10) {
     println("Counter is: ", counter);
     counter = counter + 1;
 }
+
+// new examples  :
+import std::fmt;
+import std::collections;
+import std::range;
+
+// =========================================================================
+// PART 1: Core Language & Control-Flow Macros (Working & Upgraded)
+// =========================================================================
+
+// 1. Infix Range Macro (1+ implicit, single match)
+public #[sealed]
+macro _range_ [start : int32]&[..][end : int32] -> {
+    return in range(start, end);
+}
+
+// 2. Map Initializer Macro (1+ repetition `...[]` + sequential `return in` inside loop)
+public macro _map_<K, V> [map : ident] {
+    ...[
+        [key : K]&[:][val : V]&[,]?
+    ]
+} -> {
+    int32 i = 0;
+    for k in key {
+        return in {
+            map.insert(k, val[i]);
+        };
+        i = i + 1;
+    }
+}
+
+// 3. Python-Style `if / elif / else` Macro
+// Tests: 0+ repetition `...[]?`, 0-or-1 optional `[...]?` -> `Option<block>`, and streaming `return in`
+public macro _py_if_ &if [cond : bool]&[:][then : block]
+    ...[&elif [elif_conds : bool]&[:][elif_thens : block]]?
+    [&else&[:][otherwise : block]]?
+&end -> {
+    return in {
+        if (cond) {
+            then
+        }
+    };
+    int32 i = 0;
+    for cnd in elif_conds {
+        return in {
+            else if (cnd) {
+                elif_thens[i]
+            }
+        };
+        i = i + 1;
+    }
+    if (otherwise.is_some()) {
+        block else_blk = otherwise.unwrap();
+        return in {
+            else {
+                else_blk
+            }
+        };
+    }
+}
+
+// 4. Python-Style `for` Loop Macro (expr iterable, does not collide with `for k in 0..2 { ... }`)
+public macro _py_for_ &for [var : ident]&in[iterable : expr]&[:][body : block]&end -> {
+    return in {
+        for var in iterable {
+            body
+        }
+    };
+}
+
+// =========================================================================
+// PART 2: TokenStream (`#{...}`) & Sealed `@label` FFI Scopes
+// =========================================================================
+
+// 5. Generic Sealed FFI Scope (`@xml`, `@svg`, etc.)
+public #[sealed]
+macro _ffi_scope_ @[scope_kind : str]#{inner : TokenStream} -> {
+    return in {
+        Document[scope_kind](DocumentPayload {
+            name = "." + scope_kind,
+            content = inner.as_str(),
+            created = Time::now(),
+            updated = Time::now(),
+        });
+    };
+}
+
+// 6. Dedicated Literal `@html` Macro (beats parametric `@[scope_kind]` by R7 specificity)
+public #[sealed]
+macro _html_ @html #{body : TokenStream} -> {
+    return in {
+        Document::Html(DocumentPayload {
+            name = ".html",
+            content = body.as_str(),
+            created = Time::now(),
+            updated = Time::now(),
+        });
+    };
+}
+
+// 7. Embedded SQL DSL with Compile-Time Method Reflection (`@compile`)
+public #[sealed]
+macro _sql_ @[db : ident]&[?] #{query : TokenStream} -> {
+    @compile {
+        if (!typeof(db).has_method("exec_query")) {
+            @compile::throw new Error("Target identifier does not implement 'exec_query'");
+        }
+    }
+    return in {
+        db.exec_query(query.as_str());
+    };
+}
+
+// 8. Foreign / Alien TokenStream Block (tests `Token::Unknown` inside balanced `#{...}`)
+public macro _alien_code_ &[::]&[_]&[::] #{code : TokenStream} -> {
+    return in {
+        alien_translator(code);
+    };
+}
+
+// =========================================================================
+// PART 3: Stress Tests (Alternation `|`, Nested `...[]`, and Hygiene)
+// =========================================================================
+
+// 9. Functional Pipe Operator Chain (`1+` repetition)
+public macro _pipe_ [initial : expr] ...[ &[|]&[>] [step : expr] ] -> {
+    return in {
+        step.reduce(initial, (acc, fn_expr) => {
+            return fn_expr(acc);
+        });
+    };
+}
+
+// 10. Expression Match Builder with Alternation `|` (`=>` or `->`)
+public macro _match_expr_ &match [target : expr] {
+    ...[
+        [pattern : expr] (&[=>] | &[->]) [result : expr]&[,]?
+    ]
+} -> {
+    return in {
+        pattern.find_index((p) => p == target)
+            |> (idx) => result[idx];
+    };
+}
+
+// 11. Nested Repetition (`...[]` inside `...[]`) — Declarative Table / Schema
+public macro _table_ &table [table_name : ident] {
+    ...[
+        &row [row_name : ident] {
+            ...[
+                [col : ident] &[:] [val : expr]
+            ]
+        }
+    ]
+} -> {
+    return in {
+        tbl := Table::new(table_name.as_str());
+        int32 r = 0;
+        for rn in row_name {
+            tbl.add_row(rn.as_str(), col[r], val[r]);
+            r = r + 1;
+        }
+        tbl;
+    };
+}
+
+// 12. Hygiene Stress Test — Macro-Internal Temporaries Must Not Collide With Caller
+public macro _swap_ &swap [a : ident]&[,] [b : ident]&[;] -> {
+    return in {
+        tmp := a;
+        a = b;
+        b = tmp;
+    };
+}
+
+// =========================================================================
+// PART 4: Executable Verification Suite
+// =========================================================================
+
+fn main() -> int32 {
+    // Test 1 & 2: _map_ with trailing comma optionality
+    HashMap<str, int32> scores = new HashMap<str, int32>();
+    scores {
+        "alice" : 90,
+        "bob" : 85
+    };
+    if (scores.get("alice").get_or(0) != 90) { return 1; }
+
+    // Test 3: _py_if_ with multiple `elif` and `else`
+    int32 score = 82;
+    str grade = "F";
+    if score >= 90 :
+        grade = "A";
+    elif score >= 80 :
+        grade = "B";
+    elif score >= 70 :
+        grade = "C";
+    else :
+        grade = "D";
+    end
+    if (grade != "B") { return 2; }
+
+    // Test 3b: _py_if_ with ZERO `elif` and NO `else` (`...[]?` and `[...]?` empty)
+    bool triggered = false;
+    if score == 82 :
+        triggered = true;
+    end
+    if (!triggered) { return 3; }
+
+    // Test 4: _py_for_ alongside normal C-style `for`
+    int32 sum = 0;
+    for i in 0..5 :
+        sum = sum + i;
+    end
+    for k in 0..2 {
+        sum = sum + k;
+    }
+    if (sum != 11) { return 4; }
+
+    // Test 8: TokenStream preserving unknown symbols inside `#{...}`
+    str raw_alien = ::_:: #{ ⟁ ◈[Ψ₀] ⟶ ⊕("Cosmos") ⟲ ∅ };
+    if (raw_alien.len == 0) { return 5; }
+
+    // Test 12: Hygiene check — caller also defines `tmp` in the same scope!
+    int32 tmp = 999;
+    int32 x = 10;
+    int32 y = 20;
+    swap x, y;
+    if (x != 20 || y != 10 || tmp != 999) { return 6; }
+
+    println("ALL MACRO SPEC & STRESS TESTS PASSED");
+    return 0;
+}
+
+// =========================================================================
+// PART 5: Compile-Fail Matrix (Must Be Rejected in `tests/11_macro_compile_fail.fast`)
+// =========================================================================
+// Case F1 (Core Syntax Protection):
+//   macro _bad_if_ &if &[ ( ] [c : expr] &[ ) ] [b : block] -> { ... }
+//   Expected: Compile Error — pattern collides with core `if (...) { ... }` syntax.
+//
+// Case F2 (`#[sealed]` Protection):
+//   macro _hijack_html_ @html #{b : TokenStream} -> { ... }
+//   Expected: Compile Error — cannot overload `#[sealed]` macro `_html_`.
+//
+// Case F3 (`@` Bypass Ban):
+//   macro _bypass_at_ &[@][name : ident]#{b : TokenStream} -> { ... }
+//   Expected: Compile Error — `&[@]` followed by identifier is forbidden; `@` is reserved for `@label`.
+//
+// Case F4 (`Token::Unknown` Outside `#{...}`):
+//   int32 bad = ⟁;
+//   Expected: Lexer/Syntax Error — unknown token outside balanced `#{...}` TokenStream.
+//
+// Case F5 (Dual-Span Provenance on Post-Expansion Error):
+//   macro _type_bug_ &bad_assign [v : ident]&[;] -> { return in { v = "not_an_int"; }; }
+//   int32 num = 5; bad_assign num;
+//   Expected: Pass-2 Type Error pointing to BOTH `_type_bug_` definition AND caller site `bad_assign num;`.

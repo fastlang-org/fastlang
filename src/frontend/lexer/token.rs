@@ -1,3 +1,49 @@
+use std::sync::{Mutex, OnceLock};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct ExpnId(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct SyntaxContext(pub ExpnId);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Span {
+    pub lo: usize,
+    pub hi: usize,
+    pub ctxt: SyntaxContext,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExpansionInfo {
+    pub call_site: Span,
+    pub def_site: Span,
+}
+
+static EXPANSIONS: OnceLock<Mutex<Vec<ExpansionInfo>>> = OnceLock::new();
+
+pub fn register_expansion(call_site: Span, def_site: Span) -> ExpnId {
+    let table = EXPANSIONS.get_or_init(|| Mutex::new(Vec::new()));
+    let mut entries = table.lock().expect("expansion table lock poisoned");
+    let id = ExpnId(entries.len() as u32 + 1);
+    entries.push(ExpansionInfo {
+        call_site,
+        def_site,
+    });
+    id
+}
+
+pub fn expansion_info(id: ExpnId) -> Option<ExpansionInfo> {
+    if id.0 == 0 {
+        return None;
+    }
+    EXPANSIONS
+        .get()?
+        .lock()
+        .ok()?
+        .get(id.0 as usize - 1)
+        .copied()
+}
+
 #[derive(Debug, PartialEq, Clone)]
 pub enum TokenKind {
     // 1. Data Types
@@ -50,12 +96,14 @@ pub enum TokenKind {
     Throw, // throw
 
     //new meta
-    Leave,                // leave
-    Yield,                // yield
-    Goto,                 // goto
-    Label,                // label //! todo: remove it
-    LabelName(String),    // label_name  @string
-    TemplateText(String), // Raw template text inside foreign blocks
+    Leave,                                // leave
+    Yield,                                // yield
+    Goto,                                 // goto
+    Label,                                // label //! todo: remove it
+    LabelName(String),                    // label_name  @string
+    TemplateText(String),                 // Raw template text inside foreign blocks
+    TokenStream(String),                  // Balanced raw token stream from #{...}
+    Unknown { text: String, span: Span }, // Unrecognized text within a TokenStream block
     // comments
     MultiLineComment,
     InlineComment,
@@ -166,13 +214,13 @@ pub enum TokenKind {
     DoubleLBrace, // {{
     DoubleRBrace, // }}
     LBracket,     // [
-    RBracket,    // ]
-    Colon,       // :
-    DoubleColon, // ::
-    Walrus,      // :=
-    Comma,       // ,
-    SemiColon,   // ;
-    Question,    // ?
+    RBracket,     // ]
+    Colon,        // :
+    DoubleColon,  // ::
+    Walrus,       // :=
+    Comma,        // ,
+    SemiColon,    // ;
+    Question,     // ?
 
     EOF,
     Error(String), // lexical error with a human-readable message; scanning continues
@@ -227,6 +275,8 @@ impl TokenKind {
             TokenKind::Label => "label",
             TokenKind::LabelName(v) => v,
             TokenKind::TemplateText(v) => v,
+            TokenKind::TokenStream(v) => v,
+            TokenKind::Unknown { text, .. } => text,
             TokenKind::TypeClass => "class",
             TokenKind::TypeMacro => "macro",
             TokenKind::TypeEnum => "enum",
@@ -323,15 +373,40 @@ impl TokenKind {
 /// A token plus the source position where it *starts*. Position is captured
 /// before any of the token's characters are consumed, so it points at the
 /// first character of the lexeme, not the character after it.
-#[derive(Debug, PartialEq, Clone)]
+#[derive(Debug, Clone)]
 pub struct Token {
     pub kind: TokenKind,
     pub line: usize,
     pub column: usize,
+    pub span: Span,
+}
+
+impl PartialEq for Token {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.line == other.line && self.column == other.column
+    }
 }
 
 impl Token {
     pub fn new(kind: TokenKind, line: usize, column: usize) -> Self {
-        Token { kind, line, column }
+        Token {
+            kind,
+            line,
+            column,
+            span: Span {
+                lo: 0,
+                hi: 0,
+                ctxt: SyntaxContext::default(),
+            },
+        }
+    }
+
+    pub fn with_span(kind: TokenKind, line: usize, column: usize, span: Span) -> Self {
+        Token {
+            kind,
+            line,
+            column,
+            span,
+        }
     }
 }

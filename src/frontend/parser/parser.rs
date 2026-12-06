@@ -1,7 +1,7 @@
 use core::mem::discriminant;
 use std::collections::HashMap;
 
-use crate::frontend::lexer::token::{Token, TokenKind};
+use crate::frontend::lexer::token::{Span, SyntaxContext, Token, TokenKind};
 use crate::frontend::parser::ast::*;
 
 // Fallback token returned when `current` runs past the end of the stream.
@@ -11,6 +11,11 @@ const EOF_TOKEN: Token = Token {
     kind: TokenKind::EOF,
     line: 0,
     column: 0,
+    span: Span {
+        lo: 0,
+        hi: 0,
+        ctxt: SyntaxContext(crate::frontend::lexer::token::ExpnId(0)),
+    },
 };
 
 pub struct Parser {
@@ -41,7 +46,9 @@ impl Parser {
                     }
                 }
             } else if let TokenKind::LabelName(ref lbl) = tokens[i].kind {
-                if lbl == "@compile" && tokens.get(i + 1).map(|t| &t.kind) == Some(&TokenKind::DoubleColon) {
+                if lbl == "@compile"
+                    && tokens.get(i + 1).map(|t| &t.kind) == Some(&TokenKind::DoubleColon)
+                {
                     if tokens.get(i + 2).map(|t| &t.kind) == Some(&TokenKind::TypeMacro) {
                         if let Some(next) = tokens.get(i + 3) {
                             match &next.kind {
@@ -115,7 +122,7 @@ impl Parser {
     /// Keywords that can legally appear as identifiers in name positions
     /// (variable names, field names, parameter names).
     /// e.g. `let bool flag = ...` where 'flag' is a keyword we registered.
-    pub fn parse_program(&mut self) -> Result<Program, String> {
+    pub(crate) fn parse_program(&mut self) -> Result<Program, String> {
         let mut statements = Vec::new();
 
         while !self.is_at_end() {
@@ -123,13 +130,19 @@ impl Parser {
             match self.parse_statement(ScopeType::Global) {
                 Ok(Some(Stmt::Splice(list))) => {
                     if self.current == prev_cur {
-                        panic!("Parser infinite loop: parse_statement returned Ok(Some) without advancing at token {:?}", self.peek());
+                        panic!(
+                            "Parser infinite loop: parse_statement returned Ok(Some) without advancing at token {:?}",
+                            self.peek()
+                        );
                     }
                     statements.extend(list);
                 }
                 Ok(Some(stmt)) => {
                     if self.current == prev_cur {
-                        panic!("Parser infinite loop: parse_statement returned Ok(Some) without advancing at token {:?}", self.peek());
+                        panic!(
+                            "Parser infinite loop: parse_statement returned Ok(Some) without advancing at token {:?}",
+                            self.peek()
+                        );
                     }
                     statements.push(stmt);
                 }
@@ -137,7 +150,10 @@ impl Parser {
                 // Skip empty statements
                 Ok(None) => {
                     if self.current == prev_cur {
-                        panic!("Parser infinite loop: parse_statement returned Ok(None) without advancing at token {:?}", self.peek());
+                        panic!(
+                            "Parser infinite loop: parse_statement returned Ok(None) without advancing at token {:?}",
+                            self.peek()
+                        );
                     }
                     continue;
                 }
@@ -147,9 +163,7 @@ impl Parser {
                 }
             }
         }
-        Ok(Program {
-            statements,
-        })
+        Ok(Program { statements })
     }
 
     pub(crate) fn consume(
@@ -165,7 +179,10 @@ impl Parser {
             let line = tok.line;
             let col = tok.column;
             self.tokens[self.current].kind = TokenKind::Greater;
-            self.tokens.insert(self.current + 1, Token::new(TokenKind::Greater, line, col + 1));
+            self.tokens.insert(
+                self.current + 1,
+                Token::new(TokenKind::Greater, line, col + 1),
+            );
             Ok(self.advance())
         } else if expected == TokenKind::LBrace && self.peek().kind == TokenKind::DoubleLBrace {
             // Split `{{` into `{` followed by `{`
@@ -173,7 +190,10 @@ impl Parser {
             let line = tok.line;
             let col = tok.column;
             self.tokens[self.current].kind = TokenKind::LBrace;
-            self.tokens.insert(self.current + 1, Token::new(TokenKind::LBrace, line, col + 1));
+            self.tokens.insert(
+                self.current + 1,
+                Token::new(TokenKind::LBrace, line, col + 1),
+            );
             Ok(self.advance())
         } else if expected == TokenKind::RBrace && self.peek().kind == TokenKind::DoubleRBrace {
             // Split `}}` into `}` followed by `}`
@@ -181,7 +201,10 @@ impl Parser {
             let line = tok.line;
             let col = tok.column;
             self.tokens[self.current].kind = TokenKind::RBrace;
-            self.tokens.insert(self.current + 1, Token::new(TokenKind::RBrace, line, col + 1));
+            self.tokens.insert(
+                self.current + 1,
+                Token::new(TokenKind::RBrace, line, col + 1),
+            );
             Ok(self.advance())
         } else {
             // Future location for line-based diagnostics and hints

@@ -36,8 +36,10 @@ macro _py_if_ &if [cond : bool]&[:][then : block]&else&[:][otherwise : block]&en
 // `for i in 0..5 :` has no colon after `in`; `iterable` uses `expr` so range
 // expressions like `0..5` (via the std::range infix macro) are accepted.
 macro _py_for_ &for [var : ident]&in[iterable : expr]&[:][body : block]&end -> {
-    for var in iterable {
-        return in { body }
+    return in {
+        for var in iterable {
+            body;
+        }
     }
 }
 

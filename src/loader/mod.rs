@@ -5,9 +5,12 @@ use crate::frontend::lexer::scanner::Scanner;
 use crate::frontend::lexer::token::TokenKind;
 use crate::frontend::parser::ast::{Decl, Stmt, TypeMetadata, Visibility};
 use crate::frontend::parser::parser::Parser;
-use crate::project::{resolve_and_fetch_dependency, FastManifest, GlobalConfig};
+use crate::project::{FastManifest, GlobalConfig, resolve_and_fetch_dependency};
 use crate::{extract_line_col_from_msg, report_visual_error};
-pub fn merge_metadata(target: &mut HashMap<String, TypeMetadata>, incoming: HashMap<String, TypeMetadata>) {
+pub fn merge_metadata(
+    target: &mut HashMap<String, TypeMetadata>,
+    incoming: HashMap<String, TypeMetadata>,
+) {
     for (k, v) in incoming {
         let entry = target.entry(k).or_insert_with(|| v.clone());
         entry.methods.extend(v.methods);
@@ -138,9 +141,13 @@ impl ProjectLoader {
 
         let src_dir = project_root.join("src");
         if src_dir.exists() {
-            loader.include_paths.insert(0, format!("{}/", src_dir.display()));
+            loader
+                .include_paths
+                .insert(0, format!("{}/", src_dir.display()));
         }
-        loader.include_paths.insert(0, format!("{}/", project_root.display()));
+        loader
+            .include_paths
+            .insert(0, format!("{}/", project_root.display()));
         loader
     }
 
@@ -171,6 +178,15 @@ impl ProjectLoader {
                     let test = s_dir.join(format!("{}{}", sub, ext));
                     if test.exists() {
                         return Some(test.to_string_lossy().to_string());
+                    }
+                }
+                for s_dir in &std_dirs {
+                    let directory = s_dir.join(sub);
+                    if let Some(name) = Path::new(sub).file_name() {
+                        let entry = directory.join(format!("{}{}", name.to_string_lossy(), ext));
+                        if entry.exists() {
+                            return Some(entry.to_string_lossy().to_string());
+                        }
                     }
                 }
                 let test = format!("src/{}{}", mod_name, ext);
@@ -204,8 +220,14 @@ impl ProjectLoader {
             if pkg_dir.exists() {
                 for ext in &extensions {
                     let candidates = [
-                        pkg_dir.join(mod_name).join("src").join(format!("lib{}", ext)),
-                        pkg_dir.join(mod_name).join("src").join(format!("main{}", ext)),
+                        pkg_dir
+                            .join(mod_name)
+                            .join("src")
+                            .join(format!("lib{}", ext)),
+                        pkg_dir
+                            .join(mod_name)
+                            .join("src")
+                            .join(format!("main{}", ext)),
                         pkg_dir.join(mod_name).join(format!("lib{}", ext)),
                         pkg_dir.join(mod_name).join(format!("{}{}", mod_name, ext)),
                         pkg_dir.join(format!("{}{}", mod_name, ext)),
@@ -224,7 +246,10 @@ impl ProjectLoader {
             if lib_dir.exists() {
                 for ext in &extensions {
                     let candidates = [
-                        lib_dir.join(mod_name).join("src").join(format!("lib{}", ext)),
+                        lib_dir
+                            .join(mod_name)
+                            .join("src")
+                            .join(format!("lib{}", ext)),
                         lib_dir.join(mod_name).join(format!("{}{}", mod_name, ext)),
                         lib_dir.join(format!("{}{}", mod_name, ext)),
                     ];
@@ -243,6 +268,13 @@ impl ProjectLoader {
                 let test = format!("{}{}{}", path, mod_name, ext);
                 if Path::new(&test).exists() {
                     return Some(test);
+                }
+                let module_path = Path::new(path).join(mod_name);
+                if let Some(name) = Path::new(mod_name).file_name() {
+                    let entry = module_path.join(format!("{}{}", name.to_string_lossy(), ext));
+                    if entry.exists() {
+                        return Some(entry.to_string_lossy().to_string());
+                    }
                 }
             }
 
@@ -264,7 +296,11 @@ impl ProjectLoader {
                 ..
             }) = stmt
             {
-                if abi.is_some() || module_path.first().is_some_and(|p| p.ends_with(".h") || p.ends_with(".hpp")) {
+                if abi.is_some()
+                    || module_path
+                        .first()
+                        .is_some_and(|p| p.ends_with(".h") || p.ends_with(".hpp"))
+                {
                     continue;
                 }
                 let mut path_clone = module_path.clone();
@@ -310,6 +346,15 @@ impl ProjectLoader {
                         return Some(test.to_string_lossy().to_string());
                     }
                 }
+                for s_dir in &std_dirs {
+                    let directory = s_dir.join(sub);
+                    if let Some(name) = Path::new(sub).file_name() {
+                        let entry = directory.join(format!("{}{}", name.to_string_lossy(), ext));
+                        if entry.exists() {
+                            return Some(entry.to_string_lossy().to_string());
+                        }
+                    }
+                }
                 let test = format!("src/{}{}", mod_name, ext);
                 if Path::new(&test).exists() {
                     return Some(test);
@@ -331,8 +376,14 @@ impl ProjectLoader {
                 let pkg_dir = curr.join("packages");
                 if pkg_dir.exists() {
                     let candidates = [
-                        pkg_dir.join(mod_name).join("src").join(format!("lib{}", ext)),
-                        pkg_dir.join(mod_name).join("src").join(format!("main{}", ext)),
+                        pkg_dir
+                            .join(mod_name)
+                            .join("src")
+                            .join(format!("lib{}", ext)),
+                        pkg_dir
+                            .join(mod_name)
+                            .join("src")
+                            .join(format!("main{}", ext)),
                         pkg_dir.join(mod_name).join(format!("lib{}", ext)),
                         pkg_dir.join(mod_name).join(format!("{}{}", mod_name, ext)),
                         pkg_dir.join(format!("{}{}", mod_name, ext)),
@@ -349,6 +400,13 @@ impl ProjectLoader {
                 let test = format!("{}{}{}", path, mod_name, ext);
                 if Path::new(&test).exists() {
                     return Some(test);
+                }
+                let module_path = Path::new(path).join(mod_name);
+                if let Some(name) = Path::new(mod_name).file_name() {
+                    let entry = module_path.join(format!("{}{}", name.to_string_lossy(), ext));
+                    if entry.exists() {
+                        return Some(entry.to_string_lossy().to_string());
+                    }
                 }
             }
 
@@ -404,7 +462,10 @@ impl ProjectLoader {
                         for item in arr {
                             if let Some(item_table) = item.as_table() {
                                 if let Some(n) = item_table.get("name").and_then(|v| v.as_str()) {
-                                    let ver = item_table.get("version").and_then(|v| v.as_str()).map(|s| s.to_string());
+                                    let ver = item_table
+                                        .get("version")
+                                        .and_then(|v| v.as_str())
+                                        .map(|s| s.to_string());
                                     extracted.push((n.to_string(), ver));
                                 }
                             } else if let Some(n) = item.as_str() {
@@ -415,7 +476,10 @@ impl ProjectLoader {
                         for (k, v) in t {
                             let ver = match v {
                                 toml::Value::String(s) => Some(s.clone()),
-                                toml::Value::Table(inner) => inner.get("version").and_then(|x| x.as_str()).map(|s| s.to_string()),
+                                toml::Value::Table(inner) => inner
+                                    .get("version")
+                                    .and_then(|x| x.as_str())
+                                    .map(|s| s.to_string()),
                                 _ => None,
                             };
                             extracted.push((k.clone(), ver));
@@ -424,12 +488,16 @@ impl ProjectLoader {
                 }
 
                 for (k, v) in table {
-                    if k == "dependencies" || k == "packages" || k == "dependency" || k == "package" {
+                    if k == "dependencies" || k == "packages" || k == "dependency" || k == "package"
+                    {
                         continue;
                     }
                     let ver = match v {
                         toml::Value::String(s) => Some(s.clone()),
-                        toml::Value::Table(inner) => inner.get("version").and_then(|x| x.as_str()).map(|s| s.to_string()),
+                        toml::Value::Table(inner) => inner
+                            .get("version")
+                            .and_then(|x| x.as_str())
+                            .map(|s| s.to_string()),
                         _ => None,
                     };
                     extracted.push((k.clone(), ver));
@@ -448,18 +516,19 @@ impl ProjectLoader {
                 if let Some(ref mut m) = self.manifest {
                     let deps = m.dependencies.get_or_insert_with(HashMap::new);
                     if !deps.contains_key(&name) {
-                        deps.insert(name.clone(), ver.clone().unwrap_or_else(|| "latest".to_string()));
+                        deps.insert(
+                            name.clone(),
+                            ver.clone().unwrap_or_else(|| "latest".to_string()),
+                        );
                         if let Some(ref root) = self.project_root {
                             let _ = m.save_to_file(&root.join("Fast.toml"));
                         }
                     }
                 }
 
-                if let Ok(pkg_path) = resolve_and_fetch_dependency(
-                    &name,
-                    ver.as_deref(),
-                    &packages_dir,
-                ) {
+                if let Ok(pkg_path) =
+                    resolve_and_fetch_dependency(&name, ver.as_deref(), &packages_dir)
+                {
                     let path_str = format!("{}/", pkg_path.display());
                     if !self.include_paths.contains(&path_str) {
                         self.include_paths.insert(0, path_str);
@@ -543,6 +612,17 @@ impl ProjectLoader {
         loop {
             let tok = scanner.next_token();
             let is_eof = tok.kind == TokenKind::EOF;
+            if let TokenKind::Error(ref message) = tok.kind {
+                eprintln!("Lexer Error in {}: {}", path, message);
+                return;
+            }
+            if let TokenKind::Unknown { ref text, .. } = tok.kind {
+                eprintln!(
+                    "Syntax Error in {}: unknown token '{}' outside a balanced #{{...}} TokenStream",
+                    path, text
+                );
+                return;
+            }
             if tok.kind == TokenKind::TypeMacro {
                 has_macro = true;
             }
@@ -607,28 +687,37 @@ impl ProjectLoader {
         }
     }
 
-    fn parse_file(&mut self, path: &str) -> Result<(Vec<Stmt>, HashMap<String, TypeMetadata>), String> {
+    fn parse_file(
+        &mut self,
+        path: &str,
+    ) -> Result<(Vec<Stmt>, HashMap<String, TypeMetadata>), String> {
         let contents = std::fs::read_to_string(path)
             .map_err(|_| format!("Could not read '{}'. Make sure the file exists.", path))?;
 
         self.process_file_dependencies(&contents);
-    
+
         let mut scanner = Scanner::new(contents.clone());
         let mut tokens = Vec::new();
-    
+
         loop {
             let tok = scanner.next_token();
             let is_eof = tok.kind == TokenKind::EOF;
-    
+
             if let TokenKind::Error(ref msg) = tok.kind {
-                eprintln!("[Lexer Error in {}] {}", path, msg);
+                return Err(format!("Lexer Error in {}: {}", path, msg));
             }
-    
+            if let TokenKind::Unknown { ref text, .. } = tok.kind {
+                return Err(format!(
+                    "Syntax Error in {}: unknown token '{}' outside a balanced #{{...}} TokenStream",
+                    path, text
+                ));
+            }
+
             match tok.kind {
                 TokenKind::InlineComment | TokenKind::MultiLineComment => {}
                 _ => tokens.push(tok),
             }
-    
+
             if is_eof {
                 break;
             }
@@ -657,7 +746,7 @@ impl ProjectLoader {
                 }
             }
         }
-    
+
         let mut parser = Parser::new(tokens).with_macro_patterns(self.macro_patterns.clone());
         let prog = parser.parse_program();
 
@@ -690,9 +779,17 @@ impl ProjectLoader {
                 let stmts = if let Some(ns) = set_ns_opt {
                     let resolved_ns = if ns == "." {
                         let p = Path::new(path);
-                        let folder_name = p.parent().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("");
+                        let folder_name = p
+                            .parent()
+                            .and_then(|p| p.file_name())
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("");
                         let stem_name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-                        if !folder_name.is_empty() && folder_name != "src" && folder_name != "std" && folder_name != "." {
+                        if !folder_name.is_empty()
+                            && folder_name != "src"
+                            && folder_name != "std"
+                            && folder_name != "."
+                        {
                             folder_name.to_string()
                         } else {
                             stem_name.to_string()
@@ -750,7 +847,11 @@ impl ProjectLoader {
             Err(err_msg) => {
                 let (line_opt, col_opt) = extract_line_col_from_msg(&err_msg);
                 let clean_msg = if let Some(line_idx) = err_msg.find("at line ") {
-                    err_msg[..line_idx].trim().trim_end_matches('(').trim().to_string()
+                    err_msg[..line_idx]
+                        .trim()
+                        .trim_end_matches('(')
+                        .trim()
+                        .to_string()
                 } else {
                     err_msg.clone()
                 };
@@ -768,7 +869,8 @@ impl ProjectLoader {
 
     pub fn load(&mut self, path: &str, target_module: Option<&str>) -> Result<Program, String> {
         let entry_path = if let Some(target) = target_module {
-            self.resolve_path(target).ok_or_else(|| format!("Target module '{}' not found in include paths.", target))?
+            self.resolve_path(target)
+                .ok_or_else(|| format!("Target module '{}' not found in include paths.", target))?
         } else {
             path.to_string()
         };

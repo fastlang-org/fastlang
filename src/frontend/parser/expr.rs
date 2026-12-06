@@ -588,7 +588,11 @@ impl Parser {
                     let methods = Box::new(meta.methods.clone());
 
                     if meta.ty.as_str().starts_with("enum") {
-                        let underlying_type = if let BaseType::Enum { ref underlying_type, .. } = meta.ty {
+                        let underlying_type = if let BaseType::Enum {
+                            ref underlying_type,
+                            ..
+                        } = meta.ty
+                        {
                             underlying_type.clone()
                         } else {
                             None
@@ -795,7 +799,7 @@ impl Parser {
                 self.advance();
                 self.parse_interpolated_string(&val)
             }
-            TokenKind::TemplateText(t) => {
+            TokenKind::TemplateText(t) | TokenKind::TokenStream(t) => {
                 let val = t.clone();
                 self.advance();
                 self.parse_interpolated_string(&val)
@@ -850,7 +854,7 @@ impl Parser {
 
             TokenKind::Fn => {
                 self.advance(); // consume 'fn'
-                                // Optional name or '_' (e.g. fn _(...) or fn(...))
+                // Optional name or '_' (e.g. fn _(...) or fn(...))
                 if let TokenKind::Identifier(ref name) = self.peek().kind {
                     if name == "_"
                         || self
@@ -1222,14 +1226,12 @@ impl Parser {
             }
             // --- Keywords used as identifier expressions (e.g. `flag && check`) ---
             // !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-            other => {
-                Err(format!(
-                    "Syntax Error: Unexpected token '{:?}' in expression at line {}, col {}",
-                    other,
-                    self.peek().line,
-                    self.peek().column
-                ))
-            }
+            other => Err(format!(
+                "Syntax Error: Unexpected token '{:?}' in expression at line {}, col {}",
+                other,
+                self.peek().line,
+                self.peek().column
+            )),
         }
     }
 
@@ -1694,28 +1696,33 @@ impl Parser {
                 self.consume(TokenKind::RBracket, "Expected ']' after array index")?;
 
                 let matching_bracket_macro = if let Expr::Identifier(ref id) = lhs {
-                    self.macro_patterns.iter().find(|d| {
-                        if let Decl::MacroDecl { name, pattern, .. } = d {
-                            let matches_name = name == id
-                                || name.trim_start_matches('$') == id.trim_start_matches('$');
-                            if !matches_name {
-                                return false;
-                            }
-                            if let Some(MacroPatternItem::ParamGroup { delimiter, .. }) = pattern.first() {
-                                matches!(
-                                    delimiter,
-                                    MacroDelimiter::Bracket
-                                        | MacroDelimiter::UniversalAny
-                                        | MacroDelimiter::BracketedAny
-                                        | MacroDelimiter::Excluded(_)
-                                )
+                    self.macro_patterns
+                        .iter()
+                        .find(|d| {
+                            if let Decl::MacroDecl { name, pattern, .. } = d {
+                                let matches_name = name == id
+                                    || name.trim_start_matches('$') == id.trim_start_matches('$');
+                                if !matches_name {
+                                    return false;
+                                }
+                                if let Some(MacroPatternItem::ParamGroup { delimiter, .. }) =
+                                    pattern.first()
+                                {
+                                    matches!(
+                                        delimiter,
+                                        MacroDelimiter::Bracket
+                                            | MacroDelimiter::UniversalAny
+                                            | MacroDelimiter::BracketedAny
+                                            | MacroDelimiter::Excluded(_)
+                                    )
+                                } else {
+                                    false
+                                }
                             } else {
                                 false
                             }
-                        } else {
-                            false
-                        }
-                    }).cloned()
+                        })
+                        .cloned()
                 } else {
                     None
                 };
@@ -1796,16 +1803,16 @@ impl Parser {
     pub(crate) fn infix_binding_power(&self) -> Option<(u8, u8)> {
         match &self.peek().kind {
             TokenKind::Pipe => Some((1, 2)),
-            TokenKind::Or => Some((1, 2)),  // left-associative
+            TokenKind::Or => Some((1, 2)),    // left-associative
             TokenKind::Caret => Some((2, 3)), // bitwise XOR: between pipe and and
-            TokenKind::And => Some((3, 4)), // left-associative
-            TokenKind::Eq => Some((5, 6)),  // left-associative
+            TokenKind::And => Some((3, 4)),   // left-associative
+            TokenKind::Eq => Some((5, 6)),    // left-associative
             TokenKind::NotEq => Some((5, 6)),
             TokenKind::Less => Some((7, 8)),
             TokenKind::Greater => Some((7, 8)),
             TokenKind::LessEq => Some((7, 8)),
             TokenKind::GreaterEq => Some((7, 8)),
-            TokenKind::ShiftLeft => Some((8, 9)),  // shifts: higher than comparisons, lower than add
+            TokenKind::ShiftLeft => Some((8, 9)), // shifts: higher than comparisons, lower than add
             TokenKind::ShiftRight => Some((8, 9)),
             TokenKind::Plus => Some((9, 10)), // left-associative
             TokenKind::Minus => Some((9, 10)),
@@ -1955,7 +1962,10 @@ impl Parser {
     }
 
     pub(crate) fn parse_inplace_block(&mut self) -> Result<Expr, String> {
-        self.consume(TokenKind::DoubleLBrace, "Expected '{{' to open in-place block")?;
+        self.consume(
+            TokenKind::DoubleLBrace,
+            "Expected '{{' to open in-place block",
+        )?;
         self.inplace_block_depth += 1;
         let mut stmts = Vec::new();
 
@@ -1976,12 +1986,19 @@ impl Parser {
         }
 
         self.inplace_block_depth = self.inplace_block_depth.saturating_sub(1);
-        self.consume(TokenKind::DoubleRBrace, "Expected '}}' to close in-place block")?;
+        self.consume(
+            TokenKind::DoubleRBrace,
+            "Expected '}}' to close in-place block",
+        )?;
 
         Ok(Expr::InPlaceBlock { body: stmts })
     }
 
-    pub(crate) fn try_match_infix_macro(&mut self, lhs: Expr, min_bp: u8) -> Result<Option<Expr>, String> {
+    pub(crate) fn try_match_infix_macro(
+        &mut self,
+        lhs: Expr,
+        min_bp: u8,
+    ) -> Result<Option<Expr>, String> {
         let op_opt = MacroOperator::from_token_kind(&self.peek().kind);
         let Some(current_op) = op_opt else {
             return Ok(None);
@@ -2043,7 +2060,17 @@ impl Parser {
 
         if supports_extra_params && self.peek().kind == TokenKind::Comma {
             let look = self.peek_ahead(1).map(|t| &t.kind);
-            if look.is_some() && !matches!(look, Some(TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace | TokenKind::SemiColon)) {
+            if look.is_some()
+                && !matches!(
+                    look,
+                    Some(
+                        TokenKind::RParen
+                            | TokenKind::RBracket
+                            | TokenKind::RBrace
+                            | TokenKind::SemiColon
+                    )
+                )
+            {
                 self.advance();
                 let second_rhs = self.parse_expr(bp)?;
                 args.push(second_rhs);
@@ -2064,15 +2091,24 @@ impl Parser {
             {
                 return Ok(None);
             }
-            let candidate = self.macro_patterns.iter().find(|d| {
-                if let Decl::MacroDecl { pattern, .. } = d {
-                    matches!(pattern.first(), Some(MacroPatternItem::LabelParam(_)))
-                } else {
-                    false
-                }
-            }).cloned();
+            let candidate = self
+                .macro_patterns
+                .iter()
+                .find(|d| {
+                    if let Decl::MacroDecl { pattern, .. } = d {
+                        matches!(pattern.first(), Some(MacroPatternItem::LabelParam(_)))
+                    } else {
+                        false
+                    }
+                })
+                .cloned();
 
-            if let Some(Decl::MacroDecl { name: macro_name, pattern, .. }) = candidate {
+            if let Some(Decl::MacroDecl {
+                name: macro_name,
+                pattern,
+                ..
+            }) = candidate
+            {
                 let label_str = lbl.trim_start_matches('@').to_string();
                 self.advance();
 
@@ -2080,7 +2116,9 @@ impl Parser {
 
                 if let Some(MacroPatternItem::BlockParam { .. }) = pattern.get(1) {
                     let mut block_text = String::new();
-                    if let TokenKind::TemplateText(text) = &self.peek().kind {
+                    if let TokenKind::TemplateText(text) | TokenKind::TokenStream(text) =
+                        &self.peek().kind
+                    {
                         block_text = text.clone();
                         self.advance();
                     } else {
@@ -2104,13 +2142,18 @@ impl Parser {
                                 } else {
                                     let temp_str;
                                     let tok_str = match &self.peek().kind {
-                                        TokenKind::TemplateText(t) => t.as_str(),
+                                        TokenKind::TemplateText(t) | TokenKind::TokenStream(t) => {
+                                            t.as_str()
+                                        }
                                         other => {
                                             temp_str = other.as_str();
                                             &temp_str
                                         }
                                     };
-                                    if !block_text.is_empty() && !block_text.ends_with('\n') && !block_text.ends_with(' ') {
+                                    if !block_text.is_empty()
+                                        && !block_text.ends_with('\n')
+                                        && !block_text.ends_with(' ')
+                                    {
                                         block_text.push(' ');
                                     }
                                     block_text.push_str(tok_str);
@@ -2161,7 +2204,8 @@ impl Parser {
             let inner = after_open[..end_idx].trim();
             if !inner.is_empty() {
                 let sub_tokens = crate::frontend::lexer::scanner::Scanner::scan_all(inner);
-                let mut sub_parser = Parser::new_with_aliases(sub_tokens, self.type_aliases.clone());
+                let mut sub_parser =
+                    Parser::new_with_aliases(sub_tokens, self.type_aliases.clone());
                 if inner.starts_with("for ")
                     || inner.starts_with("while ")
                     || (inner.contains(';') && !inner.starts_with('{'))

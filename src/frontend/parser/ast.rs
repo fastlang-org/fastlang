@@ -1905,6 +1905,7 @@ pub enum MacroKeyword {
     Loop,
     Do,
     Return,
+    Define,
     Break,
     Continue,
     Fn,
@@ -1931,6 +1932,7 @@ impl MacroKeyword {
             TokenKind::Loop => Some(MacroKeyword::Loop),
             TokenKind::Do => Some(MacroKeyword::Do),
             TokenKind::Return => Some(MacroKeyword::Return),
+            TokenKind::Define => Some(MacroKeyword::Define),
             TokenKind::Break => Some(MacroKeyword::Break),
             TokenKind::Continue => Some(MacroKeyword::Continue),
             TokenKind::Fn => Some(MacroKeyword::Fn),
@@ -1986,7 +1988,10 @@ pub enum MacroPatternItem {
     Repetition {
         delimiter: MacroDelimiter,
         items: Vec<MacroPatternItem>,
+        min: usize,
     },
+    Optional(Vec<MacroPatternItem>),
+    Alternation(Vec<Vec<MacroPatternItem>>),
     /// A brace-delimited pattern group `{ ... }` that contains complex
     /// (non bare-parameter) content, e.g. `{ ...[key : K &[:][val : V]] }`.
     Group {
@@ -2152,6 +2157,7 @@ pub enum Decl {
         params: Vec<Param>,
         pattern: Vec<MacroPatternItem>,
         body: Vec<Stmt>,
+        sealed: bool,
     },
     CompileDecl {
         name: String,

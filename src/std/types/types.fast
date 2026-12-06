@@ -1,0 +1,2 @@
+// Directory-module entry for std::types.
+// This forwards the existing declarations while the modular split is staged.

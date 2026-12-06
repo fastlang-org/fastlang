@@ -30,6 +30,24 @@ impl Parser {
                 }
                 return Ok(Some(Stmt::ExpressionStmt(expr)));
             }
+            TokenKind::Hash
+                if self.peek_ahead(1).map(|t| &t.kind) == Some(&TokenKind::LBracket)
+                    && (self.peek_ahead(2).map(|t| &t.kind)
+                        == Some(&TokenKind::Identifier("sealed".to_string()))) =>
+            {
+                self.advance();
+                self.advance();
+                let attr = self.get_identifier("Expected macro attribute")?;
+                self.consume(TokenKind::RBracket, "Expected ']' after attribute")?;
+                if attr != "sealed" || self.peek().kind != TokenKind::TypeMacro {
+                    return Err(format!(
+                        "Syntax Error: unsupported attribute '#[{}]' here; expected #[sealed] before macro",
+                        attr
+                    ));
+                }
+                self.parse_macro_decl_with_attrs(true)
+                    .map(Stmt::Declaration)
+            }
             TokenKind::Import => self.parse_import_stmt().map(Stmt::Declaration),
             TokenKind::Public => self.parse_exported_stmt().map(Stmt::Declaration),
             TokenKind::Extern => self.parse_extern_decl().map(Stmt::Declaration),
@@ -108,16 +126,19 @@ impl Parser {
                         self.advance(); // consume '::'
                         match self.peek().kind {
                             TokenKind::TypeStruct => {
-                                return self.parse_struct_decl().map(Stmt::Declaration).map(Some)
+                                return self.parse_struct_decl().map(Stmt::Declaration).map(Some);
                             }
                             TokenKind::TypeClass => {
-                                return self.parse_class_decl().map(Stmt::Declaration).map(Some)
+                                return self.parse_class_decl().map(Stmt::Declaration).map(Some);
                             }
                             TokenKind::TypeBluePrint => {
-                                return self.parse_blueprint_decl().map(Stmt::Declaration).map(Some)
+                                return self
+                                    .parse_blueprint_decl()
+                                    .map(Stmt::Declaration)
+                                    .map(Some);
                             }
                             TokenKind::TypeEnum => {
-                                return self.parse_enum_decl().map(Stmt::Declaration).map(Some)
+                                return self.parse_enum_decl().map(Stmt::Declaration).map(Some);
                             }
                             TokenKind::Identifier(ref id) if id == "namespace" => {
                                 self.advance(); // consume 'namespace'
@@ -526,7 +547,10 @@ impl Parser {
                         stmts.push(s);
                     }
                 }
-                self.consume(TokenKind::RBrace, "Expected '}' after 'in' scope injection block")?;
+                self.consume(
+                    TokenKind::RBrace,
+                    "Expected '}' after 'in' scope injection block",
+                )?;
                 if self.peek().kind == TokenKind::SemiColon {
                     self.advance();
                 }

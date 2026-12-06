@@ -1,6 +1,6 @@
 use crate::frontend::lexer::token::TokenKind;
-use crate::frontend::parser::ast::*;
 use crate::frontend::parser::ast::type_from_expr;
+use crate::frontend::parser::ast::*;
 use crate::frontend::parser::parser::Parser;
 
 impl Parser {
@@ -130,7 +130,11 @@ impl Parser {
         }
 
         if header.is_none() && self.peek().kind == TokenKind::LBrace {
-            eprintln!("Warning: 'extern @{} :: {{ ... }}' does not specify a target header file. It is recommended to specify the header file (e.g. 'extern @{} \"header.h\" :: {{ ... }}') to prevent header ambiguity.", abi.to_lowercase(), abi.to_lowercase());
+            eprintln!(
+                "Warning: 'extern @{} :: {{ ... }}' does not specify a target header file. It is recommended to specify the header file (e.g. 'extern @{} \"header.h\" :: {{ ... }}') to prevent header ambiguity.",
+                abi.to_lowercase(),
+                abi.to_lowercase()
+            );
         }
 
         if self.peek().kind == TokenKind::LBrace {
@@ -156,14 +160,18 @@ impl Parser {
                     decls.push(enum_decl);
                 } else if self.peek().kind == TokenKind::TypeType {
                     self.advance(); // consume 'type'
-                    let t_name = self.get_identifier("Expected type name after 'type' in extern block")?;
+                    let t_name =
+                        self.get_identifier("Expected type name after 'type' in extern block")?;
                     let type_alias = if self.peek().kind == TokenKind::Assign {
                         self.advance();
                         Some(self.parse_type()?)
                     } else {
                         None
                     };
-                    self.consume(TokenKind::SemiColon, "Expected ';' after type declaration in extern block")?;
+                    self.consume(
+                        TokenKind::SemiColon,
+                        "Expected ';' after type declaration in extern block",
+                    )?;
                     let decl = Decl::DefineDecl {
                         visibility: Visibility::Public,
                         name: t_name,
@@ -250,7 +258,9 @@ impl Parser {
         } else {
             self.get_identifier(&err_msg)?
         };
-        let (type_node, default_value) = if self.peek().kind == TokenKind::Comma || self.peek().kind == TokenKind::RParen {
+        let (type_node, default_value) = if self.peek().kind == TokenKind::Comma
+            || self.peek().kind == TokenKind::RParen
+        {
             (BaseType::Auto, None)
         } else if self.peek().kind == TokenKind::Walrus {
             self.advance(); // consume ':='
@@ -301,7 +311,10 @@ impl Parser {
                     break;
                 }
             }
-            self.consume(TokenKind::RParen, "Expected ')' after grouped parameter names")?;
+            self.consume(
+                TokenKind::RParen,
+                "Expected ')' after grouped parameter names",
+            )?;
 
             let (type_node, default_value) = if self.peek().kind == TokenKind::Walrus {
                 self.advance();
@@ -310,7 +323,9 @@ impl Parser {
             } else if self.peek().kind == TokenKind::Colon {
                 self.advance();
                 let t = self.parse_type()?;
-                let def = if self.peek().kind == TokenKind::Assign || self.peek().kind == TokenKind::Walrus {
+                let def = if self.peek().kind == TokenKind::Assign
+                    || self.peek().kind == TokenKind::Walrus
+                {
                     self.advance();
                     Some(self.parse_expression()?)
                 } else {
@@ -476,20 +491,32 @@ impl Parser {
         self.advance(); // consume 'export' or 'public'
 
         // After export/public, we expect a valid exportable statement (fn, block, class, struct, enum, micro, blueprint, machine, define, or var)
+        let sealed_macro = if self.peek().kind == TokenKind::Hash
+            && self.peek_ahead(1).map(|t| &t.kind) == Some(&TokenKind::LBracket)
+            && self.peek_ahead(2).map(|t| &t.kind)
+                == Some(&TokenKind::Identifier("sealed".to_string()))
+        {
+            self.advance();
+            self.advance();
+            self.advance();
+            self.consume(TokenKind::RBracket, "Expected ']' after #[sealed]")?;
+            true
+        } else {
+            false
+        };
         let mut stmt = match &self.peek().kind {
             TokenKind::Fn | TokenKind::TypeMethod => self.parse_fn_decl()?,
             TokenKind::TypeClass => self.parse_class_decl()?,
             TokenKind::TypeStruct => self.parse_struct_decl()?,
             TokenKind::TypeEnum => self.parse_enum_decl()?,
-            TokenKind::TypeMacro => self.parse_macro_decl()?,
+            TokenKind::TypeMacro => self.parse_macro_decl_inner(sealed_macro, true)?,
             TokenKind::TypeBluePrint => self.parse_blueprint_decl()?,
             TokenKind::TypeMachine => self.parse_machine_decl()?,
             TokenKind::TypeBlock => self.parse_block_scope_decl()?,
             TokenKind::Define => self.parse_define_stmt(true)?,
             TokenKind::Impl => self.parse_impl_decl()?,
             TokenKind::LabelName(lbl)
-                if lbl.eq_ignore_ascii_case("@compile")
-                    || lbl.eq_ignore_ascii_case("@sys") =>
+                if lbl.eq_ignore_ascii_case("@compile") || lbl.eq_ignore_ascii_case("@sys") =>
             {
                 self.parse_directive_decl()?
             }
@@ -501,128 +528,73 @@ impl Parser {
             }
             _ if self.is_var_decl_start() => self.parse_var_decl(ScopeType::Global)?,
             kind => {
-                return Err(
-                    format!(
-                        "Syntax Error: Cannot make '{:?}' public, only fn, block, class, struct, enum, blueprint, machine, define, micro, impl, and variables can be public",
-                        kind
-                    )
-                );
+                return Err(format!(
+                    "Syntax Error: Cannot make '{:?}' public, only fn, block, class, struct, enum, blueprint, machine, define, micro, impl, and variables can be public",
+                    kind
+                ));
             }
         };
 
         // Set visibility to Public
         match &mut stmt {
-            Decl::FnDecl {
-                visibility, ..
-            } => {
+            Decl::FnDecl { visibility, .. } => {
                 *visibility = Visibility::Public;
             }
-            Decl::BlockDecl {
-                visibility, ..
-            } => {
+            Decl::BlockDecl { visibility, .. } => {
                 *visibility = Visibility::Public;
             }
-            Decl::ClassDecl {
-                visibility, ..
-            } => {
+            Decl::ClassDecl { visibility, .. } => {
                 *visibility = Visibility::Public;
             }
-            Decl::StructDecl {
-                visibility, ..
-            } => {
+            Decl::StructDecl { visibility, .. } => {
                 *visibility = Visibility::Public;
             }
-            Decl::BlueprintDecl {
-                visibility, ..
-            } => {
+            Decl::BlueprintDecl { visibility, .. } => {
                 *visibility = Visibility::Public;
             }
-            Decl::EnumDecl {
-                visibility, ..
-            } => {
+            Decl::EnumDecl { visibility, .. } => {
                 *visibility = Visibility::Public;
             }
-            Decl::MacroDecl {
-                visibility, ..
-            } => {
+            Decl::NamespaceDecl { visibility, .. } => {
                 *visibility = Visibility::Public;
             }
-            Decl::NamespaceDecl {
-                visibility, ..
-            } => {
+            Decl::MachineDecl { visibility, .. } => {
                 *visibility = Visibility::Public;
             }
-            Decl::MachineDecl {
-                visibility, ..
-            } => {
-                *visibility = Visibility::Public;
-            }
-            Decl::DefineDecl {
-                visibility, ..
-            } => {
+            Decl::DefineDecl { visibility, .. } => {
                 *visibility = Visibility::Public;
             }
             Decl::CompileDecl { decls, .. } => {
                 for d in decls {
                     match d {
-                        Decl::FnDecl {
-                            visibility, ..
-                        }
-                        | Decl::BlockDecl {
-                            visibility, ..
-                        }
-                        | Decl::ClassDecl {
-                            visibility, ..
-                        }
-                        | Decl::StructDecl {
-                            visibility, ..
-                        }
-                        | Decl::BlueprintDecl {
-                            visibility, ..
-                        }
-                        | Decl::EnumDecl {
-                            visibility, ..
-                        }
-                        | Decl::MacroDecl {
-                            visibility, ..
-                        }
-                        | Decl::MachineDecl {
-                            visibility, ..
-                        }
-                        | Decl::DefineDecl {
-                            visibility, ..
-                        }
-                        | Decl::VarDecl {
-                            visibility, ..
-                        }
-                        | Decl::DestructureDecl {
-                            visibility, ..
-                        } => {
+                        Decl::FnDecl { visibility, .. }
+                        | Decl::BlockDecl { visibility, .. }
+                        | Decl::ClassDecl { visibility, .. }
+                        | Decl::StructDecl { visibility, .. }
+                        | Decl::BlueprintDecl { visibility, .. }
+                        | Decl::EnumDecl { visibility, .. }
+                        | Decl::MacroDecl { visibility, .. }
+                        | Decl::MachineDecl { visibility, .. }
+                        | Decl::DefineDecl { visibility, .. }
+                        | Decl::VarDecl { visibility, .. }
+                        | Decl::DestructureDecl { visibility, .. } => {
                             *visibility = Visibility::Public;
                         }
                         _ => {}
                     }
                 }
             }
-            Decl::VarDecl {
-                visibility, ..
-            } => {
+            Decl::VarDecl { visibility, .. } => {
                 *visibility = Visibility::Public;
             }
             Decl::ImplDecl { .. } => {}
-            Decl::DestructureDecl {
-                visibility, ..
-            } => {
+            Decl::DestructureDecl { visibility, .. } => {
                 *visibility = Visibility::Public;
             }
-            Decl::ArrayDecl {
-                visibility, ..
-            } => {
+            Decl::ArrayDecl { visibility, .. } => {
                 *visibility = Visibility::Public;
             }
-            Decl::ObjectDecl {
-                visibility, ..
-            } => {
+            Decl::ObjectDecl { visibility, .. } => {
                 *visibility = Visibility::Public;
             }
             _ => {}
@@ -659,7 +631,10 @@ impl Parser {
                     );
                 }
                 None => {
-                    if self.current == start_pos && !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
+                    if self.current == start_pos
+                        && !self.is_at_end()
+                        && self.peek().kind != TokenKind::RBrace
+                    {
                         self.advance();
                     }
                 }

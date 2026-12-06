@@ -1,0 +1,15 @@
+// Core syntax collision: macro may not shadow an `if` statement.
+macro if (condition: bool) { ...[body: TokenStream] } -> {
+    return in { body; }
+}
+
+// Sealed macro overloads are rejected.
+#[sealed]
+macro sealed_case[value: int32] -> { return in { value; } }
+macro sealed_case[value: str] -> { return in { value; } }
+
+// `@` is reserved for labeled constructs and cannot be matched indirectly.
+macro label_bypass &[@][name: str] -> { return in { name; } }
+
+// Unknown characters outside TokenStream are lexer errors.
+int32 invalid = ⟁;

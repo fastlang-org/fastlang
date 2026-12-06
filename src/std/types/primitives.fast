@@ -1,0 +1,11 @@
+// Shared primitive-related type declarations.
+public enum Backend -> {
+    Cpp,
+    Cranelift,
+    C99,
+}
+public enum System -> {
+    Linux,
+    Windows,
+    MacOS,
+}
