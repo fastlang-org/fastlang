@@ -335,6 +335,7 @@ impl CodeGenerator {
                 body,
                 is_virtual,
                 is_abstract,
+                is_prototype: _,
                 visibility: _,
             } => {
                 if name.starts_with("@compile::")

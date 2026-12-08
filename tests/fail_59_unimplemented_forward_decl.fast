@@ -1,0 +1,6 @@
+// Fail Test: module-level forward declaration without an implementation
+fn foo(x: int32) -> void;
+
+fn main() -> int32 {
+    return 0;
+}

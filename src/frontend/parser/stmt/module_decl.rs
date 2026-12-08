@@ -141,9 +141,7 @@ impl Parser {
             self.advance(); // consume '{'
             let mut decls = Vec::new();
             while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
-                if self.peek().kind == TokenKind::Set {
-                    return Err("Syntax Error: 'set' keyword is not allowed in 'extern' blocks; only 'fn', 'struct', 'enum', or 'type' are allowed for foreign declarations.".to_string());
-                } else if self.peek().kind == TokenKind::Fn {
+                if self.peek().kind == TokenKind::Fn {
                     let fn_decl = self.parse_extern_fn_signature(&abi)?;
                     decls.push(fn_decl);
                 } else if self.peek().kind == TokenKind::TypeStruct {

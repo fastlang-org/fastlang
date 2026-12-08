@@ -2089,6 +2089,9 @@ pub enum Decl {
         visibility: Visibility,
         is_virtual: bool,
         is_abstract: bool,
+        /// True for body-less prototypes (`fn name(...) -> ret;`), false for
+        /// definitions with a `{ ... }` body (even an empty one).
+        is_prototype: bool,
         name: String,
         generics: Vec<BaseType>,
         params: Vec<Param>,
@@ -2318,7 +2321,6 @@ pub enum Stmt {
         is_array: bool,
     },
     UsingStmt(String),
-    SetNamespace(String),
 }
 
 impl Stmt {

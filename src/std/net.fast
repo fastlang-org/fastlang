@@ -2,6 +2,7 @@
 import std::error;
 import @c "clib/net.h";
 
+public net:: {
 extern @c :: {
     fn fast_net_listen(port: int32) -> int32;
     fn fast_net_connect(host: str, port: int32) -> int32;
@@ -12,15 +13,13 @@ extern @c :: {
 }
 
 public @sys :: {
-    set net_listen(int32) -> int32;
-    set net_connect(str, int32) -> int32;
-    set net_accept(int32) -> int32;
-    set net_read(int32, auto, int32) -> int32;
-    set net_write(int32, auto, int32) -> int32;
-    set net_close(int32) -> void;
+    fn net_listen(port: int32) -> int32;
+    fn net_connect(host: str, port: int32) -> int32;
+    fn net_accept(server_fd: int32) -> int32;
+    fn net_read(fd: int32, buf: auto, max_len: int32) -> int32;
+    fn net_write(fd: int32, buf: auto, len: int32) -> int32;
+    fn net_close(fd: int32) -> void;
 }
-
-set net;
 
 public fn listen(port: int32) -> int32 {
         if (@compile::backend() == Backend::Cpp) {
@@ -71,3 +70,4 @@ public fn listen(port: int32) -> int32 {
             return 0;
         }
     }
+}

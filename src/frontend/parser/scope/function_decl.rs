@@ -10,6 +10,7 @@ impl Parser {
 
         let mut is_virtual = false;
         let mut is_abstract = false;
+        let mut is_prototype = false;
         if self.peek().kind == TokenKind::Virtual {
             self.advance();
             is_virtual = true;
@@ -23,7 +24,12 @@ impl Parser {
         } else if !matches!(self.peek().kind, TokenKind::Identifier(_)) {
             return Err("Expected 'fn'".to_string());
         }
-        let name = self.get_identifier("Expected function name")?;
+        let name = if self.peek().kind == TokenKind::Undefined {
+            self.advance();
+            "undefined".to_string()
+        } else {
+            self.get_identifier("Expected function name")?
+        };
         if self.peek().kind == TokenKind::Using {
             self.advance();
             let target = self.get_identifier("Expected target function name after 'using'")?;
@@ -97,6 +103,10 @@ impl Parser {
             } else if self.peek().kind == TokenKind::LBrace {
                 return Err("Syntax Error: Abstract function cannot have a body".to_string());
             }
+        } else if self.peek().kind == TokenKind::SemiColon {
+            // Body-less prototype: `fn name(params) -> ret;`
+            is_prototype = true;
+            self.advance();
         } else {
             self.consume(TokenKind::LBrace, "Expected '{' to open function body")?;
             self.fn_body_depth += 1;
@@ -155,6 +165,7 @@ impl Parser {
             visibility: Visibility::Private,
             is_virtual,
             is_abstract,
+            is_prototype,
             name,
             generics,
             params,

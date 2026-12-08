@@ -92,10 +92,52 @@ impl CompilerIntrinsics {
         },
         IntrinsicSignature {
             name: "write",
-            min_args: 2,
+            min_args: 1,
             max_args: 2,
             return_type: "void",
             description: "Compile-time file write",
+        },
+        IntrinsicSignature {
+            name: "input",
+            min_args: 0,
+            max_args: 0,
+            return_type: "str",
+            description: "Compile-time standard input read",
+        },
+        IntrinsicSignature {
+            name: "eval",
+            min_args: 1,
+            max_args: 1,
+            return_type: "void",
+            description: "Compile-time code evaluation",
+        },
+        IntrinsicSignature {
+            name: "extract",
+            min_args: 1,
+            max_args: 1,
+            return_type: "expr",
+            description: "Compile-time expression extraction",
+        },
+        IntrinsicSignature {
+            name: "ident",
+            min_args: 1,
+            max_args: 1,
+            return_type: "ident",
+            description: "Compile-time identifier reflection",
+        },
+        IntrinsicSignature {
+            name: "insert_dependency",
+            min_args: 1,
+            max_args: 1,
+            return_type: "void",
+            description: "Compile-time dependency injection",
+        },
+        IntrinsicSignature {
+            name: "runtime",
+            min_args: 0,
+            max_args: 0,
+            return_type: "bool",
+            description: "Compile-time runtime mode detection",
         },
         IntrinsicSignature {
             name: "toml",
@@ -134,6 +176,8 @@ impl CompilerIntrinsics {
         "size",
         "on_heap",
         "on_stack",
+        "defaultable",
+        "default",
     ];
 
     pub fn find_compile_member(name: &str) -> Option<&'static IntrinsicSignature> {

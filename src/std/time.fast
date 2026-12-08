@@ -198,7 +198,7 @@ public struct Timer {
 }
 
 public @compile :: {
-    set time() -> Time;
+    fn time() -> Time;
 }
 
 public fn time() -> Time {

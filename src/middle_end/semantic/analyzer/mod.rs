@@ -16,6 +16,7 @@ pub mod overload;
 pub mod stmt;
 pub mod type_system;
 
+pub use decl::params_match_by_type;
 pub use overload::{detect_execution_mode, has_compile_directive, resolve_call_generics};
 pub(crate) use type_system::{extract_type_args_from_str, strip_wrapper};
 
@@ -92,6 +93,12 @@ pub struct SemanticAnalyzer {
     /// Populated from `impl`/`handle` blocks; used to reject static calls
     /// like `Type::method()` on instance methods.
     pub instance_methods: HashSet<String>,
+    /// Body-less module-level `fn` prototypes awaiting an implementation
+    /// (Context C forward declarations).
+    pub forward_prototypes: Vec<FnSignature>,
+    /// Module-level `fn` definitions with a body, used to satisfy
+    /// forward declarations.
+    pub fn_implementations: Vec<FnSignature>,
 }
 
 impl SemanticAnalyzer {
@@ -117,6 +124,8 @@ impl SemanticAnalyzer {
             machine_labels: HashMap::new(),
             class_hierarchy: HashMap::new(),
             instance_methods: HashSet::new(),
+            forward_prototypes: Vec::new(),
+            fn_implementations: Vec::new(),
         };
         analyzer.import_metadata();
         analyzer
@@ -246,6 +255,28 @@ impl SemanticAnalyzer {
                     self.diagnostics.accumulated_errors.push(e);
                 } else {
                     return Err(e);
+                }
+            }
+        }
+
+        // Context C: every module-level forward declaration must have a
+        // matching implementation with a body in the same module.
+        for proto in &self.forward_prototypes {
+            let implemented = self.fn_implementations.iter().any(|imp| {
+                imp.name == proto.name
+                    && imp.generics == proto.generics
+                    && imp.return_type == proto.return_type
+                    && params_match_by_type(&imp.params, &proto.params)
+            });
+            if !implemented {
+                let msg = format!(
+                    "forward declaration `{}` is never implemented in this module",
+                    proto.name
+                );
+                if self.diagnostics.debug_errors {
+                    self.diagnostics.accumulated_errors.push(msg);
+                } else {
+                    return Err(msg);
                 }
             }
         }

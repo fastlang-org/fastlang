@@ -7,6 +7,17 @@ pub fn make_sig_key(name: &str, params: &[Param]) -> String {
     format!("{}#{}", name, types.join(","))
 }
 
+/// Compares two parameter lists for signature identity, ignoring parameter
+/// names (names are metadata only and never affect overload resolution).
+pub fn params_match_by_type(a: &[Param], b: &[Param]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b.iter()).all(|(x, y)| {
+            x.type_node == y.type_node
+                && x.is_variadic == y.is_variadic
+                && x.default_value.is_some() == y.default_value.is_some()
+        })
+}
+
 impl SemanticAnalyzer {
     pub fn pre_register_decl(&mut self, decl: &Decl) -> Result<(), String> {
         match decl {
@@ -101,10 +112,10 @@ impl SemanticAnalyzer {
                                 is_abstract: false,
                             };
                             let entry = self.fn_overloads.entry(f_name.clone()).or_default();
-                            if !entry
-                                .iter()
-                                .any(|s| s.params == sig.params && s.generics == sig.generics)
-                            {
+                            if !entry.iter().any(|s| {
+                                params_match_by_type(&s.params, &sig.params)
+                                    && s.generics == sig.generics
+                            }) {
                                 entry.push(sig);
                             }
                         }
@@ -357,10 +368,9 @@ impl SemanticAnalyzer {
                     is_abstract: *is_abstract,
                 };
                 let entry = self.fn_overloads.entry(name.clone()).or_default();
-                if !entry
-                    .iter()
-                    .any(|s| s.params == sig.params && s.generics == sig.generics)
-                {
+                if !entry.iter().any(|s| {
+                    params_match_by_type(&s.params, &sig.params) && s.generics == sig.generics
+                }) {
                     entry.push(sig);
                 }
 

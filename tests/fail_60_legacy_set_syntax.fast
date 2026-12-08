@@ -1,0 +1,6 @@
+// Fail Test: legacy 'set' reassignment syntax has been removed
+fn main() -> int32 {
+    int32 x = 1;
+    set x = 2;
+    return 0;
+}

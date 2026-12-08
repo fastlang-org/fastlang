@@ -40,8 +40,8 @@ public blueprint MemberType -> {
 }
 
 public @compile :: {
-    set access<T>(T, MemberType) -> unknown*;
-    set access<T>(T, str) -> unknown*;
+    fn access<T>(obj: T, member: MemberType) -> unknown*;
+    fn access<T>(obj: T, member: str) -> unknown*;
 }
 
 public blueprint pointer<T> -> {

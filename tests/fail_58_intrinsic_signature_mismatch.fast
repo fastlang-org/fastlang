@@ -1,0 +1,8 @@
+// Fail Test: wrong intrinsic signature in @compile (sizeof takes exactly 1 argument)
+public @compile :: {
+    fn sizeof(int32, int32) -> uint32;
+}
+
+fn main() -> int32 {
+    return 0;
+}

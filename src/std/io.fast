@@ -6,6 +6,7 @@ import @c "clib/io.h";
 
 using document;
 
+public io:: {
 extern @c :: {
     fn fast_open(path: str, flags: int32, mode: int32) -> int32;
     fn fast_close(fd: int32) -> int32;
@@ -17,14 +18,12 @@ extern @c :: {
 }
 
 public @sys :: {
-    set open(str, int32, int32) -> int32;
-    set close(int32) -> int32;
-    set read(int32, auto, usize) -> usize;
-    set write(int32, auto, usize) -> usize;
-    set read_all(str) -> str;
+    fn open(path: str, flags: int32, mode: int32) -> int32;
+    fn close(fd: int32) -> int32;
+    fn read(fd: int32, buf: auto, count: usize) -> usize;
+    fn write(fd: int32, buf: auto, count: usize) -> usize;
+    fn read_all(path: str) -> str;
 }
-
-set io;
 
 // Layer 1: Low-level syscalls
 public fn sys_open(path: str, flags: int32 := 0, mode: int32 := 0) -> int32 {
@@ -129,5 +128,6 @@ public fn open(path: str, flags: int32, mode: int32 := 0) -> int32 {
 
 public fn open_document(path: str) -> Document {
     return open(path);
+}
 }
 

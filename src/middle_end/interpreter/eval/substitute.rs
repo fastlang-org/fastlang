@@ -521,7 +521,6 @@ pub fn substitute_stmt(stmt: &Stmt, param_map: &HashMap<String, Expr>) -> Stmt {
             is_array: *is_array,
         },
         Stmt::UsingStmt(s) => Stmt::UsingStmt(s.clone()),
-        Stmt::SetNamespace(s) => Stmt::SetNamespace(s.clone()),
         Stmt::Splice(stmts) => Stmt::Splice(
             stmts
                 .iter()

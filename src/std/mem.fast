@@ -2,8 +2,8 @@
 import @c "clib/io.h";
 
 public @sys :: {
-    set alloc(usize) -> auto;
-    set free(auto) -> void;
+    fn alloc(size: usize) -> auto;
+    fn free(ptr: auto) -> void;
 }
 
 public fn alloc(s: usize) -> auto {

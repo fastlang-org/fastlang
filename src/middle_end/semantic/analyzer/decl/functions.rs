@@ -1,4 +1,5 @@
 use super::super::*;
+use super::params_match_by_type;
 use std::collections::HashMap;
 
 impl SemanticAnalyzer {
@@ -12,6 +13,7 @@ impl SemanticAnalyzer {
         body: &[Stmt],
         is_virtual: bool,
         is_abstract: bool,
+        is_prototype: bool,
         generics: &[BaseType],
     ) -> Result<(), String> {
         if is_virtual && self.scope.current_context.is_none() {
@@ -108,6 +110,23 @@ impl SemanticAnalyzer {
         }
 
         let is_member_method = self.scope.is_member_context();
+        let is_directive_member = name.starts_with("@compile::") || name.starts_with("@sys::");
+
+        if !is_member_method && !is_directive_member {
+            let sig = FnSignature {
+                name: name.to_string(),
+                generics: generics.to_vec(),
+                params: resolved_params.clone(),
+                return_type: return_type.clone(),
+                is_virtual,
+                is_abstract,
+            };
+            if is_prototype {
+                self.forward_prototypes.push(sig);
+            } else {
+                self.fn_implementations.push(sig);
+            }
+        }
 
         if !is_member_method {
             let _is_var = resolved_params
@@ -121,7 +140,7 @@ impl SemanticAnalyzer {
 
             if let Some(existing_sigs) = self.fn_overloads.get(name) {
                 for ex in existing_sigs {
-                    if ex.params == resolved_params
+                    if params_match_by_type(&ex.params, &resolved_params)
                         && ex.generics == *generics
                         && ex.return_type == *return_type
                     {
@@ -155,10 +174,9 @@ impl SemanticAnalyzer {
             }
 
             let sigs = self.fn_overloads.entry(name.to_string()).or_default();
-            if !sigs
-                .iter()
-                .any(|s| s.params == resolved_params && s.generics == *generics)
-            {
+            if !sigs.iter().any(|s| {
+                params_match_by_type(&s.params, &resolved_params) && s.generics == *generics
+            }) {
                 sigs.push(FnSignature {
                     name: name.to_string(),
                     generics: generics.to_vec(),
@@ -401,7 +419,109 @@ impl SemanticAnalyzer {
         Ok(())
     }
 
+    /// Context A: resolve every body-less `fn` prototype inside `@compile`
+    /// against the compiler's intrinsic table.
+    fn resolve_compile_intrinsics(&mut self, decls: &[Decl]) -> Result<(), String> {
+        use crate::middle_end::interpreter::intrinsics::CompilerIntrinsics;
+        for d in decls {
+            match d {
+                Decl::FnDecl {
+                    name: fn_name,
+                    params,
+                    return_type,
+                    is_prototype: true,
+                    ..
+                } => {
+                    self.check_compile_intrinsic(fn_name, params, return_type)?;
+                }
+                Decl::ImplDecl {
+                    target, methods, ..
+                } if target.starts_with("type") => {
+                    for m in methods {
+                        let Decl::FnDecl {
+                            name: fn_name,
+                            is_prototype: true,
+                            ..
+                        } = m
+                        else {
+                            continue;
+                        };
+                        if !CompilerIntrinsics::is_type_property(fn_name) {
+                            return Err(format!(
+                                "no compiler intrinsic `{}` in `@compile`",
+                                fn_name
+                            ));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn check_compile_intrinsic(
+        &self,
+        fn_name: &str,
+        params: &[Param],
+        return_type: &BaseType,
+    ) -> Result<(), String> {
+        use crate::middle_end::interpreter::intrinsics::CompilerIntrinsics;
+        let Some(sig) = CompilerIntrinsics::find_compile_member(fn_name) else {
+            return Err(format!(
+                "no compiler intrinsic `{}` in `@compile`",
+                fn_name
+            ));
+        };
+        let arg_count = params.len();
+        if arg_count < sig.min_args || arg_count > sig.max_args {
+            return Err(format!(
+                "signature mismatch for compiler intrinsic `{}` in `@compile`: expected {}..={} argument(s) returning `{}`, declared {} argument(s) returning `{}`",
+                fn_name,
+                sig.min_args,
+                sig.max_args,
+                sig.return_type,
+                arg_count,
+                return_type.as_str()
+            ));
+        }
+        if !Self::intrinsic_return_matches(return_type, sig.return_type) {
+            return Err(format!(
+                "signature mismatch for compiler intrinsic `{}` in `@compile`: expected return type `{}`, declared `{}`",
+                fn_name,
+                sig.return_type,
+                return_type.as_str()
+            ));
+        }
+        Ok(())
+    }
+
+    fn intrinsic_return_matches(declared: &BaseType, expected: &str) -> bool {
+        fn norm(s: &str) -> String {
+            let s = s.trim().trim_end_matches('*').trim();
+            let s = match s.find('<') {
+                Some(idx) => &s[..idx],
+                None => s,
+            };
+            let s = match s.rfind("::") {
+                Some(idx) => s[idx + 2..].trim(),
+                None => s,
+            };
+            s.to_lowercase()
+        }
+        let d = norm(&declared.as_str());
+        let e = norm(expected);
+        if d == e {
+            return true;
+        }
+        let wildcard = |s: &str| matches!(s, "auto" | "unknown" | "t" | "generic" | "any");
+        wildcard(&d) || wildcard(&e)
+    }
+
     pub(crate) fn visit_compile_decl(&mut self, name: &str, decls: &[Decl]) -> Result<(), String> {
+        if name.starts_with("@compile") {
+            self.resolve_compile_intrinsics(decls)?;
+        }
         for d in decls {
             let mut namespaced_d = d.clone();
             match &mut namespaced_d {

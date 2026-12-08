@@ -2,8 +2,7 @@
 import std::error;
 import @c "clib/thread.h";
 
-set thread;
-
+public thread:: {
 extern @c :: {
     fn fast_thread_create(func: auto, arg: auto) -> auto;
     fn fast_thread_spawn(func: auto) -> auto;
@@ -17,15 +16,15 @@ extern @c :: {
 }
 
 public @sys :: {
-    set thread_create(auto, auto) -> auto;
-    set thread_spawn(auto) -> auto;
-    set thread_join(auto) -> int32;
-    set sleep_ms(int32) -> void;
-    set thread_yield() -> void;
-    set mutex_create() -> auto;
-    set mutex_lock(auto) -> void;
-    set mutex_unlock(auto) -> void;
-    set mutex_destroy(auto) -> void;
+    fn thread_create(func: auto, arg: auto) -> auto;
+    fn thread_spawn(func: auto) -> auto;
+    fn thread_join(h: auto) -> int32;
+    fn sleep_ms(ms: int32) -> void;
+    fn thread_yield() -> void;
+    fn mutex_create() -> auto;
+    fn mutex_lock(m: auto) -> void;
+    fn mutex_unlock(m: auto) -> void;
+    fn mutex_destroy(m: auto) -> void;
 }
 
 public class Mutex -> {
@@ -164,3 +163,4 @@ public class Thread -> {
             @sys::thread_yield();
         }
     }
+}

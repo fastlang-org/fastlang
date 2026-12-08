@@ -8,8 +8,7 @@ import std::fmt;
 
 import std::io;
 
-set http;
-
+public http:: {
 public class HttpRequest -> {
     public -> {
         str http_method = "GET";
@@ -518,6 +517,7 @@ public class Server -> {
             return false;
         }
     }
+}
 }
 
 

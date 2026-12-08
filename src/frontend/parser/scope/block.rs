@@ -430,6 +430,7 @@ impl Parser {
                     visibility: Visibility::Private,
                     is_virtual: false,
                     is_abstract: false,
+                    is_prototype: false,
                     name: method_name,
                     generics,
                     params: method_params,

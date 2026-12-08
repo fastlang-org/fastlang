@@ -200,6 +200,7 @@ pub fn decl_to_json(decl: &Decl) -> Value {
             visibility,
             is_virtual,
             is_abstract,
+            is_prototype: _,
             name,
             generics,
             params,

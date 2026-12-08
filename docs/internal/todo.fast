@@ -3647,3 +3647,43 @@ type X {
 macro abstract {body : module} -> {
     // we will need a way to 
 }
+// enum improvement after we will delete "set"
+// old :
+enum ChangeStepSeq : int32 {
+    set i = 10;
+    A,
+    B,
+    C,
+    [55] = D,
+    set i = 5;
+    E,
+    F,
+}
+// new :
+enum ChangeStepSeq : int32 {
+    [+10];
+    A,
+    B,
+    C,
+    [55] = D,
+    [+5];
+    E,
+    F,
+} // that may be a temp solution
+// also we may add a new feature for enum :
+// if we have an enum like this 
+enum Vocab : str {
+    ["verb"] = Verb(str),
+    ["pronoun"] = Pronouns(str),
+    //...
+    ("noun") = Noun(str),
+}
+// or this
+#[/*whatever the attr that will allow you to set the name of a variant as a index*/] 
+#[/*whatever the attr that will allow you to set the default type to de the same as the default variant*/]
+enum Vocab : str {
+    Verb,
+    //...
+    () = Noun(str),
+}
+//also `set io;` :

@@ -36,52 +36,6 @@ impl Parser {
         let mut decls: Vec<Decl> = Vec::new();
 
         while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
-            // Check for 'set <ident>(<params>) -> <ret_ty>;' (Built-in Intrinsic Signature)
-            if self.peek().kind == TokenKind::Set {
-                self.advance(); // consume 'set'
-                let fn_name = self.get_identifier("Expected identifier after 'set'")?;
-                let mut generics = Vec::new();
-                if self.peek().kind == TokenKind::Less {
-                    self.parse_generics(&mut generics)?;
-                }
-                self.consume(TokenKind::LParen, "Expected '(' after intrinsic name")?;
-                let mut params = Vec::new();
-                if self.peek().kind != TokenKind::RParen {
-                    loop {
-                        let p = self.parse_single_param()?;
-                        params.push(p);
-                        if self.peek().kind == TokenKind::Comma {
-                            self.advance();
-                            continue;
-                        }
-                        break;
-                    }
-                }
-                self.consume(TokenKind::RParen, "Expected ')' after parameters")?;
-                let return_type = if self.peek().kind == TokenKind::Arrow {
-                    self.advance();
-                    self.parse_type()?
-                } else {
-                    BaseType::Void
-                };
-                self.consume(
-                    TokenKind::SemiColon,
-                    "Expected ';' after intrinsic declaration",
-                )?;
-
-                decls.push(Decl::FnDecl {
-                    visibility: Visibility::Public,
-                    name: fn_name,
-                    generics,
-                    params,
-                    return_type,
-                    body: Vec::new(),
-                    is_virtual: false,
-                    is_abstract: false,
-                });
-                continue;
-            }
-
             let start_pos = self.current;
             match self.parse_statement(ScopeType::Block)? {
                 Some(stmt) => match stmt {

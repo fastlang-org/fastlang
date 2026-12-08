@@ -670,7 +670,6 @@ impl CodeGenerator {
                     self.emit(&format!("using namespace {};", name));
                 }
             }
-            Stmt::SetNamespace(_) => {}
             Stmt::ForStmt {
                 init,
                 condition,

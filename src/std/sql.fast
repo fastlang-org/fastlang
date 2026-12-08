@@ -5,6 +5,7 @@ import @c "clib/sql.h";
 [dependency]
 sqlite3 = "3.36.0"
 }
+public sql:: {
 extern @c :: {
     fn fast_sql_open(path: str) -> auto;
     fn fast_sql_close(db: auto) -> void;
@@ -29,8 +30,6 @@ extern @c :: {
     fn fast_sql_last_insert_rowid(db: auto) -> int64;
     fn fast_sql_changes(db: auto) -> int32;
 }
-
-set sql;
 
 public class Statement -> {
     public -> {
@@ -190,4 +189,5 @@ public class Database -> {
 public fn open(path: str) -> Database {
     Database db = new Database(path);
     return db;
+}
 }

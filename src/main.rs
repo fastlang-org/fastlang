@@ -94,7 +94,7 @@ pub fn locate_semantic_error_in_source(source: &str, err_msg: &str) -> (usize, u
     let mut quoted = Vec::new();
     let mut start_quote = None;
     for (i, ch) in err_msg.char_indices() {
-        if ch == '\'' {
+        if ch == '\'' || ch == '`' {
             if let Some(s) = start_quote {
                 quoted.push(&err_msg[s + 1..i]);
                 start_quote = None;

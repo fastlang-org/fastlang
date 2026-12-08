@@ -1,0 +1,8 @@
+// Fail Test: unknown compiler intrinsic in @compile
+public @compile :: {
+    fn nosuchintrinsic() -> void;
+}
+
+fn main() -> int32 {
+    return 0;
+}

@@ -4,7 +4,7 @@ pub mod preregister;
 pub mod types;
 pub mod vars;
 
-pub use preregister::make_sig_key;
+pub use preregister::{make_sig_key, params_match_by_type};
 
 use super::*;
 
@@ -146,6 +146,7 @@ impl SemanticAnalyzer {
                 body,
                 is_virtual,
                 is_abstract,
+                is_prototype,
                 generics,
                 ..
             } => self.visit_fn_decl(
@@ -156,6 +157,7 @@ impl SemanticAnalyzer {
                 body,
                 *is_virtual,
                 *is_abstract,
+                *is_prototype,
                 generics,
             ),
 

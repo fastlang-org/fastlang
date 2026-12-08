@@ -252,8 +252,7 @@ impl Parser {
             }
 
             match &self.peek().kind {
-                TokenKind::Set
-                | TokenKind::If
+                TokenKind::If
                 | TokenKind::Else
                 | TokenKind::While
                 | TokenKind::Loop

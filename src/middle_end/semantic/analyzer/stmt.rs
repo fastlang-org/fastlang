@@ -956,7 +956,6 @@ impl SemanticAnalyzer {
                     }
                 }
             }
-            Stmt::SetNamespace(_) => {}
             _ => {}
         }
         Ok(())

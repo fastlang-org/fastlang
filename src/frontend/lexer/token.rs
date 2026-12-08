@@ -60,7 +60,6 @@ pub enum TokenKind {
     // 2. Keywords
     //Let,      // let   we will remove let to make the syntax more simple
     Const,    // const
-    Set,      // set
     If,       // if
     Else,     // else
     Match,    // match
@@ -235,7 +234,6 @@ impl TokenKind {
             TokenKind::Identifier(v) => v,
             TokenKind::Bool(_) => "bool",
             TokenKind::Const => "const",
-            TokenKind::Set => "set",
             TokenKind::If => "if",
             TokenKind::Else => "else",
             TokenKind::Match => "match",

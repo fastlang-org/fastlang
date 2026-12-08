@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::frontend::lexer::scanner::Scanner;
 use crate::frontend::lexer::token::TokenKind;
-use crate::frontend::parser::ast::{Decl, Stmt, TypeMetadata, Visibility};
+use crate::frontend::parser::ast::{Decl, Stmt, TypeMetadata};
 use crate::frontend::parser::parser::Parser;
 use crate::project::{FastManifest, GlobalConfig, resolve_and_fetch_dependency};
 use crate::{extract_line_col_from_msg, report_visual_error};
@@ -767,80 +767,8 @@ impl ProjectLoader {
                         _ => {}
                     }
                 }
-                let mut metadata = parser.metadata.clone();
-                let set_ns_opt = program.statements.iter().find_map(|s| {
-                    if let Stmt::SetNamespace(ns) = s {
-                        Some(ns.clone())
-                    } else {
-                        None
-                    }
-                });
-
-                let stmts = if let Some(ns) = set_ns_opt {
-                    let resolved_ns = if ns == "." {
-                        let p = Path::new(path);
-                        let folder_name = p
-                            .parent()
-                            .and_then(|p| p.file_name())
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("");
-                        let stem_name = p.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-                        if !folder_name.is_empty()
-                            && folder_name != "src"
-                            && folder_name != "std"
-                            && folder_name != "."
-                        {
-                            folder_name.to_string()
-                        } else {
-                            stem_name.to_string()
-                        }
-                    } else {
-                        ns
-                    };
-
-                    let current_keys: Vec<String> = metadata.keys().cloned().collect();
-                    for k in current_keys {
-                        let meta = metadata[&k].clone();
-                        let qual = format!("{}::{}", resolved_ns, k);
-                        metadata.insert(qual, meta);
-                    }
-
-                    let mut top_stmts = Vec::new();
-                    let mut inner_decls = Vec::new();
-                    for s in program.statements {
-                        match s {
-                            Stmt::SetNamespace(_) => {}
-                            Stmt::Declaration(Decl::Import { .. }) => top_stmts.push(s),
-                            Stmt::UsingStmt(_) => top_stmts.push(s),
-                            Stmt::Declaration(mut d) => {
-                                match &mut d {
-                                    Decl::FnDecl { visibility, .. }
-                                    | Decl::BlueprintDecl { visibility, .. }
-                                    | Decl::ClassDecl { visibility, .. }
-                                    | Decl::StructDecl { visibility, .. }
-                                    | Decl::EnumDecl { visibility, .. }
-                                    | Decl::MachineDecl { visibility, .. }
-                                    | Decl::MacroDecl { visibility, .. } => {
-                                        *visibility = Visibility::Public;
-                                    }
-                                    _ => {}
-                                }
-                                inner_decls.push(d);
-                            }
-                            _ => top_stmts.push(s),
-                        }
-                    }
-
-                    top_stmts.push(Stmt::Declaration(Decl::NamespaceDecl {
-                        visibility: Visibility::Public,
-                        name: resolved_ns,
-                        decls: inner_decls,
-                    }));
-
-                    top_stmts
-                } else {
-                    program.statements
-                };
+                let metadata = parser.metadata.clone();
+                let stmts = program.statements;
 
                 Ok((stmts, metadata))
             }

@@ -18,6 +18,22 @@ impl Parser {
         if let Some(stmt) = self.try_match_macro_statement() {
             return Ok(Some(stmt));
         }
+        // Migration diagnostic for the removed `set` keyword.
+        if let TokenKind::Identifier(n) = &self.peek().kind {
+            if n == "set" {
+                let next = self.tokens.get(self.current + 1).map(|t| &t.kind);
+                let looks_like_old_set = matches!(
+                    next,
+                    Some(TokenKind::Identifier(_)) | Some(TokenKind::Dot)
+                );
+                if looks_like_old_set {
+                    return Err(
+                        "the 'set' keyword has been removed; use plain assignment 'x = y;' for reassignment, 'fn name(...) -> ret;' for declarations, or '[+N];' for enum steps"
+                            .to_string(),
+                    );
+                }
+            }
+        }
         let result: Result<crate::frontend::parser::ast::Stmt, String> = match &self.peek().kind {
             TokenKind::SemiColon => {
                 self.advance();
@@ -173,7 +189,6 @@ impl Parser {
             }
 
             TokenKind::Using => self.parse_using_stmt(),
-            TokenKind::Set => self.parse_reassign_stmt(),
 
             TokenKind::TypeBluePrint
             | TokenKind::Impl
@@ -676,10 +691,6 @@ impl Parser {
             TokenKind::Del => {
                 self.advance();
                 Ok("del".to_string())
-            }
-            TokenKind::Set => {
-                self.advance();
-                Ok("set".to_string())
             }
             TokenKind::Init => {
                 self.advance();

@@ -93,7 +93,6 @@ impl Scanner {
             // Keywords
             //"let" => Some(TokenKind::Let),
             "const" => Some(TokenKind::Const),
-            "set" => Some(TokenKind::Set),
             "del" => Some(TokenKind::Del),
             "as" => Some(TokenKind::As),
             "define" => Some(TokenKind::Define),

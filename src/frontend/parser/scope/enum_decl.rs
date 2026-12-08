@@ -39,30 +39,32 @@ impl Parser {
         while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
             let t = self.peek().kind.clone();
 
-            if t == TokenKind::Set {
-                self.advance(); // consume 'set'
-                let var_name = self.get_identifier("Expected 'i' or 'iota' after 'set' in enum")?;
-                if var_name != "i" && var_name != "iota" {
-                    return Err(format!(
-                        "Syntax Error: Expected 'i' or 'iota' after 'set' in enum, found '{}'",
-                        var_name
-                    ));
-                }
-                self.consume(TokenKind::Assign, "Expected '=' after set i")?;
+            if t == TokenKind::LBracket
+                && self
+                    .peek_ahead(1)
+                    .map(|tok| tok.kind == TokenKind::Plus)
+                    .unwrap_or(false)
+            {
+                self.advance(); // consume '['
+                self.advance(); // consume '+'
                 let step_expr = self.parse_expression()?;
                 let step_val = match step_expr {
                     Expr::LiteralInt(v) => v as i64,
                     Expr::LiteralUInt(v) => v as i64,
                     _ => {
                         return Err(
-                            "Syntax Error: 'set i' step must be an integer literal".to_string()
+                            "Syntax Error: '[+N]' step must be an integer literal".to_string()
                         );
                     }
                 };
                 step = step_val;
                 self.consume(
+                    TokenKind::RBracket,
+                    "Expected ']' after '[+N]' in enum",
+                )?;
+                self.consume(
                     TokenKind::SemiColon,
-                    "Expected ';' after set statement in enum",
+                    "Expected ';' after '[+N]' in enum",
                 )?;
                 continue;
             }

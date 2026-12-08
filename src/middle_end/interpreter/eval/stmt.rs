@@ -308,6 +308,7 @@ impl Interpreter {
             visibility,
             is_virtual,
             is_abstract,
+            is_prototype: _,
         } = decl
         {
             if name == "main" || generics.is_empty() || name.contains("_br") {
@@ -396,6 +397,7 @@ impl Interpreter {
                             visibility: visibility.clone(),
                             is_virtual: *is_virtual,
                             is_abstract: *is_abstract,
+                            is_prototype: false,
                         };
                         branches.push((cond_opt, br_decl, br_n));
                     }

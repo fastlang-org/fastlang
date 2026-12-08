@@ -1,0 +1,30 @@
+// Test 34: body-less fn prototypes, forward declarations, and 'set' as a normal identifier
+import std::fmt;
+
+// Forward declaration (prototype) with named parameters
+fn add(a: int32, b: int32) -> int32;
+// Implementation later in the same module
+fn add(a: int32, b: int32) -> int32 {
+    return a + b;
+}
+
+// Prototype with unnamed parameters
+fn mul(int32, int32) -> int32;
+fn mul(x: int32, y: int32) -> int32 {
+    return x * y;
+}
+
+// 'set' is now a normal identifier
+fn set(x: int32) -> int32 {
+    return x + 1;
+}
+
+fn main() -> int32 {
+    int32 r1 = add(20, 22);
+    println("add: ", r1); // EXPECT: add: 42
+    int32 r2 = mul(6, 7);
+    println("mul: ", r2); // EXPECT: mul: 42
+    int32 r3 = set(41);
+    println("set: ", r3); // EXPECT: set: 42
+    return 0;
+}

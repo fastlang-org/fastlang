@@ -74,7 +74,7 @@ fn test_mut_ref_set_rebind() -> void {
     int32 b = 200;
     mutRef<int32> m = &a;
     println("Initial m: ", *m); // EXPECT: Initial m: 100
-    set m = &b;
+    m = &b;
     println("Rebound m: ", *m); // EXPECT: Rebound m: 200
 }
 

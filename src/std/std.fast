@@ -7,58 +7,58 @@ using types;
 
 public @compile :: {
 
-    set typeof<T>(T) -> type;
-    set sizeof<T>(T) -> uint32;
-    set rand<T>() -> T;
-    set rand<T>(T) -> T;
-    set rand<T>(T, T) -> T;
-    set rand<T>(T, T, T) -> T;
-    set print<...T>(...T) -> void;
-    set input() -> str;
-    set open(str) -> auto;
-    set write(str, auto) -> void;
-    set write(auto) -> void;
-    set eval(str) -> void;
-    set extract(str) -> expr;
-    set ident(expr) -> ident;
-    set create_ident(str) -> ident;
-    set toml(str) -> auto;
-    // set time() -> auto;
-    set insert_dependency(str) -> void;
-    set backend() -> Backend;
-    set runtime() -> bool;
-    set system() -> System;
+    fn typeof<T>(val: T) -> type;
+    fn sizeof<T>(val: T) -> uint32;
+    fn rand<T>() -> T;
+    fn rand<T>(max: T) -> T;
+    fn rand<T>(min: T, max: T) -> T;
+    fn rand<T>(min: T, max: T, step: T) -> T;
+    fn print<...T>(...args: T) -> void;
+    fn input() -> str;
+    fn open(path: str) -> auto;
+    fn write(path: str, data: auto) -> void;
+    fn write(data: auto) -> void;
+    fn eval(code: str) -> void;
+    fn extract(code: str) -> expr;
+    fn ident(expr: expr) -> ident;
+    fn create_ident(name: str) -> ident;
+    fn toml(path: str) -> auto;
+    // fn time() -> auto;
+    fn insert_dependency(path: str) -> void;
+    fn backend() -> Backend;
+    fn runtime() -> bool;
+    fn system() -> System;
     impl type<T> -> {
-        set printable() -> bool;
-        set as_str() -> str; 
-        set pointer() -> bool;
-        set array() -> bool;
-        set constant() -> bool;
-        set undefined() -> bool;
-        set runtime() -> bool;
-        set comptime() -> bool;
-        set has_handle(char[]) -> bool;
-        set has_handle(type) -> bool;
-        set has_handle(char[], type) -> bool;
-        set has_method(char[]) -> bool;
-        set has_method(type) -> bool;
-        set has_method(char[], type) -> bool;
-        set has_field(char[]) -> bool;
-        set has_field(type) -> bool;
-        set has_field(char[], type) -> bool;
-        set primitive() -> bool;
-        set throwable() -> bool;
-        set shareable() -> bool;
-        set copyable() -> bool;
-        set defaultable() -> bool;
-        set default() -> T;
-        set castable() -> bool;
-        set castable_to(type) -> bool;
-        set size() -> uint32;
+        fn printable() -> bool;
+        fn as_str() -> str; 
+        fn pointer() -> bool;
+        fn array() -> bool;
+        fn constant() -> bool;
+        fn undefined() -> bool;
+        fn runtime() -> bool;
+        fn comptime() -> bool;
+        fn has_handle(h: char[]) -> bool;
+        fn has_handle(h: type) -> bool;
+        fn has_handle(h: char[], ty: type) -> bool;
+        fn has_method(method: char[]) -> bool;
+        fn has_method(method: type) -> bool;
+        fn has_method(method: char[], ty: type) -> bool;
+        fn has_field(field: char[]) -> bool;
+        fn has_field(field: type) -> bool;
+        fn has_field(field: char[], ty: type) -> bool;
+        fn primitive() -> bool;
+        fn throwable() -> bool;
+        fn shareable() -> bool;
+        fn copyable() -> bool;
+        fn defaultable() -> bool;
+        fn default() -> T;
+        fn castable() -> bool;
+        fn castable_to(target: type) -> bool;
+        fn size() -> uint32;
     }
     impl type<&T> {
-        set on_heap() -> bool;
-        set on_stack() -> bool;
+        fn on_heap() -> bool;
+        fn on_stack() -> bool;
     }
     /*
     impl type<function> {
@@ -138,5 +138,5 @@ using Backend;
 using System;
 
 public @sys :: {
-    set exit(int32) -> void;
+    fn exit(code: int32) -> void;
 }
