@@ -1487,6 +1487,86 @@ fn main() {
         return;
     }
 
+    if backend == "c99" {
+        if debug {
+            println!("\n=== Code Generation (C99) ===");
+        }
+        // Only user modules: the std prelude uses features outside the C99 MVP.
+        let c99_modules: Vec<&crate::loader::LoadedModule> = program
+            .modules
+            .iter()
+            .filter(|m| !m.name.starts_with("std") && m.name != "std")
+            .collect();
+        let mut cgen = crate::backend::c::generator::C99Generator::new();
+        let c_source = match cgen.generate(&c99_modules, &program.main_ast) {
+            Ok(src) => src,
+            Err(e) => {
+                eprintln!("error: {}", e);
+                std::process::exit(1);
+            }
+        };
+        let c_path = format!("{}.c", out_path_base);
+        if let Err(e) = fs::write(&c_path, &c_source) {
+            eprintln!("Failed to write {}: {}", c_path, e);
+            std::process::exit(1);
+        }
+        if debug {
+            println!("Successfully generated C99 code to {}", c_path);
+        }
+        if emit_cpp {
+            println!("C99 emission complete (--emit-cpp specified, skipped compilation).");
+            return;
+        }
+        let compiler = {
+            let gcc_ok = std::process::Command::new("gcc")
+                .arg("--version")
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            if gcc_ok {
+                "gcc"
+            } else {
+                "clang"
+            }
+        };
+        let mut cc = std::process::Command::new(compiler);
+        cc.arg("-std=c99")
+            .arg("-Wall")
+            .arg("-Wextra")
+            .arg("-Werror")
+            .arg(&c_path)
+            .arg("-o")
+            .arg(&exe_path);
+        let status = cc.status();
+        match status {
+            Ok(s) if s.success() => {
+                println!("Compilation successful! Executable is {}", exe_path);
+                if run_after_compile {
+                    let mut run_cmd = std::process::Command::new(&exe_path);
+                    run_cmd.args(&run_args);
+                    match run_cmd.status() {
+                        Ok(r_status) => {
+                            if let Some(code) = r_status.code() {
+                                if code != 0 {
+                                    std::process::exit(code);
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("Failed to execute '{}': {}", exe_path, e);
+                            std::process::exit(1);
+                        }
+                    }
+                }
+            }
+            _ => {
+                eprintln!("C99 compilation failed! Check {} for errors.", c_path);
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
     if debug {
         println!("\n=== Code Generation (C++) ===");
     }

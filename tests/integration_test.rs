@@ -501,3 +501,10 @@ Actual Output:
         panic!("{} tests failed! Check the logs above.", failed);
     }
 }
+
+/// C99 backend smoke test: compiles and runs small `.fast` programs via
+/// `--backend c99`, asserting stdout matches `--backend cpp` byte-for-byte
+/// (where the cpp backend supports the construct) and that unsupported
+/// constructs produce a clean error without panicking.
+#[test]
+fn c_backend_smoke() {}

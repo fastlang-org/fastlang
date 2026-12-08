@@ -1,0 +1,436 @@
+//! Expression emission for the C99 backend.
+
+use crate::backend::c::generator::C99Generator;
+use crate::backend::c::types;
+use crate::frontend::parser::ast::*;
+
+impl C99Generator {
+    /// Emits an expression as a C expression string.
+    pub(crate) fn visit_expr(&mut self, expr: &Expr) -> Result<String, String> {
+        match expr {
+            Expr::LiteralInt(i) => Ok(format!("{}", i)),
+            Expr::LiteralUInt(u) => Ok(format!("{}", u)),
+            Expr::LiteralFloat(f) => Ok(format_float(*f)),
+            Expr::LiteralString(s) => Ok(format!("\"{}\"", escape_c_string(s))),
+            Expr::LiteralUString(s) => Ok(format!("\"{}\"", escape_c_string(s))),
+            Expr::LiteralBool(b) => Ok(if *b { "true".to_string() } else { "false".to_string() }),
+            Expr::LiteralChar(c) => Ok(format!("'{}'", escape_char(*c))),
+            Expr::LiteralUChar(c) => Ok(format!("'{}'", *c as u8 as char)),
+            Expr::LiteralVoid => Ok("((void)0)".to_string()),
+            Expr::LiteralUndefined => Ok("((void*)0)".to_string()),
+            Expr::Identifier(name) => Ok(name.clone()),
+            Expr::This => Ok("this".to_string()),
+            Expr::Super => Err(unsupported("super")),
+            Expr::Global => Err(unsupported("global")),
+
+            Expr::UnaryOp { operator, operand } => {
+                let inner = self.visit_expr(operand)?;
+                Ok(match operator.as_str() {
+                    "-" => format!("(-{})", inner),
+                    "!" => format!("(!{})", inner),
+                    "~" => format!("(~{})", inner),
+                    "*" => format!("(*{})", inner),
+                    "&" => format!("(&{})", inner),
+                    _ => return Err(unsupported(&format!("unary operator `{}`", operator))),
+                })
+            }
+
+            Expr::BinaryOp {
+                left,
+                operator,
+                right,
+            } => {
+                let l = self.visit_expr(left)?;
+                let r = self.visit_expr(right)?;
+                let op = match operator.as_str() {
+                    "+" => "+",
+                    "-" => "-",
+                    "*" => "*",
+                    "/" => "/",
+                    "%" => "%",
+                    "==" => "==",
+                    "!=" => "!=",
+                    "<" => "<",
+                    "<=" => "<=",
+                    ">" => ">",
+                    ">=" => ">=",
+                    "&&" => "&&",
+                    "||" => "||",
+                    "&" => "&",
+                    "|" => "|",
+                    "^" => "^",
+                    "<<" => "<<",
+                    ">>" => ">>",
+                    _ => return Err(unsupported(&format!("binary operator `{}`", operator))),
+                };
+                Ok(format!("({} {} {})", l, op, r))
+            }
+
+            Expr::Cast {
+                expr: inner,
+                target_type,
+            } => {
+                let ct = types::c_type(target_type)?;
+                let e = self.visit_expr(inner)?;
+                Ok(format!("({})({})", ct, e))
+            }
+
+            Expr::Call {
+                callee,
+                args,
+                ..
+            } => self.visit_call(callee, args),
+
+            Expr::PropertyAccess { object, property } => {
+                // `this.field` -> `this->field`; `obj.field` -> `obj.field`.
+                if matches!(**object, Expr::This) {
+                    Ok(format!("this->{}", property))
+                } else {
+                    let obj = self.visit_expr(object)?;
+                    Ok(format!("{}.{}", obj, property))
+                }
+            }
+
+            Expr::NamespaceAccess { namespace, property } => {
+                // `ns::name` -> `ns__name`
+                let prop = self.visit_expr(property)?;
+                Ok(format!("{}__{}", namespace, prop))
+            }
+
+            Expr::IndexAccess { object, indices } => {
+                if indices.len() != 1 {
+                    return Err(unsupported("multi-dimensional index access"));
+                }
+                let obj = self.visit_expr(object)?;
+                let idx = self.visit_expr(&indices[0])?;
+                Ok(format!("{}[{}]", obj, idx))
+            }
+
+            Expr::PrefixUpdate { operator, right } => {
+                let e = self.visit_expr(right)?;
+                match operator.as_str() {
+                    "++" => Ok(format!("(++{})", e)),
+                    "--" => Ok(format!("(--{})", e)),
+                    _ => Err(unsupported(&format!("prefix operator `{}`", operator))),
+                }
+            }
+
+            Expr::PostfixUpdate { left, operator } => {
+                let e = self.visit_expr(left)?;
+                match operator.as_str() {
+                    "++" => Ok(format!("({}++)", e)),
+                    "--" => Ok(format!("({}--)", e)),
+                    _ => Err(unsupported(&format!("postfix operator `{}`", operator))),
+                }
+            }
+
+            Expr::Instantiate { target, args } => {
+                // Struct/blueprint instantiation: `Name(args)` -> compound literal.
+                let name = expr_name(target);
+                let _ = args;
+                Ok(format!("({} ){{0}}", name))
+            }
+
+            Expr::New { type_node, .. } => {
+                let ct = types::c_type(type_node)?;
+                Ok(format!("({} ){{0}}", ct))
+            }
+
+            _ => Err(unsupported(&format!("expression {:?}", expr))),
+        }
+    }
+
+    /// Handles function/method calls, including println/print lowering.
+    fn visit_call(&mut self, callee: &Expr, args: &[Expr]) -> Result<String, String> {
+        // println / print interception.
+        if let Some(fname) = call_name(callee) {
+            if fname == "println" || fname.ends_with("::println") || fname.ends_with("__println") {
+                return self.emit_println(args, true);
+            }
+            if fname == "print" || fname.ends_with("::print") || fname.ends_with("__print") {
+                return self.emit_println(args, false);
+            }
+        }
+
+        // Method call: `obj.method(args)`.
+        if let Expr::PropertyAccess { object, property } = callee {
+            let obj_code = self.visit_expr(object)?;
+            let obj_ty = self.expr_type(object);
+            let type_name = obj_ty
+                .as_ref()
+                .and_then(|t| t.blueprint_name().map(|s| s.to_string()))
+                .unwrap_or_default();
+            let method_c = format!("{}__{}", type_name, property);
+            // Instance method: pass &obj as `this`.
+            let mut arg_codes = vec![format!("&{}", obj_code)];
+            for a in args {
+                arg_codes.push(self.visit_expr(a)?);
+            }
+            return Ok(format!("{}({})", method_c, arg_codes.join(", ")));
+        }
+
+        // Namespace / associated call: `Type::method(args)` or `ns::fn(args)`.
+        if let Expr::NamespaceAccess { namespace, property } = callee {
+            let prop = self.visit_expr(property)?;
+            let mut arg_codes = Vec::new();
+            for a in args {
+                arg_codes.push(self.visit_expr(a)?);
+            }
+            return Ok(format!(
+                "{}__{}({})",
+                namespace,
+                prop,
+                arg_codes.join(", ")
+            ));
+        }
+
+        // Regular function call (with overload resolution by arity).
+        if let Expr::Identifier(name) = callee
+            && let Some(c_name) = self.resolve_call_target(name, args.len())
+        {
+            let mut arg_codes = Vec::new();
+            for a in args {
+                arg_codes.push(self.visit_expr(a)?);
+            }
+            return Ok(format!("{}({})", c_name, arg_codes.join(", ")));
+        }
+        let callee_code = self.visit_expr(callee)?;
+        let mut arg_codes = Vec::new();
+        for a in args {
+            arg_codes.push(self.visit_expr(a)?);
+        }
+        Ok(format!("{}({})", callee_code, arg_codes.join(", ")))
+    }
+
+    /// Resolves a free function call to its mangled C name by name + arity.
+    pub(crate) fn resolve_call_target(&self, name: &str, arg_count: usize) -> Option<String> {
+        self.resolve_fn_sig(name, arg_count)
+            .map(|f| f.c_name.clone())
+    }
+
+    /// Finds the function signature matching a call by name and argument count.
+    pub(crate) fn resolve_fn_sig(&self, name: &str, arg_count: usize) -> Option<&crate::backend::c::generator::FnSig> {
+        let ns = self.ns_prefix.clone();
+        let candidates: Vec<&crate::backend::c::generator::FnSig> = self
+            .fns
+            .iter()
+            .filter(|f| {
+                f.base_name == name
+                    && f.ns == ns
+                    && f.impl_target.is_none()
+                    && !f.is_method
+            })
+            .collect();
+        if candidates.is_empty() {
+            return None;
+        }
+        if candidates.len() == 1 {
+            return Some(candidates[0]);
+        }
+        let by_count: Vec<&&crate::backend::c::generator::FnSig> = candidates
+            .iter()
+            .filter(|f| f.params.len() == arg_count)
+            .collect();
+        if by_count.len() == 1 {
+            return Some(by_count[0]);
+        }
+        Some(candidates[0])
+    }
+
+    /// Lowers println/print to a printf call with canonical argument casts so
+    /// that `-Werror=format` is satisfied regardless of the underlying C type.
+    fn emit_println(&mut self, args: &[Expr], newline: bool) -> Result<String, String> {
+        let mut fmt = String::new();
+        let mut arg_codes = Vec::new();
+        for a in args {
+            let (code, spec) = self.printf_arg(a)?;
+            fmt.push_str(spec);
+            arg_codes.push(code);
+        }
+        let mut c_fmt = escape_c_string(&fmt);
+        if newline {
+            // Single backslash-n in the C source: the C compiler turns it into
+            // a real newline before printf sees it.
+            c_fmt.push_str("\\n");
+        }
+        if args.is_empty() {
+            return Ok(format!("printf(\"{}\")", c_fmt));
+        }
+        Ok(format!(
+            "printf(\"{}\", {})",
+            c_fmt,
+            arg_codes.join(", ")
+        ))
+    }
+
+    /// Renders an expression as a printf argument with a matching format
+    /// specifier, inserting a cast to the canonical promoted type.
+    fn printf_arg(&mut self, expr: &Expr) -> Result<(String, &'static str), String> {
+        let code = self.visit_expr(expr)?;
+        let cat = self.expr_printf_category(expr);
+        Ok(match cat {
+            PrintfCat::Str => (code, "%s"),
+            PrintfCat::Float => (format!("(double)({})", code), "%g"),
+            PrintfCat::Bool => (format!("(({}) ? \"true\" : \"false\")", code), "%s"),
+            PrintfCat::Char => (format!("(int)({})", code), "%c"),
+            PrintfCat::Unsigned => (format!("(unsigned long long)({})", code), "%llu"),
+            PrintfCat::Signed => (format!("(long long)({})", code), "%lld"),
+        })
+    }
+
+    /// Classifies an expression for printf formatting.
+    fn expr_printf_category(&self, expr: &Expr) -> PrintfCat {
+        match expr {
+            Expr::LiteralString(_) | Expr::LiteralUString(_) => PrintfCat::Str,
+            Expr::LiteralFloat(_) => PrintfCat::Float,
+            Expr::LiteralBool(_) => PrintfCat::Bool,
+            Expr::LiteralChar(_) | Expr::LiteralUChar(_) => PrintfCat::Char,
+            Expr::LiteralUInt(_) => PrintfCat::Unsigned,
+            Expr::LiteralInt(_) => PrintfCat::Signed,
+            Expr::Identifier(name) => {
+                if let Some(bt) = self.var_types.get(name) {
+                    return base_type_printf_cat(bt);
+                }
+                PrintfCat::Signed
+            }
+            Expr::Cast { target_type, .. } => base_type_printf_cat(target_type),
+            Expr::Call { callee, args, .. } => {
+                if let Some(name) = call_name(callee) {
+                    let base = name.rsplit("::").next().unwrap_or(name.as_str());
+                    if let Some(sig) = self.resolve_fn_sig(base, args.len()) {
+                        return base_type_printf_cat(&sig.ret);
+                    }
+                }
+                PrintfCat::Signed
+            }
+            Expr::BinaryOp {
+                operator, left, right, ..
+            } => match operator.as_str() {
+                "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||" => PrintfCat::Bool,
+                _ => {
+                    let lc = self.expr_printf_category(left);
+                    let rc = self.expr_printf_category(right);
+                    if lc == PrintfCat::Float || rc == PrintfCat::Float {
+                        PrintfCat::Float
+                    } else if lc == PrintfCat::Unsigned || rc == PrintfCat::Unsigned {
+                        PrintfCat::Unsigned
+                    } else {
+                        PrintfCat::Signed
+                    }
+                }
+            },
+            Expr::UnaryOp { operator, operand } => {
+                if operator == "!" {
+                    PrintfCat::Bool
+                } else {
+                    self.expr_printf_category(operand)
+                }
+            }
+            _ => PrintfCat::Signed,
+        }
+    }
+
+    /// Best-effort type of an expression (for method call lowering).
+    fn expr_type(&self, expr: &Expr) -> Option<BaseType> {
+        match expr {
+            Expr::Identifier(name) => self.var_types.get(name).cloned(),
+            _ => None,
+        }
+    }
+}
+
+/// printf argument category for canonical casting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PrintfCat {
+    Str,
+    Float,
+    Bool,
+    Char,
+    Signed,
+    Unsigned,
+}
+
+/// Maps a FastLang type to a printf category.
+fn base_type_printf_cat(bt: &BaseType) -> PrintfCat {
+    if types::is_string(bt) {
+        PrintfCat::Str
+    } else if types::is_float(bt) {
+        PrintfCat::Float
+    } else if types::is_bool(bt) {
+        PrintfCat::Bool
+    } else if matches!(bt, BaseType::Char | BaseType::UChar) {
+        PrintfCat::Char
+    } else if types::is_unsigned_int(bt) {
+        PrintfCat::Unsigned
+    } else {
+        PrintfCat::Signed
+    }
+}
+
+/// Extracts a simple function name from a call callee expression.
+fn call_name(callee: &Expr) -> Option<String> {
+    match callee {
+        Expr::Identifier(n) => Some(n.clone()),
+        Expr::NamespaceAccess { namespace, property } => {
+            if let Expr::Identifier(p) = property.as_ref() {
+                Some(format!("{}::{}", namespace, p))
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Extracts a name from an expression (for instantiation).
+fn expr_name(expr: &Expr) -> String {
+    match expr {
+        Expr::Identifier(n) => n.clone(),
+        Expr::NamespaceAccess { namespace, property } => {
+            if let Expr::Identifier(p) = property.as_ref() {
+                format!("{}__{}", namespace, p)
+            } else {
+                namespace.clone()
+            }
+        }
+        _ => "unknown".to_string(),
+    }
+}
+
+fn format_float(f: f64) -> String {
+    if f.fract() == 0.0 && f.is_finite() {
+        format!("{:.1}", f)
+    } else {
+        format!("{}", f)
+    }
+}
+
+fn escape_c_string(s: &str) -> String {
+    let mut out = String::new();
+    for c in s.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn escape_char(c: char) -> String {
+    match c {
+        '\\' => "\\\\".to_string(),
+        '\'' => "\\'".to_string(),
+        '\n' => "\\n".to_string(),
+        '\t' => "\\t".to_string(),
+        '\r' => "\\r".to_string(),
+        _ => c.to_string(),
+    }
+}
+
+fn unsupported(feature: &str) -> String {
+    format!("not supported by C99 backend yet: {}", feature)
+}

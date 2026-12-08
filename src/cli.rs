@@ -39,7 +39,7 @@ OPTIONS:
     --debug-error, --debug-errors  Accumulate and report all semantic errors without generating code
     -o, --output <PATH>            Specify output binary or build directory path
     -I, --include <DIR>            Add module search directory
-    -b, --backend <BACKEND>        Set code generator backend: 'cpp' (C++20, default) or 'cranelift'
+    -b, --backend <BACKEND>        Set code generator backend: 'cpp' (C++20, default), 'c99', or 'cranelift'
     --ast, --emit-ast [FILE]       Dump parsed AST as formatted JSON (to stdout or FILE)
     --ast-out, --ast-file, --json-ast <FILE>
                                    Export parsed AST as formatted JSON directly to FILE
@@ -56,7 +56,7 @@ PROJECT MANIFEST (Fast.toml):
     version = "0.1.0"
     type = "bin"                   # "bin" (executable) or "module" / "lib" (library)
     main = "src/main.fast"         # Entry source file
-    backend = "cpp"                # Preferred compiler backend ("cpp" or "cranelift")
+    backend = "cpp"                # Preferred compiler backend ("cpp", "c99", or "cranelift")
 
     [scripts]
     dev = "fast run"               # Custom task runner scripts
