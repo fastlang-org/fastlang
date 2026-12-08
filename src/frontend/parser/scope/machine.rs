@@ -37,6 +37,7 @@ impl Parser {
             }
         }
         self.consume(TokenKind::LBrace, "Expected '{' to open machine body")?;
+        self.member_scope_depth += 1;
 
         let mut labels: Vec<Decl> = Vec::new();
         let mut handle_block: Vec<Decl> = Vec::new();
@@ -45,9 +46,18 @@ impl Parser {
             match self.peek().kind.clone() {
                 TokenKind::LabelName(_) => {
                     let label = self.parse_label_decl(ScopeType::Label)?;
-                    if let Decl::LabelDecl { name: ref lbl_name, .. } = label {
-                        if labels.iter().any(|l| matches!(l, Decl::LabelDecl { name: n, .. } if n == lbl_name)) {
-                            return Err(format!("Syntax Error: Duplicate label '{}' in machine '{}'", lbl_name, name));
+                    if let Decl::LabelDecl {
+                        name: ref lbl_name, ..
+                    } = label
+                    {
+                        if labels
+                            .iter()
+                            .any(|l| matches!(l, Decl::LabelDecl { name: n, .. } if n == lbl_name))
+                        {
+                            return Err(format!(
+                                "Syntax Error: Duplicate label '{}' in machine '{}'",
+                                lbl_name, name
+                            ));
                         }
                         labels.push(label);
                     }
@@ -93,6 +103,7 @@ impl Parser {
         }
 
         self.consume(TokenKind::RBrace, "Expected '}' to close machine body")?;
+        self.member_scope_depth -= 1;
 
         Ok(Decl::MachineDecl {
             visibility: Visibility::Private,

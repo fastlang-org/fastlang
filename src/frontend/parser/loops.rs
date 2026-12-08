@@ -7,9 +7,7 @@ impl Parser {
     // or loop N -> scope_name() / loop -> scope_name()
     pub(crate) fn parse_loop_stmt(&mut self) -> Result<Stmt, String> {
         self.advance(); // 'loop'
-        let count = if
-            self.peek().kind == TokenKind::LBrace ||
-            self.peek().kind == TokenKind::Arrow
+        let count = if self.peek().kind == TokenKind::LBrace || self.peek().kind == TokenKind::Arrow
         {
             None
         } else {
@@ -173,25 +171,22 @@ impl Parser {
             let expr = self.parse_expression()?;
             let op = self.peek().kind.clone();
             // Only consume the op token if it's an assignment-like operator
-            if
-                op == TokenKind::Arrow ||
-                op == TokenKind::Assign ||
-                op == TokenKind::PlusAssign ||
-                op == TokenKind::MinusAssign ||
-                op == TokenKind::MulAssign ||
-                op == TokenKind::DivAssign ||
-                op == TokenKind::ModAssign
+            if op == TokenKind::Arrow
+                || op == TokenKind::Assign
+                || op == TokenKind::PlusAssign
+                || op == TokenKind::MinusAssign
+                || op == TokenKind::MulAssign
+                || op == TokenKind::DivAssign
+                || op == TokenKind::ModAssign
             {
                 self.advance(); // consume the assignment operator
                 let value = self.parse_expression()?;
 
-                Some(
-                    Box::new(Stmt::ReassignStmt {
-                        target: expr,
-                        value,
-                        op: op.as_str().to_string(),
-                    })
-                )
+                Some(Box::new(Stmt::ReassignStmt {
+                    target: expr,
+                    value,
+                    op: op.as_str().to_string(),
+                }))
             } else {
                 Some(Box::new(Stmt::ExpressionStmt(expr)))
             }
@@ -225,7 +220,8 @@ impl Parser {
 
     pub(crate) fn parse_for_in_stmt_body(&mut self, has_paren: bool) -> Result<Stmt, String> {
         let item = if self.is_var_decl_start() {
-            self.parse_var_decl(ScopeType::Block).map(Stmt::Declaration)?
+            self.parse_var_decl(ScopeType::Block)
+                .map(Stmt::Declaration)?
         } else {
             let expr = self.parse_expression()?;
             Stmt::ExpressionStmt(expr)

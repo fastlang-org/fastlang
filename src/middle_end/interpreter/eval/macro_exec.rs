@@ -236,9 +236,7 @@ impl Interpreter {
             // `return in { ... }` — inject statements. Inside a compile-time
             // loop this accumulates across iterations and execution of the
             // loop body continues; outside a loop it returns from the macro.
-            Stmt::ReturnStmt(Some(Expr::BlockExpr {
-                statements, ..
-            })) => {
+            Stmt::ReturnStmt(Some(Expr::BlockExpr { statements, .. })) => {
                 self.emit_macro_stmts(statements, emit, locals)?;
                 if depth > 0 {
                     Ok(MacroFlow::Normal)

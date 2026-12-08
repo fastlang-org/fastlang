@@ -13,7 +13,8 @@ impl CodeGenerator {
         } = decl
         {
             self.enum_types.insert(name.clone());
-            self.enum_variant_defs.insert(name.clone(), variants.clone());
+            self.enum_variant_defs
+                .insert(name.clone(), variants.clone());
             if self.foreign_types.contains(name) {
                 return;
             }
@@ -24,7 +25,9 @@ impl CodeGenerator {
 
             let is_integral_underlying = underlying_type
                 .as_ref()
-                .map(|t| t.is_integer() || matches!(t, BaseType::Char | BaseType::UChar | BaseType::Bool))
+                .map(|t| {
+                    t.is_integer() || matches!(t, BaseType::Char | BaseType::UChar | BaseType::Bool)
+                })
                 .unwrap_or(false);
 
             let underlying_suffix = if is_integral_underlying {
@@ -652,7 +655,10 @@ impl CodeGenerator {
                 };
 
                 let fn_decl_sig = if generics.is_empty() {
-                    format!("template <typename _T = {}> inline fast_std::array<char> fastlang_as_str(const {}& obj) {{", name, name)
+                    format!(
+                        "template <typename _T = {}> inline fast_std::array<char> fastlang_as_str(const {}& obj) {{",
+                        name, name
+                    )
                 } else {
                     format!(
                         "{}inline fast_std::array<char> fastlang_as_str(const {}& obj) {{",
@@ -894,8 +900,7 @@ impl CodeGenerator {
                     .iter()
                     .map(|g| format!("typename {}", g.as_str()))
                     .collect();
-                let gen_args: Vec<String> =
-                    generics.iter().map(|g| g.as_str()).collect();
+                let gen_args: Vec<String> = generics.iter().map(|g| g.as_str()).collect();
                 self.emit(&format!(
                     "template <{}>\ninline char* fastlang_as_str(const {}<{}>& obj) {{ return const_cast<{}<{}>&>(obj).display(); }}",
                     template_params.join(", "),

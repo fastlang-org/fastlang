@@ -89,11 +89,24 @@ fn has_compile_directive_expr(expr: &Expr) -> bool {
             }
             has_compile_directive_expr(property)
         }
-        Expr::IfExpr { condition, then_branch, else_branch } => {
-            has_compile_directive_expr(condition) || has_compile_directive_expr(then_branch) || has_compile_directive_expr(else_branch)
+        Expr::IfExpr {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            has_compile_directive_expr(condition)
+                || has_compile_directive_expr(then_branch)
+                || has_compile_directive_expr(else_branch)
         }
-        Expr::BlockExpr { statements, final_expr } => {
-            has_compile_directive(statements) || final_expr.as_ref().map(|e| has_compile_directive_expr(e)).unwrap_or(false)
+        Expr::BlockExpr {
+            statements,
+            final_expr,
+        } => {
+            has_compile_directive(statements)
+                || final_expr
+                    .as_ref()
+                    .map(|e| has_compile_directive_expr(e))
+                    .unwrap_or(false)
         }
         _ => false,
     }
@@ -273,7 +286,11 @@ pub fn detect_execution_mode(body: &[Stmt]) -> ExecutionMode {
                     check_stmt(stmt, has_c, has_r);
                 }
             }
-            Stmt::IfStmt { condition, then_block, else_block } => {
+            Stmt::IfStmt {
+                condition,
+                then_block,
+                else_block,
+            } => {
                 if has_compile_directive_expr(condition) {
                     *has_c = true;
                 }
@@ -307,4 +324,3 @@ pub fn detect_execution_mode(body: &[Stmt]) -> ExecutionMode {
         ExecutionMode::Runtime
     }
 }
-

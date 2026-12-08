@@ -47,7 +47,7 @@ public fn input(prompt := "") -> char[] {
     }
 }
 
-public method numberfy = (s: char[]) -> number {
+public fn numberfy = (s: char[]) -> number {
     if (s.len == 0) {
         throw new Error("Cannot numberfy empty string");
     }

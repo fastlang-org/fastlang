@@ -74,9 +74,7 @@ impl Parser {
             | TokenKind::TypeStr
             | TokenKind::TypeUStr
             | TokenKind::TypeBool
-            | TokenKind::TypeVoid
-            | TokenKind::Flag
-            | TokenKind::TypeMethod => {
+            | TokenKind::TypeVoid => {
                 if let Some(next) = self.tokens.get(self.current + 1) {
                     if let TokenKind::Identifier(_) = next.kind {
                         if let Some(after) = self.tokens.get(self.current + 2) {
@@ -98,10 +96,7 @@ impl Parser {
                 if let Some(next) = self.tokens.get(self.current + 1) {
                     if next.kind == TokenKind::DoubleColon {
                         if let Some(sub) = self.tokens.get(self.current + 2) {
-                            if matches!(
-                                sub.kind,
-                                TokenKind::Fn | TokenKind::TypeFn | TokenKind::TypeMethod
-                            ) {
+                            if matches!(sub.kind, TokenKind::Fn | TokenKind::TypeFn) {
                                 self.advance(); // consume 'function'
                                 self.advance(); // consume '::'
                                 return self.parse_fn_decl().map(Stmt::Declaration).map(Some);
@@ -694,17 +689,9 @@ impl Parser {
                 self.advance();
                 Ok("constructor".to_string())
             }
-            TokenKind::ToString => {
-                self.advance();
-                Ok("to_string".to_string())
-            }
             TokenKind::Match => {
                 self.advance();
                 Ok("match".to_string())
-            }
-            TokenKind::Flag => {
-                self.advance();
-                Ok("flag".to_string())
             }
             _ => Err(err_msg.to_string()),
         }

@@ -3,7 +3,7 @@ pub mod reassign;
 pub mod returns;
 pub mod vars;
 
-use crate::backend::cranelift::context::{is_current_block_terminated, FunctionContext};
+use crate::backend::cranelift::context::{FunctionContext, is_current_block_terminated};
 use crate::backend::cranelift::expr::lower_expr;
 use crate::frontend::parser::ast::{Decl, Stmt};
 use cranelift_frontend::FunctionBuilder;
@@ -47,7 +47,9 @@ pub fn lower_stmt<M: Module>(
         }
         Stmt::BreakStmt => control_flow::lower_break(builder, ctx),
         Stmt::ContinueStmt => control_flow::lower_continue(builder, ctx),
-        Stmt::ReturnStmt(opt_expr) => returns::lower_return(module, builder, ctx, opt_expr.as_ref()),
+        Stmt::ReturnStmt(opt_expr) => {
+            returns::lower_return(module, builder, ctx, opt_expr.as_ref())
+        }
         Stmt::ExpressionStmt(expr) | Stmt::CallStmt(expr) => {
             let _ = lower_expr(module, builder, ctx, expr);
         }

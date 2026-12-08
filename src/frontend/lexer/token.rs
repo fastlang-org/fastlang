@@ -99,7 +99,6 @@ pub enum TokenKind {
     Leave,                                // leave
     Yield,                                // yield
     Goto,                                 // goto
-    Label,                                // label //! todo: remove it
     LabelName(String),                    // label_name  @string
     TemplateText(String),                 // Raw template text inside foreign blocks
     TokenStream(String),                  // Balanced raw token stream from #{...}
@@ -129,8 +128,6 @@ pub enum TokenKind {
     // but i don't think so
 
     // built-in fn
-    ToString, // to_string()
-
     TypeBluePrint, // blueprint  //* with objects
     // blueprint support
     Impl, // impl
@@ -141,7 +138,6 @@ pub enum TokenKind {
     TypeMacro,    // macro
     TypeClass,    // class
     TypeEnum,     // enum
-    TypeMethod,   // method
     TypeFn,       // Fn
     TypeLambda,   // lambda
     TypeFunction, // function
@@ -149,14 +145,12 @@ pub enum TokenKind {
     TypeUnknown,  // unknown
     TypeAuto,     // auto
     //scopes fields
-    Init,      // init for getting constructor   //* with  oop scopes and custom
-    Flag,      // flag      //* with  scope and fn and looped and block and custom
-    Static,    // static    //* with  oop scopes and custom
-    Public,    // public    //* with  class and struct and  custom and scope
-    Private,   // private   //* with  class and struct and  custom and scope
-    Handle,    // handle    //* with all meta-block: handle.<flag> -> { ... }
-    Share,     // share
-    Statement, // statement //* with all meta-block: statement -> { ... }
+    Init,    // init for getting constructor   //* with  oop scopes and custom
+    Static,  // static    //* with  oop scopes and custom
+    Public,  // public    //* with  class and struct and  custom and scope
+    Private, // private   //* with  class and struct and  custom and scope
+    Handle,  // handle    //* with all meta-block: handle.<flag> -> { ... }
+    Share,   // share
 
     // 4. Operators / punctuation
     Assign,   // =
@@ -240,10 +234,8 @@ impl TokenKind {
             TokenKind::UChar(_) => "uchar",
             TokenKind::Identifier(v) => v,
             TokenKind::Bool(_) => "bool",
-            //TokenKind::Let => "let",
             TokenKind::Const => "const",
             TokenKind::Set => "set",
-            TokenKind::ToString => "to_string",
             TokenKind::If => "if",
             TokenKind::Else => "else",
             TokenKind::Match => "match",
@@ -272,7 +264,6 @@ impl TokenKind {
             TokenKind::Leave => "leave",
             TokenKind::Yield => "yield",
             TokenKind::Goto => "goto",
-            TokenKind::Label => "label",
             TokenKind::LabelName(v) => v,
             TokenKind::TemplateText(v) => v,
             TokenKind::TokenStream(v) => v,
@@ -286,11 +277,9 @@ impl TokenKind {
             TokenKind::Private => "private",
             TokenKind::Public => "public",
             TokenKind::Static => "static",
-            TokenKind::Statement => "statement",
             TokenKind::Init => "init",
             TokenKind::TypeBluePrint => "blueprint",
             TokenKind::Constructor => "constructor",
-            TokenKind::Flag => "flag",
             TokenKind::TypeType => "type",
             TokenKind::Assign => "=",
             TokenKind::Arrow => "->",
@@ -359,12 +348,10 @@ impl TokenKind {
             TokenKind::TypeStr => Some("str"),
             TokenKind::TypeUStr => Some("ustr"),
             TokenKind::TypeVoid => Some("void"),
-            TokenKind::TypeMethod => Some("method"),
             TokenKind::TypeFn => Some("Fn"),
             TokenKind::TypeFunction => Some("function"),
             TokenKind::TypeObject => Some("object"),
             TokenKind::TypeNumber => Some("number"),
-            TokenKind::Flag => Some("flag"),
             TokenKind::Using => Some("using"),
             _ => None,
         }

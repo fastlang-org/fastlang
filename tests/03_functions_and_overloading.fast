@@ -72,15 +72,17 @@ macro multi_stmt_micro = (count: mutRef<int32>) -> {
     }
 };
 
+fn hello() -> void {
+    println("hello from method");
+}
+
+fn add(a: int32, b: int32) -> int32 {
+    return a + b;
+}
+
 fn test_methods_and_micros() -> void {
-    method<void> hello = () -> {
-        println("hello from method");
-    };
     hello(); // EXPECT: hello from method
 
-    method add = (a: int32, b: int32) -> {
-        return a + b;
-    };
     int32 res = add(10, 20);
     println("method add: ", res); // EXPECT: method add: 30
 
@@ -115,7 +117,7 @@ fn add_generic<T>(a: T, b: T) -> T {
     return a + b;
 }
 
-method pick_first<T, U>(a: T, _b: U) -> T {
+fn pick_first<T, U>(a: T, _b: U) -> T {
     return a;
 }
 

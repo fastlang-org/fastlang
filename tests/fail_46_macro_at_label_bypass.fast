@@ -1,0 +1,2 @@
+// F3: @label syntax cannot be captured indirectly through &[@].
+macro at_escape &[@][label: str] -> { return in { label; } }

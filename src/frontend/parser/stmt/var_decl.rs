@@ -23,9 +23,7 @@ impl Parser {
             | TokenKind::TypeUStr
             | TokenKind::TypeBool
             | TokenKind::TypeVoid
-            | TokenKind::Flag
-            | TokenKind::TypeType
-            | TokenKind::TypeMethod => {
+            | TokenKind::TypeType => {
                 if let Some(next) = self.tokens.get(self.current + 1) {
                     if let TokenKind::Identifier(_) = next.kind {
                         if let Some(after) = self.tokens.get(self.current + 2) {
@@ -1410,13 +1408,11 @@ fn match_destructure(
                     }
                     Ok(())
                 } else {
-                    Err(
-                        format!(
-                            "Semantic Error: Destructuring mismatch: {} variables on LHS vs {} values on RHS.",
-                            patterns.len(),
-                            items.len()
-                        )
-                    )
+                    Err(format!(
+                        "Semantic Error: Destructuring mismatch: {} variables on LHS vs {} values on RHS.",
+                        patterns.len(),
+                        items.len()
+                    ))
                 }
             }
         },

@@ -1,0 +1,4 @@
+// F2: a sealed syntactic signature must not be overloaded.
+#[sealed]
+macro sealed_probe[value: int32] -> { return in { value; } }
+macro sealed_probe[value: str] -> { return in { value; } }

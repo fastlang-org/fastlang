@@ -305,9 +305,7 @@ impl CodeGenerator {
                 Some("array".to_string())
             } else if targets.contains(&"char".to_string()) && cpp_type == "char" {
                 Some("char".to_string())
-            } else if targets.contains(&"bool".to_string())
-                && (cpp_type == "bool" || cpp_type == "flag")
-            {
+            } else if targets.contains(&"bool".to_string()) && cpp_type == "bool" {
                 Some("bool".to_string())
             } else {
                 None
@@ -487,8 +485,11 @@ impl CodeGenerator {
             }) = stmt
             {
                 self.enum_types.insert(name.clone());
-                self.enum_variant_defs.insert(name.clone(), variants.clone());
-                let has_payload = variants.iter().any(|v| !matches!(v.payload, EnumVariantPayload::None));
+                self.enum_variant_defs
+                    .insert(name.clone(), variants.clone());
+                let has_payload = variants
+                    .iter()
+                    .any(|v| !matches!(v.payload, EnumVariantPayload::None));
                 if has_payload {
                     self.payload_enum_types.insert(name.clone());
                 } else {
@@ -524,7 +525,7 @@ impl CodeGenerator {
                 }
                 let is_primitive = matches!(
                     target.as_str(),
-                    "char" | "bool" | "flag" | "array" | "byte" | "usize" | "isize"
+                    "char" | "bool" | "array" | "byte" | "usize" | "isize"
                 ) || target.starts_with("int")
                     || target.starts_with("uint")
                     || target.starts_with("float")
@@ -537,10 +538,7 @@ impl CodeGenerator {
                     };
                     for m in methods {
                         if let Decl::FnDecl { name, .. } = m {
-                            let list = self
-                                .primitive_impl_methods
-                                .entry(name.clone())
-                                .or_default();
+                            let list = self.primitive_impl_methods.entry(name.clone()).or_default();
                             if !list.contains(&prim_target) {
                                 list.push(prim_target.clone());
                             }
@@ -551,10 +549,7 @@ impl CodeGenerator {
                     }
                     for h in handle_block {
                         if let Decl::FnDecl { name, .. } = h {
-                            let list = self
-                                .primitive_impl_methods
-                                .entry(name.clone())
-                                .or_default();
+                            let list = self.primitive_impl_methods.entry(name.clone()).or_default();
                             if !list.contains(&prim_target) {
                                 list.push(prim_target.clone());
                             }
@@ -626,13 +621,6 @@ impl CodeGenerator {
                     }
                 }
                 collect_inner_namespaces(decls, name, &mut self.namespaces);
-            } else if let Stmt::Declaration(Decl::BlockDecl {
-                visibility, name, ..
-            }) = stmt
-            {
-                if *visibility == Visibility::Public {
-                    self.namespaces.insert(name.clone());
-                }
             } else if let Stmt::Declaration(Decl::DefineDecl {
                 name,
                 type_alias: Some(t),
@@ -642,19 +630,28 @@ impl CodeGenerator {
                 let cpp_t = type_to_cpp(t);
                 self.type_aliases.insert(name.clone(), cpp_t);
             } else if let Stmt::Declaration(Decl::FnDecl {
-                name, return_type, params, ..
+                name,
+                return_type,
+                params,
+                ..
             }) = stmt
             {
                 let cpp_t = type_to_cpp(return_type);
                 self.fn_return_types.insert(name.clone(), cpp_t);
                 let pts: Vec<String> = params.iter().map(|p| type_to_cpp(&p.type_node)).collect();
-                self.fn_param_types.entry(name.clone()).or_default().push(pts);
+                self.fn_param_types
+                    .entry(name.clone())
+                    .or_default()
+                    .push(pts);
             } else if let Stmt::Declaration(Decl::FnAliasDecl { name, target, .. }) = stmt {
                 if let Some(cpp_t) = self.fn_return_types.get(target).cloned() {
                     self.fn_return_types.insert(name.clone(), cpp_t);
                 }
                 if let Some(pts) = self.fn_param_types.get(target).cloned() {
-                    self.fn_param_types.entry(name.clone()).or_default().extend(pts);
+                    self.fn_param_types
+                        .entry(name.clone())
+                        .or_default()
+                        .extend(pts);
                 }
             } else if let Stmt::Declaration(Decl::ExternBlockDecl { header, decls, .. }) = stmt {
                 if let Some(hdr) = header {
@@ -667,11 +664,21 @@ impl CodeGenerator {
                 }
                 for d in decls {
                     match d {
-                        Decl::StructDecl { name, public_block, private_block, .. } => {
+                        Decl::StructDecl {
+                            name,
+                            public_block,
+                            private_block,
+                            ..
+                        } => {
                             self.foreign_types.insert(name.clone());
                             let mut fields_map = HashMap::new();
                             for f in public_block.iter().chain(private_block.iter()) {
-                                if let Decl::VarDecl { name: f_name, type_node, .. } = f {
+                                if let Decl::VarDecl {
+                                    name: f_name,
+                                    type_node,
+                                    ..
+                                } = f
+                                {
                                     fields_map.insert(f_name.clone(), type_to_cpp(type_node));
                                 }
                             }
@@ -680,13 +687,18 @@ impl CodeGenerator {
                             } else {
                                 name.clone()
                             };
-                            self.struct_field_types.insert(clean_name, fields_map.clone());
+                            self.struct_field_types
+                                .insert(clean_name, fields_map.clone());
                             self.struct_field_types.insert(name.clone(), fields_map);
                         }
                         Decl::EnumDecl { name, .. } => {
                             self.foreign_types.insert(name.clone());
                         }
-                        Decl::DefineDecl { name, type_alias: Some(t), .. } => {
+                        Decl::DefineDecl {
+                            name,
+                            type_alias: Some(t),
+                            ..
+                        } => {
                             self.foreign_types.insert(name.clone());
                             let cpp_t = type_to_cpp(t);
                             self.type_aliases.insert(name.clone(), cpp_t);
@@ -780,7 +792,7 @@ impl CodeGenerator {
                 }
                 let is_primitive = matches!(
                     target.as_str(),
-                    "char" | "bool" | "flag" | "array" | "byte" | "usize" | "isize"
+                    "char" | "bool" | "array" | "byte" | "usize" | "isize"
                 ) || target.starts_with("int")
                     || target.starts_with("uint")
                     || target.starts_with("float")
@@ -899,7 +911,10 @@ impl CodeGenerator {
         // Emit simple enum declarations (without payload) before blueprint bodies so enums can be used as blueprint fields
         for stmt in &flat_ast {
             if let Stmt::Declaration(Decl::EnumDecl { variants, .. }) = stmt {
-                if !variants.iter().any(|v| !matches!(v.payload, EnumVariantPayload::None)) {
+                if !variants
+                    .iter()
+                    .any(|v| !matches!(v.payload, EnumVariantPayload::None))
+                {
                     self.visit_statement(stmt);
                 }
             }
@@ -1147,7 +1162,14 @@ impl CodeGenerator {
                                     continue;
                                 }
                             }
+                            let is_instance = m.uses_this();
+                            if !is_instance {
+                                self.in_static_block = true;
+                            }
                             self.visit_declaration(m);
+                            if !is_instance {
+                                self.in_static_block = false;
+                            }
                         }
                     }
 
@@ -1317,7 +1339,10 @@ impl CodeGenerator {
                             if share_directive.is_none() {
                                 self.emit(&format!("{}() = default;", name));
                                 self.emit(&format!("{}(const {}&) = default;", name, name));
-                                self.emit(&format!("{}& operator=(const {}&) = default;", name, name));
+                                self.emit(&format!(
+                                    "{}& operator=(const {}&) = default;",
+                                    name, name
+                                ));
                             }
                             self.emit(&format!("{}({}&& _other) noexcept {{ *this = _other; _other._fastlang_dropped = true; }}", name, name));
                             self.emit(&format!("{}& operator=({}&& _other) noexcept {{ if (this != &_other) {{ this->_fastlang_call_drop(); *this = _other; _other._fastlang_dropped = true; this->_fastlang_dropped = false; }} return *this; }}", name, name));
@@ -1359,7 +1384,10 @@ impl CodeGenerator {
                     self.visit_statement(stmt);
                 }
                 Stmt::Declaration(Decl::EnumDecl { variants, .. }) => {
-                    if variants.iter().any(|v| !matches!(v.payload, EnumVariantPayload::None)) {
+                    if variants
+                        .iter()
+                        .any(|v| !matches!(v.payload, EnumVariantPayload::None))
+                    {
                         self.visit_statement(stmt);
                     }
                 }
@@ -1434,8 +1462,12 @@ impl CodeGenerator {
                         param_strs.join(", ")
                     ));
                     self.forward_declared_fns.insert(name.clone());
-                    let pts: Vec<String> = params.iter().map(|p| type_to_cpp(&p.type_node)).collect();
-                    self.fn_param_types.entry(name.clone()).or_default().push(pts);
+                    let pts: Vec<String> =
+                        params.iter().map(|p| type_to_cpp(&p.type_node)).collect();
+                    self.fn_param_types
+                        .entry(name.clone())
+                        .or_default()
+                        .push(pts);
                 }
             }
         }
@@ -1495,7 +1527,9 @@ impl CodeGenerator {
                                 for sym in selected {
                                     self.emit(&format!("using {}::{};", cpp_namespace, sym));
                                 }
-                            } else if cpp_namespace != "fast_std" && self.is_known_namespace(&cpp_namespace) {
+                            } else if cpp_namespace != "fast_std"
+                                && self.is_known_namespace(&cpp_namespace)
+                            {
                                 self.emit(&format!("using namespace {};", cpp_namespace));
                             }
                         }
@@ -1503,7 +1537,10 @@ impl CodeGenerator {
                 }
                 Stmt::ExpressionStmt(expr) | Stmt::CallStmt(expr) => {
                     let code = self.visit_expression(expr);
-                    self.emit(&format!("static const int __fl_init_{} = ([]() {{ {}; return 0; }})();", self.yield_counter, code));
+                    self.emit(&format!(
+                        "static const int __fl_init_{} = ([]() {{ {}; return 0; }})();",
+                        self.yield_counter, code
+                    ));
                     self.yield_counter += 1;
                 }
                 _ => {}
@@ -1652,7 +1689,7 @@ impl CodeGenerator {
                         | Stmt::Declaration(Decl::FnDecl { .. })
                         | Stmt::Declaration(Decl::FnAliasDecl { .. })
                         | Stmt::Declaration(Decl::NamespaceDecl { .. })
-                                | Stmt::Declaration(Decl::MacroDecl { .. })
+                        | Stmt::Declaration(Decl::MacroDecl { .. })
                         | Stmt::Declaration(Decl::Import { .. }) => {}
                         _ => {
                             self.visit_statement(stmt);

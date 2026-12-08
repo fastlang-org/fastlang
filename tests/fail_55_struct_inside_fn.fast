@@ -1,0 +1,7 @@
+// Fail Test: `struct` declared inside a function body
+fn main() -> int32 {
+    struct Point {
+        int32 x;
+    }
+    return 0;
+}

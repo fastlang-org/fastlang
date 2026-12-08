@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 use std::fs;
-use std::io::{stdin, stdout, Write};
+use std::io::{Write, stdin, stdout};
 use std::path::{Path, PathBuf};
-use std::process::{exit, Command};
+use std::process::{Command, exit};
 
 use crate::project::{
-    resolve_and_fetch_dependency, scaffold, DependencyRegistry, FastManifest, GlobalConfig,
-    KnownDependency, ProjectType,
+    DependencyRegistry, FastManifest, GlobalConfig, KnownDependency, ProjectType,
+    resolve_and_fetch_dependency, scaffold,
 };
 
 pub fn print_help() {
@@ -179,11 +179,7 @@ pub fn run_project_tests(project_root: &Path) -> Result<(), ()> {
     }
 
     println!("\nTest Results: {} passed, {} failed\n", passed, failed);
-    if failed > 0 {
-        Err(())
-    } else {
-        Ok(())
-    }
+    if failed > 0 { Err(()) } else { Ok(()) }
 }
 
 /// Handles early standalone CLI subcommands.
@@ -251,7 +247,9 @@ pub fn handle_subcommands(args: &[String]) -> bool {
             Some(n) => n,
             None => {
                 if non_interactive {
-                    eprintln!("Error: Project name is required. Usage: fast new <name> [--type bin|lib] [-y]");
+                    eprintln!(
+                        "Error: Project name is required. Usage: fast new <name> [--type bin|lib] [-y]"
+                    );
                     exit(1);
                 }
                 print!("Enter project name: ");

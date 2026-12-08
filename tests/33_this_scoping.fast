@@ -1,0 +1,37 @@
+// Test 33: `this` scoping — associated functions (no `this`) vs instance methods (uses `this`)
+import std::fmt;
+
+blueprint Point -> {
+    int32 x;
+    int32 y;
+}
+
+impl Point -> {
+    // Associated function: does not use `this`, callable as Point::make()
+    fn make() -> int32 {
+        return 42;
+    }
+    // Instance method: uses `this`, callable on an instance
+    fn get_x() -> int32 {
+        return this.x;
+    }
+    fn sum() -> int32 {
+        return this.x + this.y;
+    }
+}
+
+fn main() -> int32 {
+    int32 m = Point::make();
+    println("assoc fn: ", m); // EXPECT: assoc fn: 42
+
+    Point p;
+    p.x = 7;
+    p.y = 35;
+    int32 gx = p.get_x();
+    println("instance method: ", gx); // EXPECT: instance method: 7
+    int32 s = p.sum();
+    println("instance sum: ", s); // EXPECT: instance sum: 42
+
+    println("ALL 33_THIS_SCOPING TESTS PASSED"); // EXPECT: ALL 33_THIS_SCOPING TESTS PASSED
+    return 0;
+}

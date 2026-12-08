@@ -23,7 +23,9 @@ impl Parser {
                 if let TokenKind::LabelName(ref nested_name) = self.peek().kind {
                     return Err(format!(
                         "Syntax Error: Nested labels are strictly forbidden. Found '{}' inside label '{}' at line {}.",
-                        nested_name, label_name, self.peek().line
+                        nested_name,
+                        label_name,
+                        self.peek().line
                     ));
                 }
                 if let Some(stmt) = self.parse_statement(ScopeType::Label)? {
@@ -50,7 +52,10 @@ impl Parser {
             None
         } else {
             let expr = self.parse_expression()?;
-            self.consume(TokenKind::RBracket, "Expected ']' after label run limit expression")?;
+            self.consume(
+                TokenKind::RBracket,
+                "Expected ']' after label run limit expression",
+            )?;
             Some(Box::new(expr))
         };
         if self.peek().kind == TokenKind::SemiColon {
@@ -67,7 +72,7 @@ impl Parser {
     pub(crate) fn parse_field_block(
         &mut self,
         _metadata: &mut TypeMetadata,
-        _field_type: Visibility //todo : fix it
+        _field_type: Visibility, //todo : fix it
     ) -> Result<Vec<Decl>, String> {
         self.advance(); // 'public' , 'private' or 'static'
         if self.peek().kind == TokenKind::Arrow {
@@ -108,7 +113,10 @@ impl Parser {
                     if self.peek().kind == TokenKind::Less {
                         self.advance();
                         self.parse_generic_list(&mut meta_generics)?;
-                        self.consume(TokenKind::Greater, "Expected '>' after generic type parameter")?;
+                        self.consume(
+                            TokenKind::Greater,
+                            "Expected '>' after generic type parameter",
+                        )?;
                     }
                     BaseType::Blueprint {
                         name: type_name,
@@ -125,7 +133,9 @@ impl Parser {
                     BaseType::GenericParam(name_stored)
                 };
 
-                while self.peek().kind == TokenKind::Multiply || self.peek().kind == TokenKind::Ampersand {
+                while self.peek().kind == TokenKind::Multiply
+                    || self.peek().kind == TokenKind::Ampersand
+                {
                     if self.peek().kind == TokenKind::Multiply {
                         self.advance();
                         base_ty = BaseType::RawPointer(Box::new(base_ty));
@@ -143,14 +153,12 @@ impl Parser {
                 generics.push(ty);
                 continue;
             } else {
-                return Err(
-                    format!(
-                        "Unexpected Token {} in generic block at line {}, column {} \n\t - use Capital Type name ",
-                        token.as_str(),
-                        self.peek().line,
-                        self.peek().column
-                    )
-                );
+                return Err(format!(
+                    "Unexpected Token {} in generic block at line {}, column {} \n\t - use Capital Type name ",
+                    token.as_str(),
+                    self.peek().line,
+                    self.peek().column
+                ));
             }
         }
         self.consume(TokenKind::Greater, "Expected '>' to close generic block")?;
@@ -158,12 +166,24 @@ impl Parser {
     }
     pub(crate) fn get_allowed_handle(
         &mut self,
-        base_type: &BaseType
+        base_type: &BaseType,
     ) -> Result<Vec<HandleMethods>, String> {
         let mut allowed_handle: Vec<HandleMethods> = Vec::new();
         match base_type {
-            BaseType::Class { .. } | BaseType::Enum { .. } | BaseType::Struct { .. } | BaseType::Blueprint { .. }
-            | BaseType::Array { .. } | BaseType::Str | BaseType::UStr | BaseType::Char | BaseType::Int(_) | BaseType::UInt(_) | BaseType::Float(_) | BaseType::Bool | BaseType::USize | BaseType::ISize => {
+            BaseType::Class { .. }
+            | BaseType::Enum { .. }
+            | BaseType::Struct { .. }
+            | BaseType::Blueprint { .. }
+            | BaseType::Array { .. }
+            | BaseType::Str
+            | BaseType::UStr
+            | BaseType::Char
+            | BaseType::Int(_)
+            | BaseType::UInt(_)
+            | BaseType::Float(_)
+            | BaseType::Bool
+            | BaseType::USize
+            | BaseType::ISize => {
                 allowed_handle.push(HandleMethods::Add);
                 allowed_handle.push(HandleMethods::Mod);
                 allowed_handle.push(HandleMethods::Mul);
@@ -271,7 +291,7 @@ impl Parser {
     pub(crate) fn parse_handle_body(
         &mut self,
         used_methods: &mut Vec<HandleMethods>,
-        allowed_methods: Vec<HandleMethods>
+        allowed_methods: Vec<HandleMethods>,
     ) -> Result<Vec<Decl>, String> {
         let mut handle_fn: Vec<Decl> = vec![];
         if self.peek().kind == TokenKind::Arrow {
@@ -285,24 +305,20 @@ impl Parser {
                 let method_name = self.get_handle_identifier("Expected handle method name")?;
                 let handle_kind = HandleMethods::from_str(&method_name);
                 if handle_kind == HandleMethods::NotFound {
-                    return Err(
-                        format!(
-                            "Syntax Error: '{}' is not a valid allowed handle method at line {}, column {}",
-                            method_name,
-                            self.peek().line,
-                            self.peek().column
-                        )
-                    );
+                    return Err(format!(
+                        "Syntax Error: '{}' is not a valid allowed handle method at line {}, column {}",
+                        method_name,
+                        self.peek().line,
+                        self.peek().column
+                    ));
                 }
                 if !allowed_methods.contains(&handle_kind) {
-                    return Err(
-                        format!(
-                            "Syntax Error: '{}' is not a allowed handle method for this scope type at line {}, column {}",
-                            method_name,
-                            self.peek().line,
-                            self.peek().column
-                        )
-                    );
+                    return Err(format!(
+                        "Syntax Error: '{}' is not a allowed handle method for this scope type at line {}, column {}",
+                        method_name,
+                        self.peek().line,
+                        self.peek().column
+                    ));
                 }
                 used_methods.push(handle_kind);
 
@@ -353,30 +369,30 @@ impl Parser {
                             }
                         }
                     }
-                    self.consume(TokenKind::RParen, "Expected ')' after handle method parameters")?;
+                    self.consume(
+                        TokenKind::RParen,
+                        "Expected ')' after handle method parameters",
+                    )?;
                 }
 
-                if
-                    matches!(
-                        handle_kind,
-                        HandleMethods::Display |
-                            HandleMethods::Iter |
-                            HandleMethods::Next |
-                            HandleMethods::IterDone |
-                            HandleMethods::Break |
-                            HandleMethods::Continue |
-                            HandleMethods::Copy
-                    )
-                    && !method_params.is_empty() {
-                        return Err(
-                            format!(
-                                "Syntax Error: Handle method '{}' cannot take any parameters at line {}, column {}",
-                                method_name,
-                                self.peek().line,
-                                self.peek().column
-                            )
-                        );
-                    }
+                if matches!(
+                    handle_kind,
+                    HandleMethods::Display
+                        | HandleMethods::Iter
+                        | HandleMethods::Next
+                        | HandleMethods::IterDone
+                        | HandleMethods::Break
+                        | HandleMethods::Continue
+                        | HandleMethods::Copy
+                ) && !method_params.is_empty()
+                {
+                    return Err(format!(
+                        "Syntax Error: Handle method '{}' cannot take any parameters at line {}, column {}",
+                        method_name,
+                        self.peek().line,
+                        self.peek().column
+                    ));
+                }
 
                 let default_ret: BaseType = if handle_kind == HandleMethods::Display {
                     BaseType::Str
@@ -396,8 +412,13 @@ impl Parser {
                 };
 
                 self.consume(TokenKind::LBrace, "Expected '{' to open handle method body")?;
+                self.fn_body_depth += 1;
                 let body = self.parse_block(method_name.clone())?;
-                self.consume(TokenKind::RBrace, "Expected '}' to close handle method body")?;
+                self.fn_body_depth -= 1;
+                self.consume(
+                    TokenKind::RBrace,
+                    "Expected '}' to close handle method body",
+                )?;
 
                 for g in &generics {
                     if let BaseType::GenericParam(gen_name) = g {
@@ -416,14 +437,12 @@ impl Parser {
                     body,
                 });
             } else {
-                return Err(
-                    format!(
-                        "Syntax Error: Only 'fn' declarations are permitted inside a handle block. Modifiers like 'public', 'private', or 'method' are forbidden. Found '{}' at line {}, column {}",
-                        self.peek().kind.as_str(),
-                        self.peek().line,
-                        self.peek().column
-                    )
-                );
+                return Err(format!(
+                    "Syntax Error: Only 'fn' declarations are permitted inside a handle block. Modifiers like 'public', 'private', or 'method' are forbidden. Found '{}' at line {}, column {}",
+                    self.peek().kind.as_str(),
+                    self.peek().line,
+                    self.peek().column
+                ));
             }
         }
         self.consume(TokenKind::RBrace, "Expected '}' to close handle block")?;
@@ -432,7 +451,7 @@ impl Parser {
 
     pub(crate) fn parse_constructor_decl(
         &mut self,
-        meta: &mut TypeMetadata
+        meta: &mut TypeMetadata,
     ) -> Result<Option<Vec<ConstructorDecl>>, String> {
         self.advance(); // 'constructor'
         if self.peek().kind == TokenKind::Arrow {
@@ -490,14 +509,12 @@ impl Parser {
                     params: param,
                 });
             } else {
-                return Err(
-                    format!(
-                        "Syntax Error: this {} is not allowed in constructor block at line {}, column {} \n\t - use 'init(params) -> {{ ... }}' inside constructor block to declare constructors",
-                        self.peek().kind.as_str(),
-                        self.peek().line,
-                        self.peek().column
-                    )
-                );
+                return Err(format!(
+                    "Syntax Error: this {} is not allowed in constructor block at line {}, column {} \n\t - use 'init(params) -> {{ ... }}' inside constructor block to declare constructors",
+                    self.peek().kind.as_str(),
+                    self.peek().line,
+                    self.peek().column
+                ));
             }
         }
         self.consume(TokenKind::RBrace, "Expected '}' to close constructor block")?;
@@ -512,16 +529,31 @@ impl Parser {
                 let line = tok.line;
                 let col = tok.column;
                 self.tokens[self.current].kind = TokenKind::RBrace;
-                self.tokens.insert(self.current + 1, Token::new(TokenKind::RBrace, line, col + 1));
+                self.tokens.insert(
+                    self.current + 1,
+                    Token::new(TokenKind::RBrace, line, col + 1),
+                );
                 break;
             }
+            let stmt_start = self.current;
             match self.parse_statement(ScopeType::Block) {
                 Ok(Some(Stmt::Splice(list))) => {
+                    if self.fn_body_depth > 0 {
+                        for s in &list {
+                            self.check_no_higher_level_decl(s, stmt_start)?;
+                        }
+                    }
                     stmts.extend(list);
                 }
                 Ok(Some(stmt)) => {
+                    if self.fn_body_depth > 0 {
+                        self.check_no_higher_level_decl(&stmt, stmt_start)?;
+                    }
                     if self.peek().kind == TokenKind::RBrace
-                        && !matches!(_scope.as_str(), "loop" | "while" | "do" | "for" | "for-in" | "object")
+                        && !matches!(
+                            _scope.as_str(),
+                            "loop" | "while" | "do" | "for" | "for-in" | "object"
+                        )
                     {
                         match &stmt {
                             Stmt::ExpressionStmt(expr) => {

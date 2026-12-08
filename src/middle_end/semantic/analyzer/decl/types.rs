@@ -67,7 +67,9 @@ impl SemanticAnalyzer {
         variants: &[EnumVariant],
     ) -> Result<(), String> {
         let info = self.make_blueprint_symbol(name, visibility.clone());
-        self.current_env.borrow_mut().define(name.to_string(), info)?;
+        self.current_env
+            .borrow_mut()
+            .define(name.to_string(), info)?;
         for v in variants {
             let var_qualified = format!("{}::{}", name, v.name);
             let bp_var_info = self.make_blueprint_symbol(&var_qualified, visibility.clone());
@@ -230,7 +232,10 @@ impl SemanticAnalyzer {
 
         let mut label_vars: HashMap<String, HashMap<String, BaseType>> = HashMap::new();
         for label_decl in labels {
-            if let Decl::LabelDecl { name: l_name, body, .. } = label_decl {
+            if let Decl::LabelDecl {
+                name: l_name, body, ..
+            } = label_decl
+            {
                 let clean_name = l_name.replace("@", "");
                 let mut vars = HashMap::new();
                 for s in body {
@@ -253,11 +258,20 @@ impl SemanticAnalyzer {
         self.enter_scope();
 
         // Scan labels and handle block for `this { ... }` or `this.var = ...`
-        fn collect_machine_this_decls(s: &Stmt, bp: &mut BlueprintData, env: &std::rc::Rc<std::cell::RefCell<crate::middle_end::semantic::environment::Environment>>) {
+        fn collect_machine_this_decls(
+            s: &Stmt,
+            bp: &mut BlueprintData,
+            env: &std::rc::Rc<
+                std::cell::RefCell<crate::middle_end::semantic::environment::Environment>,
+            >,
+        ) {
             match s {
                 Stmt::ThisBlock(inner) => {
                     for sub in inner {
-                        if let Stmt::Declaration(Decl::VarDecl { name, type_node, .. }) = sub {
+                        if let Stmt::Declaration(Decl::VarDecl {
+                            name, type_node, ..
+                        }) = sub
+                        {
                             bp.fields.insert(name.clone(), type_node.clone());
                             let info = SymbolInfo {
                                 name: name.clone(),
@@ -305,7 +319,11 @@ impl SemanticAnalyzer {
                         collect_machine_this_decls(sub, bp, env);
                     }
                 }
-                Stmt::IfStmt { then_block, else_block, .. } => {
+                Stmt::IfStmt {
+                    then_block,
+                    else_block,
+                    ..
+                } => {
                     for sub in then_block {
                         collect_machine_this_decls(sub, bp, env);
                     }
@@ -335,7 +353,12 @@ impl SemanticAnalyzer {
         }
 
         for label_decl in labels {
-            if let Decl::LabelDecl { name: lbl_name, body, .. } = label_decl {
+            if let Decl::LabelDecl {
+                name: lbl_name,
+                body,
+                ..
+            } = label_decl
+            {
                 self.visit_label_decl(lbl_name, body)?;
             }
         }
@@ -380,11 +403,7 @@ impl SemanticAnalyzer {
         Ok(())
     }
 
-    pub(crate) fn visit_label_decl(
-        &mut self,
-        name: &str,
-        body: &[Stmt],
-    ) -> Result<(), String> {
+    pub(crate) fn visit_label_decl(&mut self, name: &str, body: &[Stmt]) -> Result<(), String> {
         let info = SymbolInfo {
             name: name.to_string(),
             kind: SymbolKind::Label,
@@ -395,7 +414,9 @@ impl SemanticAnalyzer {
             is_uninitialized: false,
             is_compilable: false,
         };
-        self.current_env.borrow_mut().define(name.to_string(), info)?;
+        self.current_env
+            .borrow_mut()
+            .define(name.to_string(), info)?;
         let prev_flags = self.active_flags.clone();
         self.active_flags.insert(Flag::HasYield);
         self.active_flags.insert(Flag::HasLeave);
@@ -530,7 +551,10 @@ impl SemanticAnalyzer {
             {
                 if fn_name == "display" {
                     if !fn_params.is_empty() {
-                        return Err(format!("Semantic Error: Handle method 'display' cannot take any parameters on target '{}'", name));
+                        return Err(format!(
+                            "Semantic Error: Handle method 'display' cannot take any parameters on target '{}'",
+                            name
+                        ));
                     }
                     let resolved_ret = self.resolve_type(return_type);
                     let is_valid = match &resolved_ret {
@@ -541,13 +565,11 @@ impl SemanticAnalyzer {
                         _ => false,
                     };
                     if !is_valid {
-                        return Err(
-                            format!(
-                                "Semantic Error: Handle method 'display' must return 'str', 'char', or 'char[]', found '{}' on target '{}'",
-                                return_type.as_str(),
-                                name
-                            )
-                        );
+                        return Err(format!(
+                            "Semantic Error: Handle method 'display' must return 'str', 'char', or 'char[]', found '{}' on target '{}'",
+                            return_type.as_str(),
+                            name
+                        ));
                     }
                 }
 

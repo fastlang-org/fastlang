@@ -1,11 +1,11 @@
 use crate::frontend::parser::ast;
 use crate::frontend::parser::ast::*;
+use crate::middle_end::interpreter::Interpreter;
 use crate::middle_end::interpreter::env::InterpreterEnv;
 use crate::middle_end::interpreter::eval::is_literal;
 use crate::middle_end::interpreter::eval::strip_type_wrapper;
 use crate::middle_end::interpreter::eval::substitute::substitute_expr;
 use crate::middle_end::interpreter::intrinsics::CompilerIntrinsics;
-use crate::middle_end::interpreter::Interpreter;
 use crate::middle_end::semantic::analyzer::resolve_call_generics;
 
 impl Interpreter {
@@ -380,7 +380,11 @@ impl Interpreter {
                         name.trim_start_matches('$').to_string(),
                         format!("${}", name),
                         name.split("::").last().unwrap_or(name).to_string(),
-                        name.split("::").last().unwrap_or(name).trim_start_matches('$').to_string(),
+                        name.split("::")
+                            .last()
+                            .unwrap_or(name)
+                            .trim_start_matches('$')
+                            .to_string(),
                     ];
                     let mut macro_match = None;
                     for cand in &candidates {
@@ -390,7 +394,9 @@ impl Interpreter {
                             .map(String::as_str)
                             .unwrap_or(cand);
                         if let Some(overloads) = self.macros.get(resolved) {
-                            if let Some((params, body)) = overloads.iter().find(|(p, _)| p.len() == args.len()) {
+                            if let Some((params, body)) =
+                                overloads.iter().find(|(p, _)| p.len() == args.len())
+                            {
                                 macro_match = Some((params.clone(), body.clone()));
                                 break;
                             }
@@ -398,7 +404,10 @@ impl Interpreter {
                     }
                     if let Some((params, body)) = macro_match {
                         let ret_expr = body.iter().find_map(|s| match s {
-                            Stmt::ReturnStmt(Some(Expr::BlockExpr { statements, final_expr })) => {
+                            Stmt::ReturnStmt(Some(Expr::BlockExpr {
+                                statements,
+                                final_expr,
+                            })) => {
                                 if let Some(fe) = final_expr {
                                     Some((**fe).clone())
                                 } else {
@@ -493,13 +502,16 @@ impl Interpreter {
                         _ => None,
                     };
                     if let Some(ref name) = m_name {
-                        self.macros.get(name).and_then(|ov| ov.first().cloned()).or_else(|| {
-                            if let Some(short) = name.split("::").last() {
-                                self.macros.get(short).and_then(|ov| ov.first().cloned())
-                            } else {
-                                None
-                            }
-                        })
+                        self.macros
+                            .get(name)
+                            .and_then(|ov| ov.first().cloned())
+                            .or_else(|| {
+                                if let Some(short) = name.split("::").last() {
+                                    self.macros.get(short).and_then(|ov| ov.first().cloned())
+                                } else {
+                                    None
+                                }
+                            })
                     } else {
                         None
                     }
@@ -545,7 +557,11 @@ impl Interpreter {
                             name.trim_start_matches('$').to_string(),
                             format!("${}", name),
                             name.split("::").last().unwrap_or(name).to_string(),
-                            name.split("::").last().unwrap_or(name).trim_start_matches('$').to_string(),
+                            name.split("::")
+                                .last()
+                                .unwrap_or(name)
+                                .trim_start_matches('$')
+                                .to_string(),
                         ];
                         let mut found = None;
                         for cand in &candidates {
@@ -555,7 +571,9 @@ impl Interpreter {
                                 .map(String::as_str)
                                 .unwrap_or(cand);
                             if let Some(overloads) = self.macros.get(resolved) {
-                                if let Some((params, body)) = overloads.iter().find(|(p, _)| p.len() == args.len()) {
+                                if let Some((params, body)) =
+                                    overloads.iter().find(|(p, _)| p.len() == args.len())
+                                {
                                     found = Some((params.clone(), body.clone()));
                                     break;
                                 }
@@ -569,7 +587,10 @@ impl Interpreter {
 
                 if let Some((params, body)) = macro_info {
                     let ret_expr = body.iter().find_map(|s| match s {
-                        Stmt::ReturnStmt(Some(Expr::BlockExpr { statements, final_expr })) => {
+                        Stmt::ReturnStmt(Some(Expr::BlockExpr {
+                            statements,
+                            final_expr,
+                        })) => {
                             if let Some(fe) = final_expr {
                                 Some((**fe).clone())
                             } else {
@@ -763,9 +784,7 @@ impl Interpreter {
                             matches!(fn_name.as_str(), "create_ident")
                                 || fn_name.starts_with("@compile::")
                         }
-                        Expr::NamespaceAccess { namespace, .. } => {
-                            namespace == "@compile"
-                        }
+                        Expr::NamespaceAccess { namespace, .. } => namespace == "@compile",
                         _ => false,
                     };
                     if should_try_fold {

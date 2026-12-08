@@ -88,7 +88,8 @@ impl GlobalConfig {
 
     pub fn remove_library_path(&mut self, path_str: &str) -> Result<bool, String> {
         let before_len = self.library_paths.len();
-        self.library_paths.retain(|p| p != path_str && !p.ends_with(path_str));
+        self.library_paths
+            .retain(|p| p != path_str && !p.ends_with(path_str));
         let changed = self.library_paths.len() != before_len;
         if changed {
             self.save()?;

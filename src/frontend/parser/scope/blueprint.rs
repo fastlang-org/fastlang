@@ -28,6 +28,7 @@ impl Parser {
         let mut share_directive: Option<BlueprintShareDirective> = None;
         let definition = if self.peek().kind == TokenKind::LBrace {
             self.advance();
+            self.member_scope_depth += 1;
             // Parse Explicit definition: { int(32) x; int(32) y; } or { x := default; str y; }
             let mut fields = Vec::new();
             while self.peek().kind != TokenKind::RBrace && !self.is_at_end() {
@@ -118,6 +119,7 @@ impl Parser {
                 });
             }
             self.consume(TokenKind::RBrace, "Expected '}'")?;
+            self.member_scope_depth -= 1;
             BlueprintDef::Explicit(fields)
         } else {
             return Err("Syntax Error: Expected '{' after blueprint declaration.".to_string());
@@ -193,7 +195,7 @@ impl Parser {
                 self.advance();
                 "ustr".to_string()
             }
-            TokenKind::TypeBool | TokenKind::Flag => {
+            TokenKind::TypeBool => {
                 self.advance();
                 "bool".to_string()
             }
@@ -249,6 +251,7 @@ impl Parser {
 
     pub(crate) fn parse_impl_decl(&mut self) -> Result<Decl, String> {
         self.consume(TokenKind::Impl, "Expected 'impl'")?;
+        self.member_scope_depth += 1;
 
         let is_handle_impl = if self.peek().kind == TokenKind::Handle {
             self.advance(); // consume 'handle'
@@ -303,7 +306,7 @@ impl Parser {
             }
         } else if target == "char" {
             BaseType::Char
-        } else if target == "bool" || target == "flag" {
+        } else if target == "bool" {
             BaseType::Bool
         } else if target == "type" {
             BaseType::Type(Box::new(if target_generics.is_empty() {
@@ -350,6 +353,7 @@ impl Parser {
                 };
                 self.current_generics.remove(&gen_name);
             }
+            self.member_scope_depth -= 1;
             return Ok(Decl::ImplDecl {
                 target,
                 target_generics,
@@ -386,6 +390,7 @@ impl Parser {
                 };
                 self.current_generics.remove(&gen_name);
             }
+            self.member_scope_depth -= 1;
             return Ok(Decl::ImplDecl {
                 target,
                 target_generics,
@@ -532,6 +537,7 @@ impl Parser {
             self.current_generics.remove(&gen_name);
         }
 
+        self.member_scope_depth -= 1;
         Ok(Decl::ImplDecl {
             target,
             target_generics,

@@ -1,0 +1,2 @@
+// F4: unknown Unicode tokens are only permitted inside balanced #{...}.
+int32 invalid_symbol = ⟁;

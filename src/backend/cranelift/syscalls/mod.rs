@@ -12,7 +12,9 @@ pub fn lower_syscall<M: Module>(
 ) -> Option<Value> {
     match name {
         "write" | "read" | "open" | "close" => io::lower_io_syscall(module, builder, name, args),
-        "alloc" | "malloc" | "free" | "exit" => memory::lower_mem_syscall(module, builder, name, args),
+        "alloc" | "malloc" | "free" | "exit" => {
+            memory::lower_mem_syscall(module, builder, name, args)
+        }
         _ => None,
     }
 }

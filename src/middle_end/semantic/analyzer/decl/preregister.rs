@@ -1,6 +1,6 @@
 use super::super::*;
-use std::rc::Rc;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 pub fn make_sig_key(name: &str, params: &[Param]) -> String {
     let types: Vec<String> = params.iter().map(|p| p.type_node.as_str()).collect();
@@ -12,7 +12,10 @@ impl SemanticAnalyzer {
         match decl {
             Decl::NamespaceDecl { name, decls, .. } => {
                 let parent_env = Rc::clone(&self.current_env);
-                let ns_env = self.current_env.borrow_mut().get_or_create_namespace(name, parent_env);
+                let ns_env = self
+                    .current_env
+                    .borrow_mut()
+                    .get_or_create_namespace(name, parent_env);
                 let prev_env = Rc::clone(&self.current_env);
                 self.current_env = Rc::clone(&ns_env);
                 for d in decls {
@@ -98,7 +101,10 @@ impl SemanticAnalyzer {
                                 is_abstract: false,
                             };
                             let entry = self.fn_overloads.entry(f_name.clone()).or_default();
-                            if !entry.iter().any(|s| s.params == sig.params && s.generics == sig.generics) {
+                            if !entry
+                                .iter()
+                                .any(|s| s.params == sig.params && s.generics == sig.generics)
+                            {
                                 entry.push(sig);
                             }
                         }
@@ -110,18 +116,19 @@ impl SemanticAnalyzer {
                             static_block,
                             ..
                         } => {
-                        let spec_key = if target_generics.is_empty()
-                            || target_generics
-                                .iter()
-                                .all(|g| matches!(g, BaseType::GenericParam(_)))
-                        {
-                            target.clone()
-                        } else {
-                            let g_str: Vec<String> = target_generics.iter().map(|g| g.as_str()).collect();
-                            format!("{}<{}>", target, g_str.join(", "))
-                        };
-                        let entry =
-                            self.global_metadata
+                            let spec_key = if target_generics.is_empty()
+                                || target_generics
+                                    .iter()
+                                    .all(|g| matches!(g, BaseType::GenericParam(_)))
+                            {
+                                target.clone()
+                            } else {
+                                let g_str: Vec<String> =
+                                    target_generics.iter().map(|g| g.as_str()).collect();
+                                format!("{}<{}>", target, g_str.join(", "))
+                            };
+                            let entry = self
+                                .global_metadata
                                 .entry(spec_key.clone())
                                 .or_insert_with(|| TypeMetadata {
                                     name: spec_key.clone(),
@@ -134,60 +141,61 @@ impl SemanticAnalyzer {
                                     vars: std::collections::HashMap::new(),
                                     variants: None,
                                 });
-                        if !target_generics.is_empty() {
-                            entry.ty = BaseType::from_impl_target(target, target_generics);
-                        }
-                        for m in methods.iter().chain(static_block.iter()) {
-                            if let Decl::FnDecl {
-                                name,
-                                generics,
-                                params,
-                                return_type,
-                                ..
-                            } = m
-                            {
-                                entry.methods.insert(
-                                    name.clone(),
-                                    FnType {
-                                        name: name.clone(),
-                                        generics: generics.clone(),
-                                        params: params.clone(),
-                                        return_type: return_type.clone(),
-                                        mode: ExecutionMode::Runtime,
-                                    },
-                                );
+                            if !target_generics.is_empty() {
+                                entry.ty = BaseType::from_impl_target(target, target_generics);
                             }
-                        }
-                        for h in handle_block {
-                            if let Decl::FnDecl {
-                                name,
-                                generics,
-                                params,
-                                return_type,
-                                ..
-                            } = h
-                            {
-                                let hk = HandleMethods::from_str(name.as_str());
-                                if hk != HandleMethods::NotFound && !entry.handles.contains(&hk) {
-                                    entry.handles.push(hk);
+                            for m in methods.iter().chain(static_block.iter()) {
+                                if let Decl::FnDecl {
+                                    name,
+                                    generics,
+                                    params,
+                                    return_type,
+                                    ..
+                                } = m
+                                {
+                                    entry.methods.insert(
+                                        name.clone(),
+                                        FnType {
+                                            name: name.clone(),
+                                            generics: generics.clone(),
+                                            params: params.clone(),
+                                            return_type: return_type.clone(),
+                                            mode: ExecutionMode::Runtime,
+                                        },
+                                    );
                                 }
-                                entry.handle_signatures.insert(
-                                    name.clone(),
-                                    FnType {
-                                        name: name.clone(),
-                                        generics: generics.clone(),
-                                        params: params.clone(),
-                                        return_type: return_type.clone(),
-                                        mode: ExecutionMode::Runtime,
-                                    },
-                                );
+                            }
+                            for h in handle_block {
+                                if let Decl::FnDecl {
+                                    name,
+                                    generics,
+                                    params,
+                                    return_type,
+                                    ..
+                                } = h
+                                {
+                                    let hk = HandleMethods::from_str(name.as_str());
+                                    if hk != HandleMethods::NotFound && !entry.handles.contains(&hk)
+                                    {
+                                        entry.handles.push(hk);
+                                    }
+                                    entry.handle_signatures.insert(
+                                        name.clone(),
+                                        FnType {
+                                            name: name.clone(),
+                                            generics: generics.clone(),
+                                            params: params.clone(),
+                                            return_type: return_type.clone(),
+                                            mode: ExecutionMode::Runtime,
+                                        },
+                                    );
+                                }
                             }
                         }
+                        _ => {}
                     }
-                    _ => {}
                 }
             }
-        }
             Decl::MacroDecl {
                 name,
                 params,
@@ -349,7 +357,10 @@ impl SemanticAnalyzer {
                     is_abstract: *is_abstract,
                 };
                 let entry = self.fn_overloads.entry(name.clone()).or_default();
-                if !entry.iter().any(|s| s.params == sig.params && s.generics == sig.generics) {
+                if !entry
+                    .iter()
+                    .any(|s| s.params == sig.params && s.generics == sig.generics)
+                {
                     entry.push(sig);
                 }
 
@@ -376,7 +387,11 @@ impl SemanticAnalyzer {
                     .borrow_mut()
                     .define_or_update(name.clone(), fn_info);
             }
-            Decl::FnAliasDecl { visibility, name, target } => {
+            Decl::FnAliasDecl {
+                visibility,
+                name,
+                target,
+            } => {
                 self.fn_aliases.insert(name.clone(), target.clone());
                 if let Some(target_sigs) = self.fn_overloads.get(target).cloned() {
                     let mut alias_sigs = Vec::new();
@@ -457,9 +472,7 @@ impl SemanticAnalyzer {
                 }
             }
             Decl::StructDecl {
-                visibility,
-                name,
-                ..
+                visibility, name, ..
             } => {
                 let bp = self
                     .current_env
@@ -488,7 +501,8 @@ impl SemanticAnalyzer {
                     .define_or_update(name.clone(), info);
                 for v in variants {
                     let var_qualified = format!("{}::{}", name, v.name);
-                    let bp_var_info = self.make_blueprint_symbol(&var_qualified, visibility.clone());
+                    let bp_var_info =
+                        self.make_blueprint_symbol(&var_qualified, visibility.clone());
                     self.current_env
                         .borrow_mut()
                         .define_or_update(var_qualified.clone(), bp_var_info);

@@ -45,13 +45,31 @@ impl SemanticAnalyzer {
             | BaseType::Expr => true,
             BaseType::Array { base_type, .. } => self.is_known_type(base_type),
             BaseType::RawPointer(inner) | BaseType::Address(inner) => self.is_known_type(inner),
-            BaseType::Fn { return_type, params, .. }
-            | BaseType::Lambda { return_type, params, .. }
-            | BaseType::Method { return_type, params, .. }
-            | BaseType::Function { return_type, params, .. }
-            | BaseType::Macro { return_type, params, .. } => {
-                self.is_known_type(return_type) && params.iter().all(|p| self.is_known_type(p))
+            BaseType::Fn {
+                return_type,
+                params,
+                ..
             }
+            | BaseType::Lambda {
+                return_type,
+                params,
+                ..
+            }
+            | BaseType::Method {
+                return_type,
+                params,
+                ..
+            }
+            | BaseType::Function {
+                return_type,
+                params,
+                ..
+            }
+            | BaseType::Macro {
+                return_type,
+                params,
+                ..
+            } => self.is_known_type(return_type) && params.iter().all(|p| self.is_known_type(p)),
             _ => {
                 let s = type_node.as_str();
                 let clean = BaseType::from_str(&s)
@@ -64,7 +82,12 @@ impl SemanticAnalyzer {
                 if self.is_primitive_stack_type(base_name) || self.is_generic_type(base_name) {
                     return true;
                 }
-                if self.current_env.borrow().lookup_blueprint(base_name).is_some() {
+                if self
+                    .current_env
+                    .borrow()
+                    .lookup_blueprint(base_name)
+                    .is_some()
+                {
                     return true;
                 }
                 if self.global_metadata.contains_key(base_name) {
@@ -79,25 +102,41 @@ impl SemanticAnalyzer {
                 }
                 let std_qual = format!("std::{}", base_name);
                 if self.global_metadata.contains_key(&std_qual)
-                    || self.current_env.borrow().lookup_blueprint(&std_qual).is_some()
+                    || self
+                        .current_env
+                        .borrow()
+                        .lookup_blueprint(&std_qual)
+                        .is_some()
                 {
                     return true;
                 }
                 let types_qual = format!("std/types::{}", base_name);
                 if self.global_metadata.contains_key(&types_qual)
-                    || self.current_env.borrow().lookup_blueprint(&types_qual).is_some()
+                    || self
+                        .current_env
+                        .borrow()
+                        .lookup_blueprint(&types_qual)
+                        .is_some()
                 {
                     return true;
                 }
                 let coll_qual = format!("std/collections::{}", base_name);
                 if self.global_metadata.contains_key(&coll_qual)
-                    || self.current_env.borrow().lookup_blueprint(&coll_qual).is_some()
+                    || self
+                        .current_env
+                        .borrow()
+                        .lookup_blueprint(&coll_qual)
+                        .is_some()
                 {
                     return true;
                 }
                 let err_qual = format!("std/error::{}", base_name);
                 if self.global_metadata.contains_key(&err_qual)
-                    || self.current_env.borrow().lookup_blueprint(&err_qual).is_some()
+                    || self
+                        .current_env
+                        .borrow()
+                        .lookup_blueprint(&err_qual)
+                        .is_some()
                 {
                     return true;
                 }
@@ -231,10 +270,18 @@ impl SemanticAnalyzer {
             return true;
         }
 
-        if matches!((expected, actual), (BaseType::Identifier, BaseType::Identifier) | (BaseType::Expr, BaseType::Expr)) {
+        if matches!(
+            (expected, actual),
+            (BaseType::Identifier, BaseType::Identifier) | (BaseType::Expr, BaseType::Expr)
+        ) {
             return true;
         }
-        if matches!(expected, BaseType::Identifier) && matches!(actual, BaseType::Str | BaseType::Array { .. } | BaseType::Identifier) {
+        if matches!(expected, BaseType::Identifier)
+            && matches!(
+                actual,
+                BaseType::Str | BaseType::Array { .. } | BaseType::Identifier
+            )
+        {
             return true;
         }
         if matches!(expected, BaseType::Expr) {
@@ -263,14 +310,6 @@ impl SemanticAnalyzer {
             (BaseType::Auto, _) | (_, BaseType::Auto) => return true,
             (BaseType::Unknown, _) | (_, BaseType::Unknown) => return true,
             _ => {}
-        }
-
-        // Flag and Bool interchangeability
-        if matches!(
-            (expected, actual),
-            (BaseType::Flag, BaseType::Bool) | (BaseType::Bool, BaseType::Flag)
-        ) {
-            return true;
         }
 
         // Object handling: Object accepts any Class, Struct, Blueprint, Enum
@@ -572,12 +611,19 @@ impl SemanticAnalyzer {
             return true;
         }
         if (expected == "str" || expected == "array<char>")
-            && (actual == "str" || actual == "array<char>" || actual == "array<T>" || actual == "T[]" || self.is_generic_type(actual) || (self.scope.in_generic_template && actual.starts_with("array<")))
+            && (actual == "str"
+                || actual == "array<char>"
+                || actual == "array<T>"
+                || actual == "T[]"
+                || self.is_generic_type(actual)
+                || (self.scope.in_generic_template && actual.starts_with("array<")))
         {
             return true;
         }
-        if (expected == "ident" && (actual == "str" || actual == "array<char>" || actual == "ident"))
-            || (actual == "ident" && (expected == "str" || expected == "array<char>" || expected == "ident"))
+        if (expected == "ident"
+            && (actual == "str" || actual == "array<char>" || actual == "ident"))
+            || (actual == "ident"
+                && (expected == "str" || expected == "array<char>" || expected == "ident"))
         {
             return true;
         }
@@ -585,7 +631,12 @@ impl SemanticAnalyzer {
             return true;
         }
         if (actual == "str" || actual == "array<char>")
-            && (expected == "str" || expected == "array<char>" || expected == "array<T>" || expected == "T[]" || self.is_generic_type(expected) || (self.scope.in_generic_template && expected.starts_with("array<")))
+            && (expected == "str"
+                || expected == "array<char>"
+                || expected == "array<T>"
+                || expected == "T[]"
+                || self.is_generic_type(expected)
+                || (self.scope.in_generic_template && expected.starts_with("array<")))
         {
             return true;
         }

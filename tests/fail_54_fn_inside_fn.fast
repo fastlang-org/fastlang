@@ -1,0 +1,7 @@
+// Fail Test: `fn` declared inside a function body
+fn main() -> int32 {
+    fn helper() -> int32 {
+        return 1;
+    }
+    return helper();
+}

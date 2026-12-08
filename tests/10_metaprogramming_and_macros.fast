@@ -36,11 +36,7 @@ macro _py_if_ &if [cond : bool]&[:][then : block]&else&[:][otherwise : block]&en
 // `for i in 0..5 :` has no colon after `in`; `iterable` uses `expr` so range
 // expressions like `0..5` (via the std::range infix macro) are accepted.
 macro _py_for_ &for [var : ident]&in[iterable : expr]&[:][body : block]&end -> {
-    return in {
-        for var in iterable {
-            body;
-        }
-    }
+    return in { for (var in iterable) { body; } }
 }
 
 fn print_variadic<...T>(...args: ...T) -> void {
@@ -227,6 +223,24 @@ fn main() -> int32 {
     // EXPECT: normal for 0
     // EXPECT: normal for 1
 
+    int32 stress_sum = 0;
+    for stress_item in 0..5 :
+        stress_sum = stress_sum + stress_item;
+    end
+    if (stress_sum != 10) { return 1; }
+
+    int32 stress_selected = 0;
+    if true :
+        stress_selected = 7;
+    else :
+        stress_selected = 99;
+    end
+    if (stress_selected != 7) { return 2; }
+
+    custom_log "STRESS", 12;
+    // EXPECT: [STRESS] Code: 12
+    println("MACRO STRESS TEST PASSED");
+    // EXPECT: MACRO STRESS TEST PASSED
     println("ALL 10_METAPROGRAMMING TESTS PASSED"); // EXPECT: ALL 10_METAPROGRAMMING TESTS PASSED
     return 0;
 }

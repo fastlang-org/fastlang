@@ -32,9 +32,7 @@ impl SemanticAnalyzer {
                 name,
                 value,
                 assign_op,
-            } => {
-                self.analyze_var_decl(visibility, editability, type_node, name, value, assign_op)
-            }
+            } => self.analyze_var_decl(visibility, editability, type_node, name, value, assign_op),
 
             Decl::DestructureDecl {
                 visibility,
@@ -43,9 +41,13 @@ impl SemanticAnalyzer {
                 assignments,
                 assign_op,
                 ..
-            } => {
-                self.visit_destructure_decl(visibility, editability, type_node, assignments, assign_op)
-            }
+            } => self.visit_destructure_decl(
+                visibility,
+                editability,
+                type_node,
+                assignments,
+                assign_op,
+            ),
 
             Decl::ObjectDestructureDecl {
                 visibility,
@@ -66,9 +68,7 @@ impl SemanticAnalyzer {
                 length,
                 value,
                 ..
-            } => {
-                self.visit_array_decl(visibility, editability, type_node, name, length, value)
-            }
+            } => self.visit_array_decl(visibility, editability, type_node, name, length, value),
 
             Decl::ClassDecl {
                 visibility,
@@ -81,20 +81,18 @@ impl SemanticAnalyzer {
                 generics,
                 handle_block,
                 constructor,
-            } => {
-                self.visit_class_decl(
-                    visibility,
-                    name,
-                    extends.as_deref(),
-                    handles,
-                    public_block,
-                    private_block,
-                    static_block,
-                    generics,
-                    handle_block,
-                    constructor,
-                )
-            }
+            } => self.visit_class_decl(
+                visibility,
+                name,
+                extends.as_deref(),
+                handles,
+                public_block,
+                private_block,
+                static_block,
+                generics,
+                handle_block,
+                constructor,
+            ),
 
             Decl::StructDecl {
                 visibility,
@@ -105,19 +103,17 @@ impl SemanticAnalyzer {
                 handle_block,
                 static_block,
                 constructor,
-            } => {
-                self.visit_struct_decl(
-                    visibility,
-                    name,
-                    handles,
-                    public_block,
-                    private_block,
-                    static_block,
-                    &[],
-                    handle_block,
-                    constructor,
-                )
-            }
+            } => self.visit_struct_decl(
+                visibility,
+                name,
+                handles,
+                public_block,
+                private_block,
+                static_block,
+                &[],
+                handle_block,
+                constructor,
+            ),
 
             Decl::EnumDecl {
                 visibility,
@@ -125,18 +121,14 @@ impl SemanticAnalyzer {
                 handle_block,
                 variants,
                 ..
-            } => {
-                self.visit_enum_decl(visibility, name, handle_block, variants)
-            }
+            } => self.visit_enum_decl(visibility, name, handle_block, variants),
 
             Decl::BlockDecl {
                 visibility,
                 name,
                 return_type,
                 statements,
-            } => {
-                self.visit_block_decl(visibility, name, return_type, statements)
-            }
+            } => self.visit_block_decl(visibility, name, return_type, statements),
 
             Decl::MachineDecl {
                 visibility,
@@ -144,9 +136,7 @@ impl SemanticAnalyzer {
                 labels,
                 handle_block,
                 ..
-            } => {
-                self.visit_machine_decl(visibility, name, labels, handle_block)
-            }
+            } => self.visit_machine_decl(visibility, name, labels, handle_block),
 
             Decl::FnDecl {
                 visibility,
@@ -158,18 +148,16 @@ impl SemanticAnalyzer {
                 is_abstract,
                 generics,
                 ..
-            } => {
-                self.visit_fn_decl(
-                    visibility,
-                    name,
-                    params,
-                    return_type,
-                    body,
-                    *is_virtual,
-                    *is_abstract,
-                    generics,
-                )
-            }
+            } => self.visit_fn_decl(
+                visibility,
+                name,
+                params,
+                return_type,
+                body,
+                *is_virtual,
+                *is_abstract,
+                generics,
+            ),
 
             Decl::FnAliasDecl { name, target, .. } => {
                 self.fn_aliases.insert(name.clone(), target.clone());
@@ -185,10 +173,7 @@ impl SemanticAnalyzer {
                 Ok(())
             }
 
-
-            Decl::LabelDecl { name, body, .. } => {
-                self.visit_label_decl(name, body)
-            }
+            Decl::LabelDecl { name, body, .. } => self.visit_label_decl(name, body),
 
             Decl::BlueprintDecl {
                 name,
@@ -196,9 +181,7 @@ impl SemanticAnalyzer {
                 definition,
                 share_directive,
                 ..
-            } => {
-                self.visit_blueprint_decl(name, visibility, definition, share_directive)
-            }
+            } => self.visit_blueprint_decl(name, visibility, definition, share_directive),
 
             Decl::ImplDecl {
                 target,
@@ -207,9 +190,14 @@ impl SemanticAnalyzer {
                 methods,
                 handle_block,
                 static_block,
-            } => {
-                self.visit_impl_decl(target, target_generics, *is_handle_impl, methods, handle_block, static_block)
-            }
+            } => self.visit_impl_decl(
+                target,
+                target_generics,
+                *is_handle_impl,
+                methods,
+                handle_block,
+                static_block,
+            ),
 
             Decl::ExternFnDecl {
                 name,
@@ -217,30 +205,20 @@ impl SemanticAnalyzer {
                 return_type,
                 alias,
                 ..
-            } => {
-                self.visit_extern_fn_decl(name, params, return_type, alias)
-            }
+            } => self.visit_extern_fn_decl(name, params, return_type, alias),
 
-            Decl::ExternBlockDecl { decls, .. } => {
-                self.visit_extern_block_decl(decls)
-            }
+            Decl::ExternBlockDecl { decls, .. } => self.visit_extern_block_decl(decls),
 
             Decl::DefineDecl {
                 name,
                 type_alias,
                 value,
                 visibility,
-            } => {
-                self.visit_define_decl(name, type_alias, value, visibility)
-            }
+            } => self.visit_define_decl(name, type_alias, value, visibility),
 
-            Decl::NamespaceDecl { name, decls, .. } => {
-                self.visit_namespace_decl(name, decls)
-            }
+            Decl::NamespaceDecl { name, decls, .. } => self.visit_namespace_decl(name, decls),
 
-            Decl::CompileDecl { name, decls } => {
-                self.visit_compile_decl(name, decls)
-            }
+            Decl::CompileDecl { name, decls } => self.visit_compile_decl(name, decls),
 
             Decl::MacroDecl {
                 name,
@@ -249,9 +227,7 @@ impl SemanticAnalyzer {
                 body,
                 visibility,
                 ..
-            } => {
-                self.visit_macro_decl(name, params, pattern, body, visibility)
-            }
+            } => self.visit_macro_decl(name, params, pattern, body, visibility),
 
             Decl::Import { .. } => Ok(()),
             _ => Ok(()),

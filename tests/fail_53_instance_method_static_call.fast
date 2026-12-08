@@ -1,0 +1,14 @@
+// Fail Test: instance method (uses `this`) called without an instance via Type::func()
+blueprint Point -> {
+    int32 x;
+}
+
+impl Point -> {
+    fn get_x() -> int32 {
+        return this.x;
+    }
+}
+
+fn main() -> int32 {
+    return Point::get_x();
+}

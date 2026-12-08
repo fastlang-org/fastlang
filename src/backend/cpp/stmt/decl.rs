@@ -37,7 +37,11 @@ impl CodeGenerator {
                 let is_param = matches!(value, Expr::Identifier(s) if s == "__param__");
                 let is_const = editability == &Editability::NotEditable;
                 let const_prefix = if is_const { "const " } else { "" };
-                let static_prefix = if self.in_static_block { "static inline " } else { "" };
+                let static_prefix = if self.in_static_block {
+                    "static inline "
+                } else {
+                    ""
+                };
                 self.vars.insert(name.clone(), cpp_type.clone());
                 if let Some(ref cls) = self.current_class_name {
                     self.struct_field_types
@@ -138,7 +142,10 @@ impl CodeGenerator {
                         .find_assign_handle(&cpp_type, &["equal_assign"])
                         .is_some()
                     {
-                        self.emit(&format!("{}{}{} {};", static_prefix, const_prefix, cpp_type, name));
+                        self.emit(&format!(
+                            "{}{}{} {};",
+                            static_prefix, const_prefix, cpp_type, name
+                        ));
                         self.emit(&format!("{}.equal_assign({});", name, val_code));
                     } else {
                         self.emit(&format!(
@@ -425,12 +432,15 @@ impl CodeGenerator {
 
                 let virtual_prefix = if *is_virtual { "virtual " } else { "" };
                 let static_prefix = if self.in_static_block { "static " } else { "" };
-                let inline_prefix =
-                    if !self.in_static_block && !self.in_class_or_scope && safe_name != "main" && !*is_virtual {
-                        "inline "
-                    } else {
-                        ""
-                    };
+                let inline_prefix = if !self.in_static_block
+                    && !self.in_class_or_scope
+                    && safe_name != "main"
+                    && !*is_virtual
+                {
+                    "inline "
+                } else {
+                    ""
+                };
                 let prev_fn_name = self.current_fn_name.clone();
                 self.current_fn_name = Some(name.clone());
 
@@ -601,22 +611,11 @@ impl CodeGenerator {
                 self.emit("}");
             }
             Decl::BlockDecl {
-                visibility,
                 name,
                 return_type,
                 statements,
                 ..
             } => {
-                if *visibility == Visibility::Public {
-                    self.emit(&format!("namespace {} {{", name));
-                    self.indent_level += 1;
-                    for s in statements {
-                        self.visit_statement(s);
-                    }
-                    self.indent_level -= 1;
-                    self.emit("}");
-                    return;
-                }
                 let has_yield = stmts_use_flag(statements, &Flag::HasYield);
                 let ret_cpp = match return_type {
                     Some(t) => type_to_cpp(t),

@@ -65,8 +65,7 @@ impl InterpreterEnv {
     }
 
     pub fn contains(&self, name: &str) -> bool {
-        self.variables.contains_key(name)
-            || self.parent.as_ref().is_some_and(|p| p.contains(name))
+        self.variables.contains_key(name) || self.parent.as_ref().is_some_and(|p| p.contains(name))
     }
 
     pub fn get(&self, name: &str) -> Result<Expr, String> {

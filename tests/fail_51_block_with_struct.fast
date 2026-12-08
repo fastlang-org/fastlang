@@ -1,0 +1,10 @@
+// Fail Test: executable block cannot contain a struct declaration
+blk {
+    struct Inner {
+        int32 x;
+    }
+}
+
+fn main() -> int32 {
+    return 0;
+}

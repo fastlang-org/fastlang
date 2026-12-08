@@ -1,0 +1,42 @@
+// Test 29: Executable bare blocks (name { } / name -> T { }) vs modules (name :: { })
+import std::fmt;
+
+empty_blk {
+}
+
+vars_blk -> int32 {
+    int32 x = 41;
+    x = x + 1;
+    return x;
+};
+
+public pub_blk -> int32 {
+    return 7;
+};
+
+mod29 :: {
+    struct Point {
+        int32 x;
+        int32 y;
+    }
+    fn make() -> int32 {
+        return 5;
+    }
+}
+
+fn main() -> int32 {
+    empty_blk();
+    println("empty block ok"); // EXPECT: empty block ok
+
+    int32 v = vars_blk();
+    println("vars block: ", v); // EXPECT: vars block: 42
+
+    int32 p = pub_blk();
+    println("public block: ", p); // EXPECT: public block: 7
+
+    int32 m = mod29::make();
+    println("module fn: ", m); // EXPECT: module fn: 5
+
+    println("ALL 29_EXECUTABLE_BLOCKS TESTS PASSED"); // EXPECT: ALL 29_EXECUTABLE_BLOCKS TESTS PASSED
+    return 0;
+}

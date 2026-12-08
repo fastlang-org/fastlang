@@ -29,7 +29,7 @@ extern @c "tests/test_ffi_header.h" :: {
     fn compute_device_score(dev: TestDevice) -> int32;
 }
 
-public math_ops {
+public math_ops :: {
     public fn multiply(a: int32, b: int32) -> int32 {
         return a * b;
     }

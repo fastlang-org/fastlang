@@ -125,7 +125,7 @@ public impl Option<T> -> {
             }
         }
     }
-    fn get_else(msg: method<() -> void>) -> T {
+    fn get_else(msg: fn<() -> void>) -> T {
         match this {
             Some(val) => {
                 return val;

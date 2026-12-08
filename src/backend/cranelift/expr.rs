@@ -15,7 +15,9 @@ pub fn lower_expr<M: Module>(
         Expr::LiteralInt(val) => Some(builder.ins().iconst(cl_types::I64, *val as i64)),
         Expr::LiteralUInt(val) => Some(builder.ins().iconst(cl_types::I64, *val as i64)),
         Expr::LiteralFloat(val) => Some(builder.ins().f64const(*val)),
-        Expr::LiteralBool(val) => Some(builder.ins().iconst(cl_types::I8, if *val { 1 } else { 0 })),
+        Expr::LiteralBool(val) => {
+            Some(builder.ins().iconst(cl_types::I8, if *val { 1 } else { 0 }))
+        }
         Expr::LiteralChar(ch) => Some(builder.ins().iconst(cl_types::I32, *ch as u32 as i64)),
         Expr::LiteralString(s) => {
             let mut desc = DataDescription::new();
@@ -59,9 +61,17 @@ pub fn lower_expr<M: Module>(
                 "==" => Some(builder.ins().icmp(IntCC::Equal, l_val, r_val)),
                 "!=" => Some(builder.ins().icmp(IntCC::NotEqual, l_val, r_val)),
                 "<" => Some(builder.ins().icmp(IntCC::SignedLessThan, l_val, r_val)),
-                "<=" => Some(builder.ins().icmp(IntCC::SignedLessThanOrEqual, l_val, r_val)),
+                "<=" => Some(
+                    builder
+                        .ins()
+                        .icmp(IntCC::SignedLessThanOrEqual, l_val, r_val),
+                ),
                 ">" => Some(builder.ins().icmp(IntCC::SignedGreaterThan, l_val, r_val)),
-                ">=" => Some(builder.ins().icmp(IntCC::SignedGreaterThanOrEqual, l_val, r_val)),
+                ">=" => Some(
+                    builder
+                        .ins()
+                        .icmp(IntCC::SignedGreaterThanOrEqual, l_val, r_val),
+                ),
                 "&&" | "&" => Some(builder.ins().band(l_val, r_val)),
                 "||" | "|" => Some(builder.ins().bor(l_val, r_val)),
                 "^" => Some(builder.ins().bxor(l_val, r_val)),

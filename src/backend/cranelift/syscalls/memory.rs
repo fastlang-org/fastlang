@@ -14,7 +14,9 @@ pub fn lower_mem_syscall<M: Module>(
             let mut sig = module.make_signature();
             sig.params.push(AbiParam::new(ptr_type));
             sig.returns.push(AbiParam::new(ptr_type));
-            let func_id = module.declare_function("malloc", Linkage::Import, &sig).ok()?;
+            let func_id = module
+                .declare_function("malloc", Linkage::Import, &sig)
+                .ok()?;
             let local_func = module.declare_func_in_func(func_id, builder.func);
             let call = builder.ins().call(local_func, args);
             Some(builder.inst_results(call)[0])
@@ -22,7 +24,9 @@ pub fn lower_mem_syscall<M: Module>(
         "free" => {
             let mut sig = module.make_signature();
             sig.params.push(AbiParam::new(ptr_type));
-            let func_id = module.declare_function("free", Linkage::Import, &sig).ok()?;
+            let func_id = module
+                .declare_function("free", Linkage::Import, &sig)
+                .ok()?;
             let local_func = module.declare_func_in_func(func_id, builder.func);
             builder.ins().call(local_func, args);
             None
@@ -30,7 +34,9 @@ pub fn lower_mem_syscall<M: Module>(
         "exit" => {
             let mut sig = module.make_signature();
             sig.params.push(AbiParam::new(cl_types::I32));
-            let func_id = module.declare_function("exit", Linkage::Import, &sig).ok()?;
+            let func_id = module
+                .declare_function("exit", Linkage::Import, &sig)
+                .ok()?;
             let local_func = module.declare_func_in_func(func_id, builder.func);
             builder.ins().call(local_func, args);
             None

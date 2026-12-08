@@ -178,11 +178,7 @@ impl Interpreter {
                 min + step_idx * s
             } else {
                 let range = max - min + 1;
-                if range > 0 {
-                    min + (r % range)
-                } else {
-                    min
-                }
+                if range > 0 { min + (r % range) } else { min }
             };
 
             match target_type {
@@ -247,7 +243,6 @@ impl Interpreter {
             .trim()
             .to_string()
     }
-
 
     pub fn extract_prop_name(&mut self, expr: &Expr) -> String {
         self.extract_prop_name_and_type(expr).0
@@ -337,7 +332,9 @@ impl Interpreter {
         };
 
         if matches!(resolved, Expr::LiteralUndefined) {
-            eprintln!("Warning: Compile-time cast on undefined value. Consider using runtime 'as' operator instead.");
+            eprintln!(
+                "Warning: Compile-time cast on undefined value. Consider using runtime 'as' operator instead."
+            );
             return Ok(Expr::LiteralUndefined);
         }
 
@@ -428,7 +425,6 @@ impl Interpreter {
             )),
         }
     }
-
 
     pub fn infer_iterable_element_type(&mut self, iterable_type: &str, iterable: &Expr) -> String {
         let clean_iter = self.extract_clean_blueprint_name(iterable_type);
@@ -727,7 +723,6 @@ impl Interpreter {
         self.resolve_type_str(&raw)
     }
 
-
     pub fn try_expand_access_handle(
         &mut self,
         object: &Expr,
@@ -755,9 +750,10 @@ impl Interpreter {
                 return Ok(None);
             }
         } else if handle_name == "handle_access"
-            && (bp.handle_signatures.contains_key(prop_name) || bp.methods.contains_key(prop_name)) {
-                return Ok(None);
-            }
+            && (bp.handle_signatures.contains_key(prop_name) || bp.methods.contains_key(prop_name))
+        {
+            return Ok(None);
+        }
 
         let sig = match bp.handle_signatures.get(handle_name) {
             Some(s) => s,
@@ -841,7 +837,6 @@ impl Interpreter {
 
         Ok(None)
     }
-
 }
 
 pub fn create_comptime_time_expr() -> Expr {

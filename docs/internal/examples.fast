@@ -70,8 +70,8 @@ macro _py_if_ &if [cond : bool]&[:][then : block]&else&[:][else : block]&end -> 
         }
     }
 }
-// usage : 
-if true : 
+// usage :
+if true :
   print("yes");
 else :
   print("no");
@@ -559,7 +559,7 @@ macro _derive_ &derive &[::] [trait_name : ident] &for [target_type : ident] -> 
 }
 // usage :
 derive :: DebugDisplay for DocumentPayload;
-// 27 
+// 27
 macro _state_while_  [name : ident] &[=>] &while (cond : expr)  {body : block} -> {
     in  {
         machine name {
@@ -655,11 +655,7 @@ public macro _py_if_ &if [cond : bool]&[:][then : block]
 
 // 4. Python-Style `for` Loop Macro (expr iterable, does not collide with `for k in 0..2 { ... }`)
 public macro _py_for_ &for [var : ident]&in[iterable : expr]&[:][body : block]&end -> {
-    return in {
-        for var in iterable {
-            body
-        }
-    };
+    return in { for (var in iterable) { body; } };
 }
 
 // =========================================================================

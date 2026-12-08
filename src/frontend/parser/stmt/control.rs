@@ -162,13 +162,11 @@ impl Parser {
 
         let op = self.peek().kind.as_str().to_string();
         if op != TokenKind::Arrow.as_str() && op != TokenKind::Assign.as_str() {
-            return Err(
-                format!(
-                    "Syntax Error: Expected '->' or '=' after target in set statement at line {}, column {}",
-                    self.peek().line,
-                    self.peek().column
-                )
-            );
+            return Err(format!(
+                "Syntax Error: Expected '->' or '=' after target in set statement at line {}, column {}",
+                self.peek().line,
+                self.peek().column
+            ));
         }
 
         self.advance();
@@ -435,9 +433,9 @@ impl Parser {
                             next3,
                             Some(
                                 TokenKind::Assign
-                                | TokenKind::Arrow
-                                | TokenKind::SemiColon
-                                | TokenKind::LBracket
+                                    | TokenKind::Arrow
+                                    | TokenKind::SemiColon
+                                    | TokenKind::LBracket
                             )
                         )
                     }
@@ -529,7 +527,8 @@ impl Parser {
             if self.peek().kind == TokenKind::If {
                 self.advance();
                 let cond = self.parse_postfix_condition()?;
-                if self.peek().kind == TokenKind::SemiColon || self.peek().kind == TokenKind::Comma {
+                if self.peek().kind == TokenKind::SemiColon || self.peek().kind == TokenKind::Comma
+                {
                     self.advance();
                 }
                 return Ok(Stmt::IfStmt {
@@ -552,83 +551,80 @@ impl Parser {
         // Command-style macro / function invocation: `callee arg1, arg2;`
         if matches!(&expr, Expr::Identifier(_) | Expr::NamespaceAccess { .. })
             && !self.is_at_end()
-                && self.peek().kind != TokenKind::SemiColon
-                && self.peek().kind != TokenKind::RBrace
-                && self.peek().kind != TokenKind::RParen
-                && self.peek().kind != TokenKind::RBracket
-                && self.peek().kind != TokenKind::Comma
-            {
-                let callee_name = match &expr {
-                    Expr::Identifier(id) => Some(id.clone()),
-                    _ => None,
-                };
-                let sig = callee_name
-                    .as_deref()
-                    .and_then(|n| self.macro_call_signature(n));
-                let has_block_param = sig
-                    .as_ref()
-                    .map(|s| {
-                        s.params
-                            .iter()
-                            .any(|p| matches!(p.type_node, BaseType::Block { .. }))
-                    })
-                    .unwrap_or(false);
-                let requires_semi = sig.as_ref().map(|s| s.requires_semi).unwrap_or(false);
+            && self.peek().kind != TokenKind::SemiColon
+            && self.peek().kind != TokenKind::RBrace
+            && self.peek().kind != TokenKind::RParen
+            && self.peek().kind != TokenKind::RBracket
+            && self.peek().kind != TokenKind::Comma
+        {
+            let callee_name = match &expr {
+                Expr::Identifier(id) => Some(id.clone()),
+                _ => None,
+            };
+            let sig = callee_name
+                .as_deref()
+                .and_then(|n| self.macro_call_signature(n));
+            let has_block_param = sig
+                .as_ref()
+                .map(|s| {
+                    s.params
+                        .iter()
+                        .any(|p| matches!(p.type_node, BaseType::Block { .. }))
+                })
+                .unwrap_or(false);
+            let requires_semi = sig.as_ref().map(|s| s.requires_semi).unwrap_or(false);
 
-                let mut args = Vec::new();
-                let mut block_filled = false;
-                loop {
-                    if self.peek().kind == TokenKind::LBrace && has_block_param && !block_filled {
-                        self.advance(); // consume '{'
-                        let block_stmts = self.parse_block("object".to_string())?;
-                        self.consume(
-                            TokenKind::RBrace,
-                            "Expected '}' after block argument",
-                        )?;
-                        args.push(Expr::BlockExpr {
-                            statements: block_stmts,
-                            final_expr: None,
-                        });
-                        block_filled = true;
-                    } else {
-                        args.push(self.parse_expression()?);
-                    }
-                    if self.peek().kind == TokenKind::Comma {
-                        self.advance();
-                        continue;
-                    }
-                    break;
-                }
-                if self.peek().kind == TokenKind::LBrace {
+            let mut args = Vec::new();
+            let mut block_filled = false;
+            loop {
+                if self.peek().kind == TokenKind::LBrace && has_block_param && !block_filled {
                     self.advance(); // consume '{'
                     let block_stmts = self.parse_block("object".to_string())?;
-                    self.consume(
-                        TokenKind::RBrace,
-                        "Expected '}' after trailing block argument",
-                    )?;
-                    if has_block_param && !block_filled {
-                        args.push(Expr::BlockExpr {
-                            statements: block_stmts,
-                            final_expr: None,
-                        });
-                        block_filled = true;
-                    } else {
-                        args.push(Expr::ObjectLiteral(block_stmts));
-                    }
+                    self.consume(TokenKind::RBrace, "Expected '}' after block argument")?;
+                    args.push(Expr::BlockExpr {
+                        statements: block_stmts,
+                        final_expr: None,
+                    });
+                    block_filled = true;
+                } else {
+                    args.push(self.parse_expression()?);
                 }
-                if self.peek().kind == TokenKind::SemiColon || self.peek().kind == TokenKind::Comma {
+                if self.peek().kind == TokenKind::Comma {
                     self.advance();
-                } else if requires_semi {
-                    return Err("Expected ';' after macro call".to_string());
-                } else if !block_filled && self.peek().kind != TokenKind::RBrace {
-                    return Err("Expected ';' after call statement".to_string());
+                    continue;
                 }
-                return Ok(Stmt::CallStmt(Expr::Call {
-                    callee: Box::new(expr),
-                    generics: Vec::new(),
-                    args,
-                }));
+                break;
             }
+            if self.peek().kind == TokenKind::LBrace {
+                self.advance(); // consume '{'
+                let block_stmts = self.parse_block("object".to_string())?;
+                self.consume(
+                    TokenKind::RBrace,
+                    "Expected '}' after trailing block argument",
+                )?;
+                if has_block_param && !block_filled {
+                    args.push(Expr::BlockExpr {
+                        statements: block_stmts,
+                        final_expr: None,
+                    });
+                    block_filled = true;
+                } else {
+                    args.push(Expr::ObjectLiteral(block_stmts));
+                }
+            }
+            if self.peek().kind == TokenKind::SemiColon || self.peek().kind == TokenKind::Comma {
+                self.advance();
+            } else if requires_semi {
+                return Err("Expected ';' after macro call".to_string());
+            } else if !block_filled && self.peek().kind != TokenKind::RBrace {
+                return Err("Expected ';' after call statement".to_string());
+            }
+            return Ok(Stmt::CallStmt(Expr::Call {
+                callee: Box::new(expr),
+                generics: Vec::new(),
+                args,
+            }));
+        }
 
         let base_stmt = Stmt::ExpressionStmt(expr);
         if self.peek().kind == TokenKind::If {
@@ -691,10 +687,7 @@ impl Parser {
             if self.peek().kind == TokenKind::If {
                 self.advance();
                 let cond = self.parse_postfix_condition()?;
-                self.consume(
-                    TokenKind::SemiColon,
-                    "Expected ';' after postfix if",
-                )?;
+                self.consume(TokenKind::SemiColon, "Expected ';' after postfix if")?;
                 return Ok(Stmt::IfStmt {
                     condition: cond,
                     then_block: vec![base_stmt],
@@ -711,10 +704,7 @@ impl Parser {
         if self.peek().kind == TokenKind::If {
             self.advance();
             let cond = self.parse_postfix_condition()?;
-            self.consume(
-                TokenKind::SemiColon,
-                "Expected ';' after postfix if",
-            )?;
+            self.consume(TokenKind::SemiColon, "Expected ';' after postfix if")?;
             return Ok(Stmt::IfStmt {
                 condition: cond,
                 then_block: vec![base_stmt],
@@ -783,9 +773,6 @@ impl Parser {
             return Err("Expected at least one 'catch' block after 'try'".to_string());
         }
 
-        Ok(Stmt::TryCatchStmt {
-            try_block,
-            catches,
-        })
+        Ok(Stmt::TryCatchStmt { try_block, catches })
     }
 }

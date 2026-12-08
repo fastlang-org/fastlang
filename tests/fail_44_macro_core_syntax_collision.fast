@@ -1,0 +1,4 @@
+// F1: reject a macro whose leading structure is core `if (expr) { ... }`.
+macro _core_if_ &if (condition: bool) { body: block } -> {
+    return in { if (condition) { body } }
+}

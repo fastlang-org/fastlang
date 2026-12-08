@@ -445,7 +445,6 @@ impl Parser {
             | TokenKind::TypeClass
             | TokenKind::TypeBluePrint
             | TokenKind::TypeEnum
-            | TokenKind::TypeMethod
             | TokenKind::TypeFn
             | TokenKind::TypeLambda
             | TokenKind::TypeAuto
@@ -505,7 +504,7 @@ impl Parser {
             false
         };
         let mut stmt = match &self.peek().kind {
-            TokenKind::Fn | TokenKind::TypeMethod => self.parse_fn_decl()?,
+            TokenKind::Fn => self.parse_fn_decl()?,
             TokenKind::TypeClass => self.parse_class_decl()?,
             TokenKind::TypeStruct => self.parse_struct_decl()?,
             TokenKind::TypeEnum => self.parse_enum_decl()?,
@@ -689,8 +688,18 @@ impl Parser {
         self.consume(TokenKind::LBrace, "Expected '{' to open block body")?;
         let mut statements = Vec::new();
         while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
+            let stmt_start = self.current;
             match self.parse_statement(ScopeType::Block) {
-                Ok(Some(stmt)) => statements.push(stmt),
+                Ok(Some(stmt)) => {
+                    if let Some(kind_name) = stmt.find_higher_level_decl() {
+                        let tok = &self.tokens[stmt_start];
+                        return Err(format!(
+                            "`{}` is an executable block and cannot contain `{}`; if you meant a module, write `{} :: {{ }}` (at line {}, column {})",
+                            name, kind_name, name, tok.line, tok.column
+                        ));
+                    }
+                    statements.push(stmt);
+                }
                 Ok(None) => {
                     if !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
                         self.advance();

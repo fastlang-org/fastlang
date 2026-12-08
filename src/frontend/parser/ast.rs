@@ -128,7 +128,6 @@ pub enum BaseType {
         params: Vec<BaseType>,
         return_type: Box<BaseType>,
     },
-    Flag,
     Generic(Vec<BaseType>),
     GenericParam(String),
 
@@ -272,7 +271,6 @@ impl BaseType {
             BaseType::Str => "str".to_string(),
             BaseType::UStr => "ustr".to_string(),
             BaseType::Bool => "bool".to_string(),
-            BaseType::Flag => "flag".to_string(),
             BaseType::Block { name, .. } => format!("block<{}>", name),
             BaseType::Machine { name, .. } => format!("machine<{}>", name),
             BaseType::Label { name, .. } => format!("label<{}>", name),
@@ -455,7 +453,6 @@ impl BaseType {
             "str" => BaseType::Str,
             "ustr" => BaseType::UStr,
             "bool" => BaseType::Bool,
-            "flag" => BaseType::Flag,
             "any" | "undefined" => BaseType::Auto,
             "void" => BaseType::Void,
             "type" => BaseType::Type(Box::new(BaseType::Unknown)),
@@ -790,7 +787,6 @@ impl BaseType {
                 | BaseType::Str
                 | BaseType::UStr
                 | BaseType::Bool
-                | BaseType::Flag
                 | BaseType::Void
                 | BaseType::Type(_)
                 | BaseType::Unknown
@@ -1152,7 +1148,6 @@ pub enum ScopeType {
     Global,
     Label,
     Handle,
-    Method,
     Machine,
 }
 #[derive(Debug, Clone, PartialEq)]
@@ -1912,10 +1907,8 @@ pub enum MacroKeyword {
     Import,
     Extern,
     Type,
-    Flag,
     Handle,
     Share,
-    Statement,
     Custom(String),
 }
 
@@ -1939,10 +1932,8 @@ impl MacroKeyword {
             TokenKind::Import => Some(MacroKeyword::Import),
             TokenKind::Extern => Some(MacroKeyword::Extern),
             TokenKind::TypeType => Some(MacroKeyword::Type),
-            TokenKind::Flag => Some(MacroKeyword::Flag),
             TokenKind::Handle => Some(MacroKeyword::Handle),
             TokenKind::Share => Some(MacroKeyword::Share),
-            TokenKind::Statement => Some(MacroKeyword::Statement),
             TokenKind::Identifier(id) => Some(MacroKeyword::Custom(id.clone())),
             _ => None,
         }
@@ -2170,6 +2161,53 @@ pub enum Decl {
     },
 }
 
+impl Decl {
+    /// Returns the declaration kind name when `decl` is a higher-level
+    /// declaration that can never appear inside a function body or an
+    /// executable block (only statements and variable/object declarations
+    /// are allowed there). Returns `None` for variable/object declarations.
+    pub fn higher_level_kind_name(&self) -> Option<&'static str> {
+        self.higher_level_kind_name_inner(false)
+    }
+
+    /// Like [`Decl::higher_level_kind_name`], but allows bare `block`
+    /// declarations, which may be nested inside function bodies.
+    pub fn higher_level_kind_name_in_fn(&self) -> Option<&'static str> {
+        self.higher_level_kind_name_inner(true)
+    }
+
+    fn higher_level_kind_name_inner(&self, allow_block: bool) -> Option<&'static str> {
+        match self {
+            Decl::FnDecl { .. } | Decl::FnAliasDecl { .. } => Some("fn"),
+            Decl::ClassDecl { .. } => Some("class"),
+            Decl::StructDecl { .. } => Some("struct"),
+            Decl::EnumDecl { .. } => Some("enum"),
+            Decl::BlueprintDecl { .. } => Some("blueprint"),
+            Decl::ImplDecl { .. } => Some("impl"),
+            Decl::BlockDecl { .. } => {
+                if allow_block {
+                    None
+                } else {
+                    Some("block")
+                }
+            }
+            Decl::MacroDecl { .. } => Some("macro"),
+            Decl::MachineDecl { .. } => Some("machine"),
+            Decl::NamespaceDecl { .. } => Some("module"),
+            Decl::CompileDecl { .. } => Some("compile"),
+            Decl::ExternBlockDecl { .. } | Decl::ExternFnDecl { .. } => Some("extern"),
+            Decl::LabelDecl { .. } => Some("label"),
+            Decl::Import { .. } => Some("import"),
+            Decl::VarDecl { .. }
+            | Decl::DestructureDecl { .. }
+            | Decl::ObjectDestructureDecl { .. }
+            | Decl::ArrayDecl { .. }
+            | Decl::ObjectDecl { .. }
+            | Decl::DefineDecl { .. } => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct CatchClause {
     pub param: String,
@@ -2281,6 +2319,274 @@ pub enum Stmt {
     },
     UsingStmt(String),
     SetNamespace(String),
+}
+
+impl Stmt {
+    /// Finds a higher-level declaration nested anywhere inside `self`,
+    /// returning its kind name. Variable/object declarations and plain
+    /// statements yield `None`.
+    pub fn find_higher_level_decl(&self) -> Option<&'static str> {
+        self.find_higher_level_decl_inner(false)
+    }
+
+    /// Like [`Stmt::find_higher_level_decl`], but allows bare `block`
+    /// declarations, which may be nested inside function bodies.
+    pub fn find_higher_level_decl_in_fn(&self) -> Option<&'static str> {
+        self.find_higher_level_decl_inner(true)
+    }
+
+    fn find_higher_level_decl_inner(&self, allow_block: bool) -> Option<&'static str> {
+        match self {
+            Stmt::Declaration(decl) => decl.higher_level_kind_name_inner(allow_block),
+            Stmt::Splice(stmts) | Stmt::Block(stmts) | Stmt::ThisBlock(stmts) => stmts
+                .iter()
+                .find_map(|s| s.find_higher_level_decl_inner(allow_block)),
+            Stmt::CompileValidation { body, .. } => body
+                .iter()
+                .find_map(|s| s.find_higher_level_decl_inner(allow_block)),
+            Stmt::CaseStmt { body, .. } => body
+                .iter()
+                .find_map(|s| s.find_higher_level_decl_inner(allow_block)),
+            Stmt::SwitchStmt { cases, .. } => cases
+                .iter()
+                .find_map(|s| s.find_higher_level_decl_inner(allow_block)),
+            Stmt::ForIn {
+                item_decl, body, ..
+            } => item_decl
+                .find_higher_level_decl_inner(allow_block)
+                .or_else(|| {
+                    body.iter()
+                        .find_map(|s| s.find_higher_level_decl_inner(allow_block))
+                }),
+            Stmt::TryCatchStmt { try_block, catches } => try_block
+                .iter()
+                .find_map(|s| s.find_higher_level_decl_inner(allow_block))
+                .or_else(|| {
+                    catches.iter().find_map(|c| {
+                        c.body
+                            .iter()
+                            .find_map(|s| s.find_higher_level_decl_inner(allow_block))
+                    })
+                }),
+            Stmt::IfStmt {
+                then_block,
+                else_block,
+                ..
+            } => then_block
+                .iter()
+                .find_map(|s| s.find_higher_level_decl_inner(allow_block))
+                .or_else(|| {
+                    else_block.as_ref().and_then(|b| {
+                        b.iter()
+                            .find_map(|s| s.find_higher_level_decl_inner(allow_block))
+                    })
+                }),
+            Stmt::LoopStmt { body, .. }
+            | Stmt::WhileStmt { body, .. }
+            | Stmt::DoWhileStmt { body, .. } => match body {
+                EitherBlock::Inline(stmts) => stmts
+                    .iter()
+                    .find_map(|s| s.find_higher_level_decl_inner(allow_block)),
+                EitherBlock::External(_) => None,
+            },
+            Stmt::ForInStmt { item, body, .. } => {
+                let in_body = match body {
+                    EitherBlock::Inline(stmts) => stmts
+                        .iter()
+                        .find_map(|s| s.find_higher_level_decl_inner(allow_block)),
+                    EitherBlock::External(_) => None,
+                };
+                in_body.or_else(|| item.find_higher_level_decl_inner(allow_block))
+            }
+            Stmt::ForStmt {
+                init,
+                increment,
+                body,
+                ..
+            } => {
+                let in_body = match body {
+                    EitherBlock::Inline(stmts) => stmts
+                        .iter()
+                        .find_map(|s| s.find_higher_level_decl_inner(allow_block)),
+                    EitherBlock::External(_) => None,
+                };
+                in_body
+                    .or_else(|| {
+                        init.as_deref()
+                            .and_then(|s| s.find_higher_level_decl_inner(allow_block))
+                    })
+                    .or_else(|| {
+                        increment
+                            .as_deref()
+                            .and_then(|s| s.find_higher_level_decl_inner(allow_block))
+                    })
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Expr {
+    /// Returns true if the expression references `this` anywhere inside it.
+    pub fn uses_this(&self) -> bool {
+        match self {
+            Expr::This => true,
+            Expr::ArrayLiteral(exprs) => exprs.iter().any(Expr::uses_this),
+            Expr::Spread(inner) => inner.uses_this(),
+            Expr::ObjectLiteral(stmts) => stmts.iter().any(Stmt::uses_this),
+            Expr::Instantiate { target, args } => {
+                target.uses_this() || args.iter().any(Expr::uses_this)
+            }
+            Expr::ArrayAllocate { size, length, .. } => {
+                size.uses_this() || length.as_ref().map(|l| l.uses_this()).unwrap_or(false)
+            }
+            Expr::New { target, .. } => target.uses_this(),
+            Expr::UnaryOp { operand, .. } | Expr::QuestionMark(operand) => operand.uses_this(),
+            Expr::Cast { expr, .. } => expr.uses_this(),
+            Expr::IndexAccess { object, indices } => {
+                object.uses_this() || indices.iter().any(Expr::uses_this)
+            }
+            Expr::Call { callee, args, .. } | Expr::MacroCall { callee, args } => {
+                callee.uses_this() || args.iter().any(Expr::uses_this)
+            }
+            Expr::PropertyAccess { object, .. } => object.uses_this(),
+            Expr::HandleCall { object, args, .. } => {
+                object.uses_this() || args.iter().any(Expr::uses_this)
+            }
+            Expr::NamespaceAccess { property, .. } => property.uses_this(),
+            Expr::BinaryOp { left, right, .. } => left.uses_this() || right.uses_this(),
+            Expr::PrefixUpdate { right, .. } | Expr::PostfixUpdate { left: right, .. } => {
+                right.uses_this()
+            }
+            Expr::Lambda { body, .. } => body.iter().any(Stmt::uses_this),
+            Expr::IfExpr {
+                condition,
+                then_branch,
+                else_branch,
+            } => condition.uses_this() || then_branch.uses_this() || else_branch.uses_this(),
+            Expr::BlockExpr {
+                statements,
+                final_expr,
+            } => {
+                statements.iter().any(Stmt::uses_this)
+                    || final_expr.as_ref().map(|e| e.uses_this()).unwrap_or(false)
+            }
+            Expr::InPlaceBlock { body } => body.iter().any(Stmt::uses_this),
+            _ => false,
+        }
+    }
+}
+
+impl Stmt {
+    /// Returns true if the statement references `this` anywhere inside it.
+    pub fn uses_this(&self) -> bool {
+        match self {
+            Stmt::Declaration(decl) => decl.uses_this(),
+            Stmt::Splice(stmts) | Stmt::Block(stmts) | Stmt::ThisBlock(stmts) => {
+                stmts.iter().any(Stmt::uses_this)
+            }
+            Stmt::CompileValidation { body, args } => {
+                body.iter().any(Stmt::uses_this) || args.iter().any(Expr::uses_this)
+            }
+            Stmt::CaseStmt { body, .. } => body.iter().any(Stmt::uses_this),
+            Stmt::SwitchStmt { cases, .. } => cases.iter().any(Stmt::uses_this),
+            Stmt::ReturnStmt(expr) => expr.as_ref().map(|e| e.uses_this()).unwrap_or(false),
+            Stmt::ForIn {
+                item_decl,
+                iterable,
+                body,
+            } => item_decl.uses_this() || iterable.uses_this() || body.iter().any(Stmt::uses_this),
+            Stmt::CallStmt(expr) | Stmt::ExpressionStmt(expr) | Stmt::ThrowStmt(expr) => {
+                expr.uses_this()
+            }
+            Stmt::TryCatchStmt { try_block, catches } => {
+                try_block.iter().any(Stmt::uses_this)
+                    || catches.iter().any(|c| c.body.iter().any(Stmt::uses_this))
+            }
+            Stmt::ReassignStmt { target, value, .. } => target.uses_this() || value.uses_this(),
+            Stmt::AddPropertyStmt { value, .. } => value.uses_this(),
+            Stmt::IfStmt {
+                condition,
+                then_block,
+                else_block,
+            } => {
+                condition.uses_this()
+                    || then_block.iter().any(Stmt::uses_this)
+                    || else_block
+                        .as_ref()
+                        .map(|b| b.iter().any(Stmt::uses_this))
+                        .unwrap_or(false)
+            }
+            Stmt::LoopStmt { count, body } => {
+                count.as_ref().map(|c| c.uses_this()).unwrap_or(false)
+                    || match body {
+                        EitherBlock::Inline(stmts) => stmts.iter().any(Stmt::uses_this),
+                        EitherBlock::External(_) => false,
+                    }
+            }
+            Stmt::WhileStmt { condition, body } => {
+                condition.uses_this()
+                    || match body {
+                        EitherBlock::Inline(stmts) => stmts.iter().any(Stmt::uses_this),
+                        EitherBlock::External(_) => false,
+                    }
+            }
+            Stmt::DoWhileStmt { body, condition } => {
+                condition.uses_this()
+                    || match body {
+                        EitherBlock::Inline(stmts) => stmts.iter().any(Stmt::uses_this),
+                        EitherBlock::External(_) => false,
+                    }
+            }
+            Stmt::ForStmt {
+                init,
+                condition,
+                increment,
+                body,
+            } => {
+                init.as_ref().map(|s| s.uses_this()).unwrap_or(false)
+                    || condition.as_ref().map(|c| c.uses_this()).unwrap_or(false)
+                    || increment.as_ref().map(|s| s.uses_this()).unwrap_or(false)
+                    || match body {
+                        EitherBlock::Inline(stmts) => stmts.iter().any(Stmt::uses_this),
+                        EitherBlock::External(_) => false,
+                    }
+            }
+            Stmt::ForInStmt {
+                item,
+                iterable,
+                body,
+            } => {
+                item.uses_this()
+                    || iterable.uses_this()
+                    || match body {
+                        EitherBlock::Inline(stmts) => stmts.iter().any(Stmt::uses_this),
+                        EitherBlock::External(_) => false,
+                    }
+            }
+            Stmt::DelStmt { target, .. } => target.uses_this(),
+            _ => false,
+        }
+    }
+}
+
+impl Decl {
+    /// Returns true if the declaration references `this` in its own body.
+    /// Nested type declarations (struct/class/blueprint/impl/enum/machine)
+    /// have their own `this` and are not descended into.
+    pub fn uses_this(&self) -> bool {
+        match self {
+            Decl::FnDecl { body, .. } => body.iter().any(Stmt::uses_this),
+            Decl::VarDecl { value, .. } => value.uses_this(),
+            Decl::DestructureDecl { assignments, .. } => {
+                assignments.iter().any(|(_, e)| e.uses_this())
+            }
+            Decl::ObjectDestructureDecl { rhs, .. } => rhs.uses_this(),
+            Decl::ArrayDecl { length, value, .. } => length.uses_this() || value.uses_this(),
+            Decl::BlockDecl { statements, .. } => statements.iter().any(Stmt::uses_this),
+            _ => false,
+        }
+    }
 }
 
 /// Loop/while body representation:

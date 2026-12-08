@@ -1,10 +1,10 @@
 use crate::frontend::parser::ast::{self, *};
+use crate::middle_end::interpreter::Interpreter;
 use crate::middle_end::interpreter::env::InterpreterEnv;
 use crate::middle_end::interpreter::eval::{
     expr_contains_this, is_known_type_name, is_literal, strip_type_wrapper,
 };
 use crate::middle_end::interpreter::intrinsics::CompilerIntrinsics;
-use crate::middle_end::interpreter::Interpreter;
 use crate::middle_end::semantic::analyzer::{detect_execution_mode, resolve_call_generics};
 
 impl Interpreter {
@@ -20,9 +20,7 @@ impl Interpreter {
             | Expr::LiteralUndefined => Ok(expr.clone()),
             Expr::Identifier(name) => self.env.get(name),
             Expr::ArrayAllocate {
-                type_node,
-                size,
-                ..
+                type_node, size, ..
             } => {
                 let s_val = self.eval_expr(size)?;
                 let count = match s_val {
@@ -432,12 +430,15 @@ impl Interpreter {
                                 return Ok(Expr::LiteralString(toml_content.to_string()));
                             }
                             if property == "select" {
-                                let sec = args.first().and_then(|a| {
-                                    match self.eval_expr(a).unwrap_or_else(|_| a.clone()) {
-                                        Expr::LiteralString(name) => Some(name),
-                                        _ => None,
-                                    }
-                                }).unwrap_or_default();
+                                let sec = args
+                                    .first()
+                                    .and_then(|a| {
+                                        match self.eval_expr(a).unwrap_or_else(|_| a.clone()) {
+                                            Expr::LiteralString(name) => Some(name),
+                                            _ => None,
+                                        }
+                                    })
+                                    .unwrap_or_default();
                                 let mut results = Vec::new();
                                 if let Ok(val) = toml_content.parse::<toml::Value>() {
                                     if let Some(table) = val.get(&sec).and_then(|v| v.as_table()) {
@@ -446,7 +447,10 @@ impl Interpreter {
                                                 toml::Value::String(s) => format!("\"{}\"", s),
                                                 other => other.to_string(),
                                             };
-                                            results.push(Expr::LiteralString(format!("{} = {}", k, v_str)));
+                                            results.push(Expr::LiteralString(format!(
+                                                "{} = {}",
+                                                k, v_str
+                                            )));
                                         }
                                     }
                                 }
@@ -456,8 +460,14 @@ impl Interpreter {
                                         let trimmed = line.trim();
                                         if trimmed.starts_with('[') && trimmed.ends_with(']') {
                                             let s_name = &trimmed[1..trimmed.len() - 1].trim();
-                                            in_section = *s_name == sec || *s_name == format!("{}ies", sec) || (sec == "dependency" && *s_name == "dependencies");
-                                        } else if in_section && !trimmed.is_empty() && !trimmed.starts_with('#') {
+                                            in_section = *s_name == sec
+                                                || *s_name == format!("{}ies", sec)
+                                                || (sec == "dependency"
+                                                    && *s_name == "dependencies");
+                                        } else if in_section
+                                            && !trimmed.is_empty()
+                                            && !trimmed.starts_with('#')
+                                        {
                                             results.push(Expr::LiteralString(trimmed.to_string()));
                                         }
                                     }
@@ -465,15 +475,18 @@ impl Interpreter {
                                 return Ok(Expr::ArrayLiteral(results));
                             }
                             if property == "insert" {
-                                let sec = args.first().and_then(|a| {
-                                    match self.eval_expr(a).unwrap_or_else(|_| a.clone()) {
-                                        Expr::LiteralString(name) => Some(name),
-                                        _ => None,
-                                    }
-                                }).unwrap_or_default();
-                                let items = args.get(1).map(|a| {
-                                    self.eval_expr(a).unwrap_or_else(|_| a.clone())
-                                });
+                                let sec = args
+                                    .first()
+                                    .and_then(|a| {
+                                        match self.eval_expr(a).unwrap_or_else(|_| a.clone()) {
+                                            Expr::LiteralString(name) => Some(name),
+                                            _ => None,
+                                        }
+                                    })
+                                    .unwrap_or_default();
+                                let items = args
+                                    .get(1)
+                                    .map(|a| self.eval_expr(a).unwrap_or_else(|_| a.clone()));
                                 let mut new_lines = Vec::new();
                                 if let Some(Expr::ArrayLiteral(arr)) = items {
                                     for item in arr {
@@ -759,7 +772,9 @@ impl Interpreter {
                         let c_val = self.eval_expr(&args[1]).unwrap_or_else(|_| args[1].clone());
                         if let Expr::LiteralString(path) = p_val {
                             let content_str = match c_val {
-                                Expr::LiteralString(s) => s.strip_prefix("__toml_doc:").unwrap_or(&s).to_string(),
+                                Expr::LiteralString(s) => {
+                                    s.strip_prefix("__toml_doc:").unwrap_or(&s).to_string()
+                                }
                                 Expr::Identifier(id) => id,
                                 other => self.format_expr_for_print(&other),
                             };
@@ -767,7 +782,9 @@ impl Interpreter {
                             return Ok(Expr::LiteralVoid);
                         }
                     }
-                    return Err("@compile::write requires string literal path and content".to_string());
+                    return Err(
+                        "@compile::write requires string literal path and content".to_string()
+                    );
                 }
 
                 if target_fn_name == "@compile::toml" {
@@ -911,11 +928,15 @@ impl Interpreter {
                     }
                 }
 
-                let (base_fn_name, extracted_generics) = if let Some(idx) = target_fn_name.find('<') {
+                let (base_fn_name, extracted_generics) = if let Some(idx) = target_fn_name.find('<')
+                {
                     let base = target_fn_name[..idx].to_string();
                     let end_idx = target_fn_name.rfind('>').unwrap_or(target_fn_name.len());
                     let gen_str = &target_fn_name[idx + 1..end_idx];
-                    let parts: Vec<BaseType> = gen_str.split(',').map(|s| BaseType::from_str(s.trim())).collect();
+                    let parts: Vec<BaseType> = gen_str
+                        .split(',')
+                        .map(|s| BaseType::from_str(s.trim()))
+                        .collect();
                     (base, parts)
                 } else {
                     (target_fn_name.clone(), Vec::new())
@@ -932,15 +953,15 @@ impl Interpreter {
                     .cloned()
                     .or_else(|| self.functions.get(&target_fn_name).cloned());
 
-                let is_comptime_call = base_fn_name.starts_with("@compile::") || self.in_compile_block;
-                let can_eval = is_comptime_call
-                    || {
-                        if let Some((_, _, body)) = &found_fn_decl {
-                            detect_execution_mode(body) == ExecutionMode::FullyCompilable
-                        } else {
-                            false
-                        }
-                    };
+                let is_comptime_call =
+                    base_fn_name.starts_with("@compile::") || self.in_compile_block;
+                let can_eval = is_comptime_call || {
+                    if let Some((_, _, body)) = &found_fn_decl {
+                        detect_execution_mode(body) == ExecutionMode::FullyCompilable
+                    } else {
+                        false
+                    }
+                };
 
                 if can_eval {
                     if let Some((fn_generics, params, body)) = found_fn_decl {
@@ -950,8 +971,12 @@ impl Interpreter {
                         }
                         let arg_types: Vec<String> =
                             eval_args.iter().map(|a| self.fastlang_typeof(a)).collect();
-                        let generic_map =
-                            resolve_call_generics(&fn_generics, &params, effective_generics, &arg_types);
+                        let generic_map = resolve_call_generics(
+                            &fn_generics,
+                            &params,
+                            effective_generics,
+                            &arg_types,
+                        );
 
                         let mut func_interp = Interpreter {
                             env: InterpreterEnv::with_parent(self.env.clone()),

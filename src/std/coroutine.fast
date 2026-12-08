@@ -9,7 +9,7 @@ public class go -> {
         init(cap: int32) -> {
             this.capacity = cap;
         }
-        init(task: method<void>) -> {
+        init(task: fn<void>) -> {
             while(!task.is_done){
                 task();
             }
@@ -18,13 +18,13 @@ public class go -> {
     }
 
     handle -> {
-        fn call(task: method<void>) -> void {
+        fn call(task: fn<() -> void>) -> void {
             while(!task.is_done){
                 task();
             }
             this.is_done = true;
         }
-        fn call(task: method<int32>) -> int32 {
+        fn call(task: fn<() -> int32>) -> int32 {
              int32 res;
             while(!task.is_done){
                 res = task();

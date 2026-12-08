@@ -201,7 +201,7 @@ public @compile :: {
     set time() -> Time;
 }
 
-public method time() -> Time {
+public fn time() -> Time {
     return Time::now();
 }
 

@@ -1,0 +1,11 @@
+// Fail Test: executable block cannot contain a fn declaration
+blk {
+    fn helper() -> int32 {
+        return 1;
+    }
+    int32 y = 2;
+}
+
+fn main() -> int32 {
+    return 0;
+}

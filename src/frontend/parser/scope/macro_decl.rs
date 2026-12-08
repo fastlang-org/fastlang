@@ -1374,10 +1374,8 @@ impl Parser {
             MacroKeyword::Import => self.peek().kind == TokenKind::Import,
             MacroKeyword::Extern => self.peek().kind == TokenKind::Extern,
             MacroKeyword::Type => self.peek().kind == TokenKind::TypeType,
-            MacroKeyword::Flag => self.peek().kind == TokenKind::Flag,
             MacroKeyword::Handle => self.peek().kind == TokenKind::Handle,
             MacroKeyword::Share => self.peek().kind == TokenKind::Share,
-            MacroKeyword::Statement => self.peek().kind == TokenKind::Statement,
         }
     }
 

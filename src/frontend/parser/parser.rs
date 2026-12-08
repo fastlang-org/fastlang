@@ -30,6 +30,10 @@ pub struct Parser {
     pub(crate) in_match_pattern: bool,
     pub(crate) macro_patterns: Vec<Decl>,
     pub(crate) inplace_block_depth: usize,
+    pub(crate) member_scope_depth: usize,
+    /// Depth of `fn`/lambda bodies currently being parsed. Higher-level
+    /// declarations are rejected while this is non-zero.
+    pub(crate) fn_body_depth: usize,
 }
 
 impl Parser {
@@ -75,6 +79,8 @@ impl Parser {
             in_match_pattern: false,
             macro_patterns: Vec::new(),
             inplace_block_depth: 0,
+            member_scope_depth: 0,
+            fn_body_depth: 0,
         }
     }
 
@@ -117,6 +123,24 @@ impl Parser {
             idx += 1;
         }
         self.tokens.get(idx).map(|t| &t.kind) == Some(&TokenKind::LBrace)
+    }
+
+    /// Rejects higher-level declarations inside `fn`/lambda bodies.
+    /// `stmt_start` is the token index captured before the statement was
+    /// parsed; it provides the error span.
+    pub(crate) fn check_no_higher_level_decl(
+        &self,
+        stmt: &Stmt,
+        stmt_start: usize,
+    ) -> Result<(), String> {
+        if let Some(kind) = stmt.find_higher_level_decl_in_fn() {
+            let tok = &self.tokens[stmt_start];
+            return Err(format!(
+                "`{}` cannot be declared inside a function; declare it at module level (at line {}, column {})",
+                kind, tok.line, tok.column
+            ));
+        }
+        Ok(())
     }
 
     /// Keywords that can legally appear as identifiers in name positions

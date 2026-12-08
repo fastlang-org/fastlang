@@ -1,4 +1,4 @@
-use crate::backend::cranelift::context::{is_current_block_terminated, FunctionContext};
+use crate::backend::cranelift::context::{FunctionContext, is_current_block_terminated};
 use crate::backend::cranelift::stmt::lower_stmt;
 use crate::backend::cranelift::types::map_base_type;
 use crate::frontend::parser::ast::*;

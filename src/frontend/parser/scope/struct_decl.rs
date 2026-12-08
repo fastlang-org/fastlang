@@ -19,11 +19,16 @@ impl Parser {
 
         let mut meta = TypeMetadata {
             name: name.clone(), //[*]
-            ty: BaseType::Struct { name: name.clone(), fields: Box::new(HashMap::new()), methods: Box::new(HashMap::new()), generics: vec![] },
+            ty: BaseType::Struct {
+                name: name.clone(),
+                fields: Box::new(HashMap::new()),
+                methods: Box::new(HashMap::new()),
+                generics: vec![],
+            },
             fields: HashMap::new(), //[*] we will add all of variables in the struct
-            constructor: None, //[*]
+            constructor: None,      //[*]
             methods: HashMap::new(), //[*]
-            handles: Vec::new(), //[*]
+            handles: Vec::new(),    //[*]
             handle_signatures: HashMap::new(),
             vars: HashMap::new(), //[]
             variants: None,
@@ -37,6 +42,7 @@ impl Parser {
             self.advance();
         }
         self.consume(TokenKind::LBrace, "Expected '{' to open struct body")?;
+        self.member_scope_depth += 1;
         // now we are the same as the one being redirected by the scope parsing fn
 
         while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
@@ -50,14 +56,12 @@ impl Parser {
                 //====================================================================
                 if t == TokenKind::Constructor {
                     if used_settings.contains(&Setting::Constructor) {
-                        return Err(
-                            format!(
-                                "Syntax Error: Duplicate 'constructor' block in struct '{}'  at line {}, column {}",
-                                name,
-                                self.peek().line,
-                                self.peek().column
-                            )
-                        );
+                        return Err(format!(
+                            "Syntax Error: Duplicate 'constructor' block in struct '{}'  at line {}, column {}",
+                            name,
+                            self.peek().line,
+                            self.peek().column
+                        ));
                     } else {
                         used_settings.push(Setting::Constructor);
                         match self.parse_constructor_decl(&mut meta) {
@@ -77,14 +81,12 @@ impl Parser {
                 //====================================================================
                 if t == TokenKind::Handle {
                     if used_settings.contains(&Setting::Handle) {
-                        return Err(
-                            format!(
-                                "Syntax Error: Duplicate 'handle' block in struct '{}'  at line {}, column {}",
-                                name,
-                                self.peek().line,
-                                self.peek().column
-                            )
-                        );
+                        return Err(format!(
+                            "Syntax Error: Duplicate 'handle' block in struct '{}'  at line {}, column {}",
+                            name,
+                            self.peek().line,
+                            self.peek().column
+                        ));
                     } else {
                         used_settings.push(Setting::Handle);
                         self.advance(); // consume 'handle'
@@ -98,14 +100,12 @@ impl Parser {
                 //====================================================================
                 if self.peek().kind == TokenKind::Public {
                     if used_settings.contains(&Setting::Public) {
-                        return Err(
-                            format!(
-                                "Syntax Error: Duplicate 'public' block in struct '{}'  at line {}, column {}",
-                                name,
-                                self.peek().line,
-                                self.peek().column
-                            )
-                        );
+                        return Err(format!(
+                            "Syntax Error: Duplicate 'public' block in struct '{}'  at line {}, column {}",
+                            name,
+                            self.peek().line,
+                            self.peek().column
+                        ));
                     } else {
                         used_settings.push(Setting::Public);
                         public_block_ast = self.parse_field_block(&mut meta, Visibility::Public)?;
@@ -117,17 +117,16 @@ impl Parser {
                 //====================================================================
                 if t == TokenKind::Private {
                     if used_settings.contains(&Setting::Private) {
-                        return Err(
-                            format!(
-                                "Syntax Error: Duplicate 'private' block in struct '{}'  at line {}, column {}",
-                                name,
-                                self.peek().line,
-                                self.peek().column
-                            )
-                        );
+                        return Err(format!(
+                            "Syntax Error: Duplicate 'private' block in struct '{}'  at line {}, column {}",
+                            name,
+                            self.peek().line,
+                            self.peek().column
+                        ));
                     } else {
                         used_settings.push(Setting::Private);
-                        private_block_ast = self.parse_field_block(&mut meta, Visibility::Private)?;
+                        private_block_ast =
+                            self.parse_field_block(&mut meta, Visibility::Private)?;
                         continue;
                     }
                 }
@@ -136,14 +135,12 @@ impl Parser {
                 //====================================================================
                 if t == TokenKind::Static {
                     if used_settings.contains(&Setting::Static) {
-                        return Err(
-                            format!(
-                                "Syntax Error: Duplicate 'static' block in struct '{}'  at line {}, column {}",
-                                name,
-                                self.peek().line,
-                                self.peek().column
-                            )
-                        );
+                        return Err(format!(
+                            "Syntax Error: Duplicate 'static' block in struct '{}'  at line {}, column {}",
+                            name,
+                            self.peek().line,
+                            self.peek().column
+                        ));
                     } else {
                         used_settings.push(Setting::Static);
                         static_block_ast = self.parse_field_block(&mut meta, Visibility::Static)?;
@@ -155,53 +152,78 @@ impl Parser {
                 if let Some(Stmt::Declaration(decl)) = stmt {
                     public_block_ast.push(decl);
                 } else {
-                    return Err(
-                        format!(
-                            "Syntax Error: Invalid field [{}] declaration at line {}, column {}",
-                            t.as_str(),
-                            self.peek().line,
-                            self.peek().column
-                        )
-                    );
+                    return Err(format!(
+                        "Syntax Error: Invalid field [{}] declaration at line {}, column {}",
+                        t.as_str(),
+                        self.peek().line,
+                        self.peek().column
+                    ));
                 }
             }
         }
         self.consume(TokenKind::RBrace, "Expected '}' to close struct body")?;
+        self.member_scope_depth -= 1;
         meta.handles = used_handles.clone();
         for decl in public_block_ast
             .iter()
             .chain(private_block_ast.iter())
-            .chain(static_block_ast.iter()) {
+            .chain(static_block_ast.iter())
+        {
             match decl {
-                Decl::VarDecl { name, type_node, .. } => {
+                Decl::VarDecl {
+                    name, type_node, ..
+                } => {
                     meta.fields.insert(name.clone(), type_node.clone());
                 }
-                Decl::DestructureDecl { assignments, type_node, .. } => {
+                Decl::DestructureDecl {
+                    assignments,
+                    type_node,
+                    ..
+                } => {
                     for (name, _) in assignments {
                         meta.fields.insert(name.clone(), type_node.clone());
                     }
                 }
-                Decl::FnDecl { name, generics, params, return_type, .. } => {
-                    meta.methods.insert(name.clone(), FnType {
-                        name: name.clone(),
-                        generics: generics.clone(),
-                        params: params.clone(),
-                        return_type: return_type.clone(),
-                        mode: ExecutionMode::Runtime,
-                    });
+                Decl::FnDecl {
+                    name,
+                    generics,
+                    params,
+                    return_type,
+                    ..
+                } => {
+                    meta.methods.insert(
+                        name.clone(),
+                        FnType {
+                            name: name.clone(),
+                            generics: generics.clone(),
+                            params: params.clone(),
+                            return_type: return_type.clone(),
+                            mode: ExecutionMode::Runtime,
+                        },
+                    );
                 }
                 _ => {}
             }
         }
         for hdl in &handle_block {
-            if let Decl::FnDecl { name, generics, params, return_type, .. } = hdl {
-                meta.handle_signatures.insert(name.clone(), FnType {
-                    name: name.clone(),
-                    generics: generics.clone(),
-                    params: params.clone(),
-                    return_type: return_type.clone(),
-                    mode: ExecutionMode::Runtime,
-                });
+            if let Decl::FnDecl {
+                name,
+                generics,
+                params,
+                return_type,
+                ..
+            } = hdl
+            {
+                meta.handle_signatures.insert(
+                    name.clone(),
+                    FnType {
+                        name: name.clone(),
+                        generics: generics.clone(),
+                        params: params.clone(),
+                        return_type: return_type.clone(),
+                        mode: ExecutionMode::Runtime,
+                    },
+                );
             }
         }
         self.metadata.insert(name.clone(), meta);

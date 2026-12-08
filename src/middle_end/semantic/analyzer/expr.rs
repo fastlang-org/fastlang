@@ -146,13 +146,19 @@ impl SemanticAnalyzer {
                     return Ok(format!("type<{}>", name));
                 }
                 if self.memory.deleted_vars.contains(name) {
-                    return Err(format!("Semantic Error: Cannot use variable '{}' because it has already been deleted.", name));
+                    return Err(format!(
+                        "Semantic Error: Cannot use variable '{}' because it has already been deleted.",
+                        name
+                    ));
                 }
                 self.record_dependency(name.clone());
                 self.current_env.borrow_mut().mark_used(name);
                 if let Some(info) = self.current_env.borrow().lookup(name) {
                     if info.is_uninitialized {
-                        return Err(format!("Semantic Error: Variable '{}' is used before being initialized (undefined value).", name));
+                        return Err(format!(
+                            "Semantic Error: Variable '{}' is used before being initialized (undefined value).",
+                            name
+                        ));
                     }
                     return Ok(info.type_str());
                 }
@@ -391,15 +397,17 @@ impl SemanticAnalyzer {
                         // here in the caller scope would produce false
                         // "not defined" errors, so treat them as opaque.
                         let is_opaque_arg = resolved_overloads.iter().any(|(params, _, _)| {
-                            params.get(i).map(|p| {
-                                matches!(p.type_node, BaseType::Identifier)
-                                    || (matches!(p.type_node, BaseType::Block { .. })
-                                        && matches!(
-                                            a,
-                                            Expr::BlockExpr { .. } | Expr::ObjectLiteral(_)
-                                        ))
-                            })
-                            .unwrap_or(false)
+                            params
+                                .get(i)
+                                .map(|p| {
+                                    matches!(p.type_node, BaseType::Identifier)
+                                        || (matches!(p.type_node, BaseType::Block { .. })
+                                            && matches!(
+                                                a,
+                                                Expr::BlockExpr { .. } | Expr::ObjectLiteral(_)
+                                            ))
+                                })
+                                .unwrap_or(false)
                         });
                         if is_opaque_arg {
                             arg_types.push("unknown".to_string());
@@ -419,15 +427,12 @@ impl SemanticAnalyzer {
                         }
 
                         let mut types_match = true;
-                        for ((arg, arg_type), param) in args.iter().zip(arg_types.iter()).zip(params.iter()) {
+                        for ((arg, arg_type), param) in
+                            args.iter().zip(arg_types.iter()).zip(params.iter())
+                        {
                             let param_type_str = param.type_node.as_str();
-                            let is_block_arg = matches!(
-                                param.type_node,
-                                BaseType::Block { .. }
-                            ) && matches!(
-                                arg,
-                                Expr::BlockExpr { .. } | Expr::ObjectLiteral(_)
-                            );
+                            let is_block_arg = matches!(param.type_node, BaseType::Block { .. })
+                                && matches!(arg, Expr::BlockExpr { .. } | Expr::ObjectLiteral(_));
                             // `ident` params bind a caller-scope identifier and
                             // generic params (K, V, ...) bind any captured type,
                             // so neither participates in rigid type checking.
@@ -473,13 +478,16 @@ impl SemanticAnalyzer {
                     if let Some(expected_len) = count_mismatch_counts.first() {
                         return Err(format!(
                             "Semantic Error: Macro '{}' expects {} arguments, but got {}.",
-                            resolved_macro_name, expected_len, args.len()
+                            resolved_macro_name,
+                            expected_len,
+                            args.len()
                         ));
                     }
 
                     return Err(format!(
                         "Semantic Error: Macro '{}' has no matching overload for argument types ({}).",
-                        resolved_macro_name, arg_types.join(", ")
+                        resolved_macro_name,
+                        arg_types.join(", ")
                     ));
                 }
 
@@ -550,13 +558,10 @@ impl SemanticAnalyzer {
                     };
 
                     if has_handle || property == "display" {
-                        return Err(
-                            format!(
-                                "Semantic Error: Handle '{}' cannot be called directly as a method on target '{}'.",
-                                property,
-                                type_name
-                            )
-                        );
+                        return Err(format!(
+                            "Semantic Error: Handle '{}' cannot be called directly as a method on target '{}'.",
+                            property, type_name
+                        ));
                     }
 
                     // Two-tier method lookup:
@@ -607,16 +612,24 @@ impl SemanticAnalyzer {
                         let ret_type = if let Some(start) = normalized_type.find('<') {
                             if let Some(end) = normalized_type.rfind('>') {
                                 let inner = &normalized_type[start + 1..end];
-                                let arg_types: Vec<BaseType> = inner.split(',').map(|s| BaseType::from_str(s.trim())).collect();
+                                let arg_types: Vec<BaseType> = inner
+                                    .split(',')
+                                    .map(|s| BaseType::from_str(s.trim()))
+                                    .collect();
                                 let mut gen_map = std::collections::HashMap::new();
                                 let mut gen_names = Vec::new();
-                                if let Some(bp) = self.current_env.borrow().lookup_blueprint(&primary_type_name) {
+                                if let Some(bp) = self
+                                    .current_env
+                                    .borrow()
+                                    .lookup_blueprint(&primary_type_name)
+                                {
                                     if !bp.generics.is_empty() {
                                         gen_names = bp.generics.clone();
                                     }
                                 }
                                 if gen_names.is_empty() {
-                                    if let Some(meta) = self.global_metadata.get(&primary_type_name) {
+                                    if let Some(meta) = self.global_metadata.get(&primary_type_name)
+                                    {
                                         gen_names = meta.ty.extract_generic_params();
                                     }
                                 }
@@ -688,16 +701,24 @@ impl SemanticAnalyzer {
                         let ret_type = if let Some(start) = normalized_type.find('<') {
                             if let Some(end) = normalized_type.rfind('>') {
                                 let inner = &normalized_type[start + 1..end];
-                                let arg_types: Vec<BaseType> = inner.split(',').map(|s| BaseType::from_str(s.trim())).collect();
+                                let arg_types: Vec<BaseType> = inner
+                                    .split(',')
+                                    .map(|s| BaseType::from_str(s.trim()))
+                                    .collect();
                                 let mut gen_map = std::collections::HashMap::new();
                                 let mut gen_names = Vec::new();
-                                if let Some(bp) = self.current_env.borrow().lookup_blueprint(&primary_type_name) {
+                                if let Some(bp) = self
+                                    .current_env
+                                    .borrow()
+                                    .lookup_blueprint(&primary_type_name)
+                                {
                                     if !bp.generics.is_empty() {
                                         gen_names = bp.generics.clone();
                                     }
                                 }
                                 if gen_names.is_empty() {
-                                    if let Some(meta) = self.global_metadata.get(&primary_type_name) {
+                                    if let Some(meta) = self.global_metadata.get(&primary_type_name)
+                                    {
                                         gen_names = meta.ty.extract_generic_params();
                                     }
                                 }
@@ -819,10 +840,20 @@ impl SemanticAnalyzer {
                         let mut best_match: Option<String> = None;
                         // Pass 1: Concrete matching
                         for sig in &sigs {
-                            let is_variadic = sig.params.last().map(|p| p.is_variadic).unwrap_or(false);
-                            let min_args = sig.params.iter().take_while(|p| p.default_value.is_none() && !p.is_variadic).count();
-                            let max_args = if is_variadic { usize::MAX } else { sig.params.len() };
-                            if ufcs_arg_types.len() >= min_args && ufcs_arg_types.len() <= max_args {
+                            let is_variadic =
+                                sig.params.last().map(|p| p.is_variadic).unwrap_or(false);
+                            let min_args = sig
+                                .params
+                                .iter()
+                                .take_while(|p| p.default_value.is_none() && !p.is_variadic)
+                                .count();
+                            let max_args = if is_variadic {
+                                usize::MAX
+                            } else {
+                                sig.params.len()
+                            };
+                            if ufcs_arg_types.len() >= min_args && ufcs_arg_types.len() <= max_args
+                            {
                                 let get_param = |idx: usize| -> &Param {
                                     if idx < sig.params.len() {
                                         &sig.params[idx]
@@ -857,10 +888,21 @@ impl SemanticAnalyzer {
                         // Pass 2: Generic matching
                         if best_match.is_none() {
                             for sig in &sigs {
-                                let is_variadic = sig.params.last().map(|p| p.is_variadic).unwrap_or(false);
-                                let min_args = sig.params.iter().take_while(|p| p.default_value.is_none() && !p.is_variadic).count();
-                                let max_args = if is_variadic { usize::MAX } else { sig.params.len() };
-                                if ufcs_arg_types.len() >= min_args && ufcs_arg_types.len() <= max_args {
+                                let is_variadic =
+                                    sig.params.last().map(|p| p.is_variadic).unwrap_or(false);
+                                let min_args = sig
+                                    .params
+                                    .iter()
+                                    .take_while(|p| p.default_value.is_none() && !p.is_variadic)
+                                    .count();
+                                let max_args = if is_variadic {
+                                    usize::MAX
+                                } else {
+                                    sig.params.len()
+                                };
+                                if ufcs_arg_types.len() >= min_args
+                                    && ufcs_arg_types.len() <= max_args
+                                {
                                     let get_param = |idx: usize| -> &Param {
                                         if idx < sig.params.len() {
                                             &sig.params[idx]
@@ -868,7 +910,10 @@ impl SemanticAnalyzer {
                                             sig.params.last().unwrap()
                                         }
                                     };
-                                    let mut gen_bindings: std::collections::HashMap<String, String> = std::collections::HashMap::new();
+                                    let mut gen_bindings: std::collections::HashMap<
+                                        String,
+                                        String,
+                                    > = std::collections::HashMap::new();
                                     let mut matches = true;
                                     for (i, a_ty) in ufcs_arg_types.iter().enumerate() {
                                         let p = get_param(i);
@@ -880,10 +925,13 @@ impl SemanticAnalyzer {
                                                         break;
                                                     }
                                                 } else {
-                                                    gen_bindings.insert(g_name.clone(), a_ty.clone());
+                                                    gen_bindings
+                                                        .insert(g_name.clone(), a_ty.clone());
                                                 }
                                             }
-                                        } else if !self.types_are_compatible(&p.type_node.as_str(), a_ty) {
+                                        } else if !self
+                                            .types_are_compatible(&p.type_node.as_str(), a_ty)
+                                        {
                                             matches = false;
                                             break;
                                         }
@@ -902,7 +950,8 @@ impl SemanticAnalyzer {
                                             &call_generics,
                                             &ufcs_arg_types,
                                         );
-                                        let resolved_ret = sig.return_type.substitute_generics(&generic_map);
+                                        let resolved_ret =
+                                            sig.return_type.substitute_generics(&generic_map);
                                         best_match = Some(resolved_ret.as_str());
                                         break;
                                     }
@@ -918,10 +967,16 @@ impl SemanticAnalyzer {
                     let env_fn_info = self.current_env.borrow().lookup(property).and_then(|info| {
                         if let SymbolKind::Variable { type_node, .. } = &info.kind {
                             match type_node {
-                                BaseType::Fn { params, return_type, .. }
-                                | BaseType::Function { params, return_type, .. } => {
-                                    Some((params.clone(), return_type.clone()))
+                                BaseType::Fn {
+                                    params,
+                                    return_type,
+                                    ..
                                 }
+                                | BaseType::Function {
+                                    params,
+                                    return_type,
+                                    ..
+                                } => Some((params.clone(), return_type.clone())),
                                 _ => None,
                             }
                         } else {
@@ -959,12 +1014,22 @@ impl SemanticAnalyzer {
                             let dollar_qualified = format!("{}::${}", namespace, prop_name);
                             let (found_ret, should_rec) = {
                                 let env = self.current_env.borrow();
-                                if let Some(info) = env.lookup_qualified(&segments, prop_name).or_else(|| env.lookup_qualified(&segments, &dollar_prop)) {
+                                if let Some(info) = env
+                                    .lookup_qualified(&segments, prop_name)
+                                    .or_else(|| env.lookup_qualified(&segments, &dollar_prop))
+                                {
                                     (info.type_node().map(|ret| ret.as_str()), false)
-                                } else if env.lookup(&qualified).is_some() || env.lookup(&dollar_qualified).is_some() {
+                                } else if env.lookup(&qualified).is_some()
+                                    || env.lookup(&dollar_qualified).is_some()
+                                {
                                     (None, false)
                                 } else if let Some(bp) = env.lookup_blueprint(namespace) {
-                                    if let Some(sig) = bp.methods.get(prop_name).or_else(|| bp.methods.get(&dollar_prop)).or_else(|| bp.handle_signatures.get(prop_name)) {
+                                    if let Some(sig) = bp
+                                        .methods
+                                        .get(prop_name)
+                                        .or_else(|| bp.methods.get(&dollar_prop))
+                                        .or_else(|| bp.handle_signatures.get(prop_name))
+                                    {
                                         (Some(sig.return_type.as_str()), true)
                                     } else {
                                         (None, false)
@@ -975,20 +1040,35 @@ impl SemanticAnalyzer {
                             };
                             if let Some(ret) = found_ret {
                                 if should_rec {
+                                    let key = format!("{}::{}", namespace, prop_name);
+                                    if self.instance_methods.contains(&key) {
+                                        return Err(format!(
+                                            "Semantic Error: '{}' is an instance method of '{}'; call it on an instance instead of '{}::{}()'",
+                                            prop_name, namespace, namespace, prop_name
+                                        ));
+                                    }
                                     self.record_dependency(namespace.to_string());
                                     self.record_dependency(qualified.clone());
                                 }
                                 ret_type_from_ns = Some(ret);
                                 Some(qualified)
                             } else {
-                                let sig_ret = self.global_metadata.get(namespace).and_then(|meta| {
-                                    meta.methods
-                                        .get(prop_name)
-                                        .or_else(|| meta.methods.get(&dollar_prop))
-                                        .or_else(|| meta.handle_signatures.get(prop_name))
-                                        .map(|sig| sig.return_type.as_str())
-                                });
+                                let sig_ret =
+                                    self.global_metadata.get(namespace).and_then(|meta| {
+                                        meta.methods
+                                            .get(prop_name)
+                                            .or_else(|| meta.methods.get(&dollar_prop))
+                                            .or_else(|| meta.handle_signatures.get(prop_name))
+                                            .map(|sig| sig.return_type.as_str())
+                                    });
                                 if let Some(ret_str) = sig_ret {
+                                    let key = format!("{}::{}", namespace, prop_name);
+                                    if self.instance_methods.contains(&key) {
+                                        return Err(format!(
+                                            "Semantic Error: '{}' is an instance method of '{}'; call it on an instance instead of '{}::{}()'",
+                                            prop_name, namespace, namespace, prop_name
+                                        ));
+                                    }
                                     self.record_dependency(namespace.to_string());
                                     self.record_dependency(qualified.clone());
                                     ret_type_from_ns = Some(ret_str);
@@ -1200,13 +1280,10 @@ impl SemanticAnalyzer {
                     let bp_call = if let Some(bp) = self.current_env.borrow().lookup_blueprint(name)
                     {
                         if bp.is_class {
-                            return Err(
-                                format!(
-                                    "Semantic Error: Class '{}' must be instantiated on the heap using 'new' (e.g. 'new {}(...)').",
-                                    name,
-                                    name
-                                )
-                            );
+                            return Err(format!(
+                                "Semantic Error: Class '{}' must be instantiated on the heap using 'new' (e.g. 'new {}(...)').",
+                                name, name
+                            ));
                         }
                         bp.handle_signatures
                             .get("call")
@@ -1223,8 +1300,16 @@ impl SemanticAnalyzer {
                             return Ok(call_sig.return_type.as_str());
                         }
                     }
-                    let lookup_name = self.fn_aliases.get(name).map(|s| s.as_str()).unwrap_or(name);
-                    let sigs_opt = self.fn_overloads.get(name).cloned().or_else(|| self.fn_overloads.get(lookup_name).cloned());
+                    let lookup_name = self
+                        .fn_aliases
+                        .get(name)
+                        .map(|s| s.as_str())
+                        .unwrap_or(name);
+                    let sigs_opt = self
+                        .fn_overloads
+                        .get(name)
+                        .cloned()
+                        .or_else(|| self.fn_overloads.get(lookup_name).cloned());
                     if let Some(sigs) = sigs_opt {
                         let mut best_match = None;
                         // Pass 1: Prioritize exact concrete overloads
@@ -1539,18 +1624,31 @@ impl SemanticAnalyzer {
                     self.record_dependency(format!("{}::{}", left_type, h));
                     let clean_left = left_type.trim_end_matches('*').trim();
                     if let Some(bp) = self.current_env.borrow().lookup_blueprint(clean_left) {
-                        if let Some(sig) = bp.handle_signatures.get(h).or_else(|| bp.methods.get(h)) {
+                        if let Some(sig) = bp.handle_signatures.get(h).or_else(|| bp.methods.get(h))
+                        {
                             let param_match = sig.params.is_empty()
-                                || (sig.params.len() == 1 && self.types_are_compatible(&sig.params[0].type_node.as_str(), &right_type));
+                                || (sig.params.len() == 1
+                                    && self.types_are_compatible(
+                                        &sig.params[0].type_node.as_str(),
+                                        &right_type,
+                                    ));
                             if param_match {
                                 return Ok(sig.return_type.as_str());
                             }
                         }
                     }
                     if let Some(meta) = self.global_metadata.get(clean_left) {
-                        if let Some(sig) = meta.handle_signatures.get(h).or_else(|| meta.methods.get(h)) {
+                        if let Some(sig) = meta
+                            .handle_signatures
+                            .get(h)
+                            .or_else(|| meta.methods.get(h))
+                        {
                             let param_match = sig.params.is_empty()
-                                || (sig.params.len() == 1 && self.types_are_compatible(&sig.params[0].type_node.as_str(), &right_type));
+                                || (sig.params.len() == 1
+                                    && self.types_are_compatible(
+                                        &sig.params[0].type_node.as_str(),
+                                        &right_type,
+                                    ));
                             if param_match {
                                 return Ok(sig.return_type.as_str());
                             }
@@ -1612,7 +1710,8 @@ impl SemanticAnalyzer {
                             if indices.len() != 1 {
                                 return Err(format!(
                                     "Semantic Error: Enum '{}' indexing requires exactly 1 index, found {}.",
-                                    name, indices.len()
+                                    name,
+                                    indices.len()
                                 ));
                             }
                             if let Expr::LiteralInt(val) = &indices[0] {
@@ -1621,14 +1720,15 @@ impl SemanticAnalyzer {
                                     let mut matched = false;
                                     let has_default = vars.iter().any(|v| v.is_default);
                                     for v in vars {
-                                        let expected_val = if let Some(Expr::LiteralInt(dv)) = &v.discriminant {
-                                            implicit_counter = *dv + 1;
-                                            *dv
-                                        } else {
-                                            let v_val = implicit_counter;
-                                            implicit_counter += 1;
-                                            v_val
-                                        };
+                                        let expected_val =
+                                            if let Some(Expr::LiteralInt(dv)) = &v.discriminant {
+                                                implicit_counter = *dv + 1;
+                                                *dv
+                                            } else {
+                                                let v_val = implicit_counter;
+                                                implicit_counter += 1;
+                                                v_val
+                                            };
                                         if expected_val == *val {
                                             matched = true;
                                             break;
@@ -1705,7 +1805,8 @@ impl SemanticAnalyzer {
                             if (*val as usize) >= elems.len() {
                                 return Err(format!(
                                     "Semantic Error: Array index {} is out of bounds for array literal of size {}.",
-                                    val, elems.len()
+                                    val,
+                                    elems.len()
                                 ));
                             }
                         }
@@ -1794,9 +1895,10 @@ impl SemanticAnalyzer {
                         self.record_dependency(format!("{}::index_access", bp_name));
                         return Ok(ret_ty);
                     }
-                    Err(
-                        format!("Semantic Error: Type '{}' does not support index access (make a index_access handle for it).", obj_type)
-                    )
+                    Err(format!(
+                        "Semantic Error: Type '{}' does not support index access (make a index_access handle for it).",
+                        obj_type
+                    ))
                 } else {
                     Ok("unknown".to_string())
                 }

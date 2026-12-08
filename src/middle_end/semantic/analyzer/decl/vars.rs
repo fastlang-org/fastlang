@@ -11,14 +11,7 @@ impl SemanticAnalyzer {
         assign_op: &str,
     ) -> Result<(), String> {
         for (name, val) in assignments {
-            self.analyze_var_decl(
-                visibility,
-                editability,
-                type_node,
-                name,
-                val,
-                assign_op,
-            )?;
+            self.analyze_var_decl(visibility, editability, type_node, name, val, assign_op)?;
         }
         Ok(())
     }
@@ -143,7 +136,9 @@ impl SemanticAnalyzer {
             is_uninitialized: false,
             is_compilable: false,
         };
-        self.current_env.borrow_mut().define(name.to_string(), info)?;
+        self.current_env
+            .borrow_mut()
+            .define(name.to_string(), info)?;
         if matches!(value, Expr::Instantiate { .. }) || type_node.as_str().ends_with('*') {
             self.memory.heap_allocated_vars.insert(name.to_string());
         }
@@ -279,7 +274,9 @@ impl SemanticAnalyzer {
             is_uninitialized: false,
             is_compilable,
         };
-        self.current_env.borrow_mut().define_or_update(name.to_string(), info);
+        self.current_env
+            .borrow_mut()
+            .define_or_update(name.to_string(), info);
         Ok(())
     }
 
@@ -289,7 +286,10 @@ impl SemanticAnalyzer {
         decls: &[Decl],
     ) -> Result<(), String> {
         let parent_env = Rc::clone(&self.current_env);
-        let ns_env = self.current_env.borrow_mut().get_or_create_namespace(name, parent_env);
+        let ns_env = self
+            .current_env
+            .borrow_mut()
+            .get_or_create_namespace(name, parent_env);
         let prev_env = Rc::clone(&self.current_env);
         self.current_env = Rc::clone(&ns_env);
         for d in decls {
@@ -314,12 +314,6 @@ impl SemanticAnalyzer {
         let prev_context = self.scope.current_context.clone();
         self.scope.current_context = Some(name.to_string());
 
-        if matches!(type_node, BaseType::Flag) {
-            return Err(
-                format!("Semantic Error: 'flag' is a reserved state inspection type and cannot be declared as a user variable '{}'. Use 'bool' instead.", name)
-            );
-        }
-
         if matches!(type_node, BaseType::Block { .. }) {
             return Err(
                 "Semantic Error: Blocks cannot be stored in variables or assigned to values. Blocks are strictly execution scopes; use 'method' or 'fn' for first-class callable entities.".to_string(),
@@ -337,27 +331,22 @@ impl SemanticAnalyzer {
             ));
         }
 
-        if assign_op == ":="
-            && self.current_env.borrow().symbols.contains_key(name) {
-                return Err(
-                    format!(
-                        "Semantic Error: Variable '{}' is already defined in this scope. Cannot redeclare using ':='.",
-                        name
-                    )
-                );
-            }
+        if assign_op == ":=" && self.current_env.borrow().symbols.contains_key(name) {
+            return Err(format!(
+                "Semantic Error: Variable '{}' is already defined in this scope. Cannot redeclare using ':='.",
+                name
+            ));
+        }
 
         let mut expr_type: String = self.visit_expression(value)?;
         if expr_type == "int" {
             expr_type = "int32".to_string();
         }
         if assign_op == ":=" && expr_type == "undefined" {
-            return Err(
-                format!(
-                    "Semantic Error: Cannot infer type for variable '{}' from 'undefined'. Specify an explicit type (e.g. 'Type {} = undefined;').",
-                    name, name
-                )
-            );
+            return Err(format!(
+                "Semantic Error: Cannot infer type for variable '{}' from 'undefined'. Specify an explicit type (e.g. 'Type {} = undefined;').",
+                name, name
+            ));
         }
         let declared_type = type_node.as_str();
         self.record_type_dependencies(type_node);
@@ -397,7 +386,8 @@ impl SemanticAnalyzer {
                             if let SymbolKind::Variable {
                                 type_node: BaseType::Type(inner),
                                 ..
-                            } = &info.kind {
+                            } = &info.kind
+                            {
                                 self.types_are_compatible(&inner.as_str(), &expr_type)
                             } else {
                                 false
@@ -416,14 +406,10 @@ impl SemanticAnalyzer {
                     if directly_compatible {
                         // accepted
                     } else if assign_op == "=" {
-                        return Err(
-                            format!(
-                                "Semantic Error: Type mismatch for '{}'. Declared '{}', got '{}'",
-                                name,
-                                declared_type,
-                                expr_type
-                            )
-                        );
+                        return Err(format!(
+                            "Semantic Error: Type mismatch for '{}'. Declared '{}', got '{}'",
+                            name, declared_type, expr_type
+                        ));
                     } else {
                         // operator overloading via handle
                         let effective_op = if assign_op == "->" {
@@ -435,15 +421,13 @@ impl SemanticAnalyzer {
                             HandleLookupResult::Found(bp) => {
                                 let handle = op_to_handle(effective_op);
                                 if !bp.handle_accepts_type(handle, &expr_type) {
-                                    return Err(
-                                        format!(
-                                            "Semantic Error: Handle '{}' in '{}' does not accept type '{}'. Expected a compatible type for the '{}' operator.",
-                                            handle.as_str(),
-                                            bp_name,
-                                            expr_type,
-                                            assign_op
-                                        )
-                                    );
+                                    return Err(format!(
+                                        "Semantic Error: Handle '{}' in '{}' does not accept type '{}'. Expected a compatible type for the '{}' operator.",
+                                        handle.as_str(),
+                                        bp_name,
+                                        expr_type,
+                                        assign_op
+                                    ));
                                 }
                                 // OK - handle overloading accepts this
                             }
@@ -451,14 +435,12 @@ impl SemanticAnalyzer {
                                 // Not in env yet (generic or not-yet-defined) - allow
                             }
                             HandleLookupResult::HandleMissing { handle } => {
-                                return Err(
-                                    format!(
-                                        "Semantic Error: Type '{}' does not support the '{}' operator. Handle '{}' is not defined in its handle block.",
-                                        bp_name,
-                                        assign_op,
-                                        handle.as_str()
-                                    )
-                                );
+                                return Err(format!(
+                                    "Semantic Error: Type '{}' does not support the '{}' operator. Handle '{}' is not defined in its handle block.",
+                                    bp_name,
+                                    assign_op,
+                                    handle.as_str()
+                                ));
                             }
                             HandleLookupResult::UnknownOp => {
                                 // Unknown operator - allow
@@ -487,26 +469,22 @@ impl SemanticAnalyzer {
                             HandleLookupResult::Found(bp) => {
                                 let handle = op_to_handle(effective_op);
                                 if !bp.handle_accepts_type(handle, &expr_type) {
-                                    return Err(
-                                        format!(
-                                            "Semantic Error: Handle '{}' in '{}' does not accept type '{}'.",
-                                            handle.as_str(),
-                                            name_key,
-                                            expr_type
-                                        )
-                                    );
+                                    return Err(format!(
+                                        "Semantic Error: Handle '{}' in '{}' does not accept type '{}'.",
+                                        handle.as_str(),
+                                        name_key,
+                                        expr_type
+                                    ));
                                 }
                             }
                             HandleLookupResult::BlueprintNotFound => {}
                             HandleLookupResult::HandleMissing { handle } => {
-                                return Err(
-                                    format!(
-                                        "Semantic Error: Type '{}' does not support '{}' (missing handle '{}').",
-                                        name_key,
-                                        assign_op,
-                                        handle.as_str()
-                                    )
-                                );
+                                return Err(format!(
+                                    "Semantic Error: Type '{}' does not support '{}' (missing handle '{}').",
+                                    name_key,
+                                    assign_op,
+                                    handle.as_str()
+                                ));
                             }
                             HandleLookupResult::UnknownOp => {}
                         }
@@ -534,14 +512,10 @@ impl SemanticAnalyzer {
                         && expr_type != "default"
                         && !self.types_are_compatible(&declared_type, &expr_type)
                     {
-                        return Err(
-                            format!(
-                                "Semantic Error: Type mismatch for '{}'. Declared '{}', got '{}'",
-                                name,
-                                declared_type,
-                                expr_type
-                            )
-                        );
+                        return Err(format!(
+                            "Semantic Error: Type mismatch for '{}'. Declared '{}', got '{}'",
+                            name, declared_type, expr_type
+                        ));
                     }
                 }
             }
@@ -555,7 +529,10 @@ impl SemanticAnalyzer {
             .into_iter()
             .collect();
 
-        let final_type_node = if matches!(type_node, BaseType::Unknown | BaseType::Auto | BaseType::Number) {
+        let final_type_node = if matches!(
+            type_node,
+            BaseType::Unknown | BaseType::Auto | BaseType::Number
+        ) {
             if matches!(type_node, BaseType::Number) {
                 if expr_type.starts_with("float") || expr_type == "float" {
                     BaseType::Float(Size::S64)

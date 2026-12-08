@@ -487,10 +487,7 @@ impl CodeGenerator {
                         {
                             Some("uchar".to_string())
                         } else if targets.contains(&"bool".to_string())
-                            && (cpp_type == "bool"
-                                || cpp_type == "flag"
-                                || resolved_type == "bool"
-                                || resolved_type == "flag")
+                            && (cpp_type == "bool" || resolved_type == "bool")
                         {
                             Some("bool".to_string())
                         } else {
@@ -546,8 +543,11 @@ impl CodeGenerator {
                                 if clean_obj_ty.is_empty()
                                     || clean_pt == clean_obj_ty
                                     || (clean_pt.contains("int") && clean_obj_ty.contains("int"))
-                                    || (clean_pt.contains("float") && clean_obj_ty.contains("float"))
-                                    || (clean_pt == "double" && (clean_obj_ty == "double" || clean_obj_ty.contains("float")))
+                                    || (clean_pt.contains("float")
+                                        && clean_obj_ty.contains("float"))
+                                    || (clean_pt == "double"
+                                        && (clean_obj_ty == "double"
+                                            || clean_obj_ty.contains("float")))
                                     || clean_pt == "auto"
                                     || clean_pt == "any"
                                 {
@@ -740,7 +740,10 @@ impl CodeGenerator {
                                             Stmt::ReassignStmt { target, value, op } => {
                                                 let t = r#gen.visit_expression(target);
                                                 let v = r#gen.visit_expression(value);
-                                                r#gen.emit(&format!("__payload.{} {} {};", t, op, v));
+                                                r#gen.emit(&format!(
+                                                    "__payload.{} {} {};",
+                                                    t, op, v
+                                                ));
                                             }
                                             _ => {
                                                 r#gen.visit_statement(s);
@@ -1200,7 +1203,13 @@ impl CodeGenerator {
                 let base_indent = "    ".repeat(self.indent_level);
                 format!(
                     "([&]() {{\n{}    try {{\n{}        return ({});\n{}    }} catch (const fast_std::Error& __e) {{\n{}        throw __e;\n{}    }}\n{}}}())",
-                    base_indent, base_indent, inner_code, base_indent, base_indent, base_indent, base_indent
+                    base_indent,
+                    base_indent,
+                    inner_code,
+                    base_indent,
+                    base_indent,
+                    base_indent,
+                    base_indent
                 )
             }
             Expr::ForeignBlock { kind, chunks } => {
@@ -1297,10 +1306,7 @@ impl CodeGenerator {
                 } else if let Some(parent_type) = self.extract_cpp_type_from_expr(object) {
                     let trimmed = parent_type.trim();
                     if trimmed.starts_with("fast_std::array<") && trimmed.ends_with('>') {
-                        Some(
-                            trimmed["fast_std::array<".len()..trimmed.len() - 1]
-                                .to_string(),
-                        )
+                        Some(trimmed["fast_std::array<".len()..trimmed.len() - 1].to_string())
                     } else if trimmed.starts_with("array<") && trimmed.ends_with('>') {
                         Some(trimmed["array<".len()..trimmed.len() - 1].to_string())
                     } else if trimmed == "str"

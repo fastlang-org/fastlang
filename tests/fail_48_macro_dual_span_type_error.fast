@@ -1,0 +1,8 @@
+// F5: the post-expansion assignment error should report macro definition and call sites.
+macro bad_expansion[target: ident] -> {
+    return in { target = "not an integer"; }
+}
+fn invoke_bad_expansion() -> void {
+    int32 target = 17;
+    bad_expansion target;
+}

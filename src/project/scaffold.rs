@@ -162,7 +162,10 @@ fn prompt_project_type() -> ProjectType {
     let mut input = String::new();
     if io::stdin().read_line(&mut input).is_ok() {
         let trimmed = input.trim();
-        if trimmed == "2" || trimmed.eq_ignore_ascii_case("lib") || trimmed.eq_ignore_ascii_case("module") {
+        if trimmed == "2"
+            || trimmed.eq_ignore_ascii_case("lib")
+            || trimmed.eq_ignore_ascii_case("module")
+        {
             return ProjectType::Module;
         }
     }

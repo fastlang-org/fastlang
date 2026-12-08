@@ -1,0 +1,18 @@
+// Fail Test: higher-level declaration (`struct`) inside a handle method body
+class Widget -> {
+    public -> {
+        str name = "w";
+    }
+    handle -> {
+        fn display() -> str {
+            struct Local {
+                int32 x;
+            }
+            return this.name;
+        }
+    }
+}
+
+fn main() -> int32 {
+    return 0;
+}

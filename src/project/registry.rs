@@ -128,16 +128,29 @@ impl DependencyRegistry {
                     for (name, val) in dep_table {
                         let (url, version, desc) = match val {
                             toml::Value::String(s) => {
-                                if s.starts_with("http://") || s.starts_with("https://") || s.starts_with("git") {
+                                if s.starts_with("http://")
+                                    || s.starts_with("https://")
+                                    || s.starts_with("git")
+                                {
                                     (s.clone(), None, None)
                                 } else {
                                     (String::new(), Some(s.clone()), None)
                                 }
                             }
                             toml::Value::Table(t) => {
-                                let u = t.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                                let v = t.get("version").and_then(|v| v.as_str()).map(|s| s.to_string());
-                                let d = t.get("description").and_then(|v| v.as_str()).map(|s| s.to_string());
+                                let u = t
+                                    .get("url")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .to_string();
+                                let v = t
+                                    .get("version")
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.to_string());
+                                let d = t
+                                    .get("description")
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.to_string());
                                 (u, v, d)
                             }
                             _ => (String::new(), None, None),
@@ -159,12 +172,19 @@ impl DependencyRegistry {
 
             // Also check direct top-level key values (e.g. `sqlite3 = "3.36.0"`)
             for (key, val) in table {
-                if key == "dependencies" || key == "packages" || key == "dependency" || key == "package" {
+                if key == "dependencies"
+                    || key == "packages"
+                    || key == "dependency"
+                    || key == "package"
+                {
                     continue;
                 }
                 match val {
                     toml::Value::String(s) => {
-                        let (url, ver) = if s.starts_with("http://") || s.starts_with("https://") || s.starts_with("git") {
+                        let (url, ver) = if s.starts_with("http://")
+                            || s.starts_with("https://")
+                            || s.starts_with("git")
+                        {
                             (s.clone(), None)
                         } else {
                             (String::new(), Some(s.clone()))
@@ -181,9 +201,19 @@ impl DependencyRegistry {
                         count += 1;
                     }
                     toml::Value::Table(t) => {
-                        let u = t.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string();
-                        let v = t.get("version").and_then(|v| v.as_str()).map(|s| s.to_string());
-                        let d = t.get("description").and_then(|v| v.as_str()).map(|s| s.to_string());
+                        let u = t
+                            .get("url")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+                        let v = t
+                            .get("version")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string());
+                        let d = t
+                            .get("description")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string());
                         self.dependencies.insert(
                             key.clone(),
                             KnownDependency {
@@ -233,7 +263,11 @@ pub fn resolve_and_fetch_dependency(
     })?;
 
     fs::create_dir_all(&target_dir).map_err(|e| {
-        format!("Failed to create package directory '{}': {}", target_dir.display(), e)
+        format!(
+            "Failed to create package directory '{}': {}",
+            target_dir.display(),
+            e
+        )
     })?;
 
     println!(
@@ -264,7 +298,11 @@ pub fn resolve_and_fetch_dependency(
         });
 
         if bundled_found {
-            println!("  Package '{}' installed from local cache into '{}'", name, target_dir.display());
+            println!(
+                "  Package '{}' installed from local cache into '{}'",
+                name,
+                target_dir.display()
+            );
             return Ok(target_dir);
         }
     }
@@ -273,7 +311,7 @@ pub fn resolve_and_fetch_dependency(
     if !known.url.is_empty() {
         println!("  Downloading '{}' from {}...", name, known.url);
         let temp_archive = packages_dir.join(format!("{}_tmp.zip", name));
-        
+
         let curl_status = Command::new("curl")
             .arg("-L")
             .arg("-o")
@@ -295,7 +333,11 @@ pub fn resolve_and_fetch_dependency(
 
                 if let Ok(ts) = tar_status {
                     if ts.success() {
-                        println!("  Package '{}' extracted successfully to '{}'", name, target_dir.display());
+                        println!(
+                            "  Package '{}' extracted successfully to '{}'",
+                            name,
+                            target_dir.display()
+                        );
                         return Ok(target_dir);
                     }
                 }
@@ -317,7 +359,10 @@ pub fn resolve_and_fetch_dependency(
             }
             _ => {
                 let _ = fs::remove_file(&temp_archive);
-                return Err(format!("Failed to download package '{}' from URL '{}'", name, known.url));
+                return Err(format!(
+                    "Failed to download package '{}' from URL '{}'",
+                    name, known.url
+                ));
             }
         }
     }

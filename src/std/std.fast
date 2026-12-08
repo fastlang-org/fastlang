@@ -70,7 +70,7 @@ public @compile :: {
             throw new Error("TODO: " + msg);
         }
     }
-    method cast<Target, Source>(val: Source) -> Target {
+    fn cast<Target, Source>(val: Source) -> Target {
         if (!Source.primitive()) {
             throw new Error("casting not supported for non primitive types");
         }
@@ -83,7 +83,7 @@ public @compile :: {
             throw new Error("Type " + Source.as_str() + " cannot be casted to " + Target.as_str());
         }
     }
-    method rand_range<T>(size: int32) -> T[] {
+    fn rand_range<T>(size: int32) -> T[] {
         T arr[] = new T[size];
         for (int32 i = 0; i < size; i = i + 1) {
             arr[i] = rand<T>();
@@ -97,17 +97,17 @@ public macro todo *[msg: str] -> void {
     @compile::todo(msg);
 }
 
-public method cast<Target, Source>(val: Source) -> Target {
+public fn cast<Target, Source>(val: Source) -> Target {
     return @compile::cast<Target>(val);
 }
-public method rand_range<T>(size: int32) -> T[] {
+public fn rand_range<T>(size: int32) -> T[] {
     return @compile::rand_range<T>(size);
 }
-public method typeof<T>(val: T) -> type {
+public fn typeof<T>(val: T) -> type {
     return @compile::typeof(val);
 }
 
-public method sizeof<T>(val: T) -> uint32 {
+public fn sizeof<T>(val: T) -> uint32 {
     return @compile::sizeof(val);
 }
 
@@ -127,7 +127,7 @@ public fn rand<T>(min: T, max: T, step: T) -> T {
     return @compile::rand<T>(min, max, step);
 }
 
-public method deepCopy<T>(val: T) -> T {
+public fn deepCopy<T>(val: T) -> T {
     T temp = val-.copy();
     return temp;
 }

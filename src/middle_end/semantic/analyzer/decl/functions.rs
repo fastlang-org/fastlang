@@ -87,7 +87,9 @@ impl SemanticAnalyzer {
                 } else if !self.types_are_compatible(&p.type_node.as_str(), &inferred) {
                     return Err(format!(
                         "Semantic Error: Default value for parameter '{}' has type '{}', incompatible with declared type '{}'.",
-                        p.name, inferred, p.type_node.as_str()
+                        p.name,
+                        inferred,
+                        p.type_node.as_str()
                     ));
                 }
             }
@@ -153,7 +155,10 @@ impl SemanticAnalyzer {
             }
 
             let sigs = self.fn_overloads.entry(name.to_string()).or_default();
-            if !sigs.iter().any(|s| s.params == resolved_params && s.generics == *generics) {
+            if !sigs
+                .iter()
+                .any(|s| s.params == resolved_params && s.generics == *generics)
+            {
                 sigs.push(FnSignature {
                     name: name.to_string(),
                     generics: generics.to_vec(),
@@ -306,10 +311,16 @@ impl SemanticAnalyzer {
             }
             let info_opt = self.current_env.borrow().lookup(name);
             if let Some(mut info) = info_opt {
-                if let SymbolKind::Function { ref mut return_type, .. } = info.kind {
+                if let SymbolKind::Function {
+                    ref mut return_type,
+                    ..
+                } = info.kind
+                {
                     *return_type = resolved_fn_return.clone();
                 }
-                self.current_env.borrow_mut().define_or_update(name.to_string(), info);
+                self.current_env
+                    .borrow_mut()
+                    .define_or_update(name.to_string(), info);
             }
         }
         self.active_return_type = Some(resolved_fn_return.clone());
@@ -324,13 +335,11 @@ impl SemanticAnalyzer {
             && resolved_fn_return != BaseType::Void
             && !self.block_always_terminates(body)
         {
-            return Err(
-                format!(
-                    "Semantic Error: Not all control paths return a value in function '{}' (declared return type '{}').",
-                    name,
-                    return_type.as_str()
-                )
-            );
+            return Err(format!(
+                "Semantic Error: Not all control paths return a value in function '{}' (declared return type '{}').",
+                name,
+                return_type.as_str()
+            ));
         }
 
         self.leave_scope();
@@ -392,11 +401,7 @@ impl SemanticAnalyzer {
         Ok(())
     }
 
-    pub(crate) fn visit_compile_decl(
-        &mut self,
-        name: &str,
-        decls: &[Decl],
-    ) -> Result<(), String> {
+    pub(crate) fn visit_compile_decl(&mut self, name: &str, decls: &[Decl]) -> Result<(), String> {
         for d in decls {
             let mut namespaced_d = d.clone();
             match &mut namespaced_d {
@@ -486,16 +491,11 @@ impl SemanticAnalyzer {
             is_uninitialized: false,
             is_compilable: false,
         };
-        self.current_env
-            .borrow_mut()
-            .define(sym_name, info)?;
+        self.current_env.borrow_mut().define(sym_name, info)?;
         Ok(())
     }
 
-    pub(crate) fn visit_extern_block_decl(
-        &mut self,
-        decls: &[Decl],
-    ) -> Result<(), String> {
+    pub(crate) fn visit_extern_block_decl(&mut self, decls: &[Decl]) -> Result<(), String> {
         for d in decls {
             self.visit_declaration(d)?;
         }

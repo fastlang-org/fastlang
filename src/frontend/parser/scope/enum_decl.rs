@@ -43,17 +43,27 @@ impl Parser {
                 self.advance(); // consume 'set'
                 let var_name = self.get_identifier("Expected 'i' or 'iota' after 'set' in enum")?;
                 if var_name != "i" && var_name != "iota" {
-                    return Err(format!("Syntax Error: Expected 'i' or 'iota' after 'set' in enum, found '{}'", var_name));
+                    return Err(format!(
+                        "Syntax Error: Expected 'i' or 'iota' after 'set' in enum, found '{}'",
+                        var_name
+                    ));
                 }
                 self.consume(TokenKind::Assign, "Expected '=' after set i")?;
                 let step_expr = self.parse_expression()?;
                 let step_val = match step_expr {
                     Expr::LiteralInt(v) => v as i64,
                     Expr::LiteralUInt(v) => v as i64,
-                    _ => return Err("Syntax Error: 'set i' step must be an integer literal".to_string()),
+                    _ => {
+                        return Err(
+                            "Syntax Error: 'set i' step must be an integer literal".to_string()
+                        );
+                    }
                 };
                 step = step_val;
-                self.consume(TokenKind::SemiColon, "Expected ';' after set statement in enum")?;
+                self.consume(
+                    TokenKind::SemiColon,
+                    "Expected ';' after set statement in enum",
+                )?;
                 continue;
             }
 
@@ -91,7 +101,8 @@ impl Parser {
                 false
             };
 
-            if t == TokenKind::LBracket || is_paren_prefix || matches!(t, TokenKind::Identifier(_)) {
+            if t == TokenKind::LBracket || is_paren_prefix || matches!(t, TokenKind::Identifier(_))
+            {
                 let mut is_default = false;
                 let discriminant = if is_paren_prefix {
                     self.advance(); // consume '('

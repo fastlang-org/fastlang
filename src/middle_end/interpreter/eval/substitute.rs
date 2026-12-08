@@ -1,6 +1,6 @@
 use super::*;
-use std::collections::HashMap;
 use crate::frontend::parser::ast::*;
+use std::collections::HashMap;
 
 pub fn is_compile_condition(expr: &Expr) -> bool {
     match expr {
@@ -235,7 +235,10 @@ pub fn substitute_expr(expr: &Expr, param_map: &HashMap<String, Expr>) -> Expr {
                         ForeignChunk::Interpolation(Box::new(substitute_expr(e, param_map)))
                     }
                     ForeignChunk::Statements(stmts) => ForeignChunk::Statements(
-                        stmts.iter().map(|s| substitute_stmt(s, param_map)).collect(),
+                        stmts
+                            .iter()
+                            .map(|s| substitute_stmt(s, param_map))
+                            .collect(),
                     ),
                 })
                 .collect(),
@@ -435,10 +438,7 @@ pub fn substitute_stmt(stmt: &Stmt, param_map: &HashMap<String, Expr>) -> Stmt {
             }
         }
         Stmt::ThrowStmt(e) => Stmt::ThrowStmt(substitute_expr(e, param_map)),
-        Stmt::TryCatchStmt {
-            try_block,
-            catches,
-        } => Stmt::TryCatchStmt {
+        Stmt::TryCatchStmt { try_block, catches } => Stmt::TryCatchStmt {
             try_block: try_block
                 .iter()
                 .map(|s| substitute_stmt(s, param_map))
@@ -448,7 +448,11 @@ pub fn substitute_stmt(stmt: &Stmt, param_map: &HashMap<String, Expr>) -> Stmt {
                 .map(|c| crate::frontend::parser::ast::CatchClause {
                     param: c.param.clone(),
                     param_type: c.param_type.clone(),
-                    body: c.body.iter().map(|s| substitute_stmt(s, param_map)).collect(),
+                    body: c
+                        .body
+                        .iter()
+                        .map(|s| substitute_stmt(s, param_map))
+                        .collect(),
                 })
                 .collect(),
         },
@@ -519,7 +523,10 @@ pub fn substitute_stmt(stmt: &Stmt, param_map: &HashMap<String, Expr>) -> Stmt {
         Stmt::UsingStmt(s) => Stmt::UsingStmt(s.clone()),
         Stmt::SetNamespace(s) => Stmt::SetNamespace(s.clone()),
         Stmt::Splice(stmts) => Stmt::Splice(
-            stmts.iter().map(|s| substitute_stmt(s, param_map)).collect(),
+            stmts
+                .iter()
+                .map(|s| substitute_stmt(s, param_map))
+                .collect(),
         ),
     }
 }
@@ -576,9 +583,7 @@ pub fn collect_declared_names(stmts: &[Stmt], out: &mut std::collections::HashSe
                 either_block_names(body, out);
             }
             Stmt::ForIn {
-                item_decl,
-                body,
-                ..
+                item_decl, body, ..
             } => {
                 collect_declared_names(std::slice::from_ref(item_decl.as_ref()), out);
                 collect_declared_names(body, out);
@@ -632,8 +637,6 @@ pub(crate) fn expr_references_params(expr: &Expr, params: &[Param], generics: &[
     }
 }
 
-
-
 impl Interpreter {
     pub fn substitute_generics_in_type_str(
         &self,
@@ -686,6 +689,4 @@ impl Interpreter {
         }
         result
     }
-
-
 }

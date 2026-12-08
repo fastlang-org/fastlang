@@ -40,9 +40,15 @@ impl FastType {
         has_cast: bool,
     ) -> Self {
         let mut flags = HashSet::new();
-        if has_display { flags.insert(Flag::Printable); }
-        if has_copy { flags.insert(Flag::Copyable); }
-        if has_cast { flags.insert(Flag::Castable); }
+        if has_display {
+            flags.insert(Flag::Printable);
+        }
+        if has_copy {
+            flags.insert(Flag::Copyable);
+        }
+        if has_cast {
+            flags.insert(Flag::Castable);
+        }
         Self {
             base_type,
             flags,
@@ -65,12 +71,24 @@ impl FastType {
         has_share: bool,
     ) -> Self {
         let mut flags = HashSet::new();
-        if has_display { flags.insert(Flag::Printable); }
-        if has_copy { flags.insert(Flag::Copyable); }
-        if has_cast { flags.insert(Flag::Castable); }
-        if has_throw { flags.insert(Flag::Throwable); }
-        if has_default { flags.insert(Flag::Defaultable); }
-        if has_share { flags.insert(Flag::Shareable); }
+        if has_display {
+            flags.insert(Flag::Printable);
+        }
+        if has_copy {
+            flags.insert(Flag::Copyable);
+        }
+        if has_cast {
+            flags.insert(Flag::Castable);
+        }
+        if has_throw {
+            flags.insert(Flag::Throwable);
+        }
+        if has_default {
+            flags.insert(Flag::Defaultable);
+        }
+        if has_share {
+            flags.insert(Flag::Shareable);
+        }
         Self {
             base_type,
             flags,
@@ -97,12 +115,24 @@ impl FastType {
         fields: Vec<String>,
     ) -> Self {
         let mut flags = HashSet::new();
-        if has_display { flags.insert(Flag::Printable); }
-        if has_copy { flags.insert(Flag::Copyable); }
-        if has_cast { flags.insert(Flag::Castable); }
-        if has_throw { flags.insert(Flag::Throwable); }
-        if has_default { flags.insert(Flag::Defaultable); }
-        if has_share { flags.insert(Flag::Shareable); }
+        if has_display {
+            flags.insert(Flag::Printable);
+        }
+        if has_copy {
+            flags.insert(Flag::Copyable);
+        }
+        if has_cast {
+            flags.insert(Flag::Castable);
+        }
+        if has_throw {
+            flags.insert(Flag::Throwable);
+        }
+        if has_default {
+            flags.insert(Flag::Defaultable);
+        }
+        if has_share {
+            flags.insert(Flag::Shareable);
+        }
         Self {
             base_type,
             flags,
@@ -132,12 +162,24 @@ impl FastType {
         handle_types: std::collections::HashMap<String, String>,
     ) -> Self {
         let mut flags = HashSet::new();
-        if has_display { flags.insert(Flag::Printable); }
-        if has_copy { flags.insert(Flag::Copyable); }
-        if has_cast { flags.insert(Flag::Castable); }
-        if has_throw { flags.insert(Flag::Throwable); }
-        if has_default { flags.insert(Flag::Defaultable); }
-        if has_share { flags.insert(Flag::Shareable); }
+        if has_display {
+            flags.insert(Flag::Printable);
+        }
+        if has_copy {
+            flags.insert(Flag::Copyable);
+        }
+        if has_cast {
+            flags.insert(Flag::Castable);
+        }
+        if has_throw {
+            flags.insert(Flag::Throwable);
+        }
+        if has_default {
+            flags.insert(Flag::Defaultable);
+        }
+        if has_share {
+            flags.insert(Flag::Shareable);
+        }
         Self {
             base_type,
             flags,

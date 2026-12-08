@@ -391,11 +391,16 @@ impl Environment {
             return Rc::clone(env);
         }
         let new_env = Environment::with_parent(parent_rc);
-        self.namespaces.insert(name.to_string(), Rc::clone(&new_env));
+        self.namespaces
+            .insert(name.to_string(), Rc::clone(&new_env));
         new_env
     }
 
-    pub fn lookup_qualified(&self, namespace_path: &[&str], symbol_name: &str) -> Option<SymbolInfo> {
+    pub fn lookup_qualified(
+        &self,
+        namespace_path: &[&str],
+        symbol_name: &str,
+    ) -> Option<SymbolInfo> {
         if namespace_path.is_empty() {
             return self.lookup(symbol_name);
         }
@@ -412,7 +417,11 @@ impl Environment {
         res
     }
 
-    pub fn lookup_blueprint_qualified(&self, namespace_path: &[&str], bp_name: &str) -> Option<BlueprintData> {
+    pub fn lookup_blueprint_qualified(
+        &self,
+        namespace_path: &[&str],
+        bp_name: &str,
+    ) -> Option<BlueprintData> {
         if namespace_path.is_empty() {
             return self.lookup_blueprint(bp_name);
         }
@@ -533,28 +542,29 @@ impl Environment {
             if let SymbolKind::Variable {
                 type_node: BaseType::Type(inner),
                 ..
-            } = &info.kind {
-                    let inner_base = inner.as_ref();
-                    if let BaseType::Blueprint {
-                        name: next_name, ..
-                    }
-                    | BaseType::Struct {
-                        name: next_name, ..
-                    }
-                    | BaseType::Class {
-                        name: next_name, ..
-                    }
-                    | BaseType::Enum {
-                        name: next_name, ..
-                    } = inner_base
-                    {
-                        if next_name != name {
-                            if let Some(deeper) = self.resolve_type_alias(next_name) {
-                                return Some(deeper);
-                            }
+            } = &info.kind
+            {
+                let inner_base = inner.as_ref();
+                if let BaseType::Blueprint {
+                    name: next_name, ..
+                }
+                | BaseType::Struct {
+                    name: next_name, ..
+                }
+                | BaseType::Class {
+                    name: next_name, ..
+                }
+                | BaseType::Enum {
+                    name: next_name, ..
+                } = inner_base
+                {
+                    if next_name != name {
+                        if let Some(deeper) = self.resolve_type_alias(next_name) {
+                            return Some(deeper);
                         }
                     }
-                    return Some(inner_base.clone());
+                }
+                return Some(inner_base.clone());
             }
         }
         if let Some(ref parent) = self.parent {
@@ -584,7 +594,10 @@ impl Environment {
                 }
             }
         }
-        if let Some(aliased) = self.resolve_type_alias(base).or_else(|| self.resolve_type_alias(name)) {
+        if let Some(aliased) = self
+            .resolve_type_alias(base)
+            .or_else(|| self.resolve_type_alias(name))
+        {
             let target_name = match &aliased {
                 BaseType::Blueprint { name, .. }
                 | BaseType::Struct { name, .. }

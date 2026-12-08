@@ -69,7 +69,6 @@ pub(crate) fn type_to_cpp(t: &BaseType) -> String {
         BaseType::RawPointer(inner) => format!("{}*", type_to_cpp(inner)),
         BaseType::Address(inner) => format!("const {}&", type_to_cpp(inner)),
         BaseType::Type(_) => "type".to_string(),
-        BaseType::Flag => "bool".to_string(),
         BaseType::Array { base_type, .. } => format!("fast_std::array<{}>", type_to_cpp(base_type)),
         BaseType::Fn {
             return_type,

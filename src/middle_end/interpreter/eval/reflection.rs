@@ -1,8 +1,8 @@
 use super::*;
-use std::collections::HashMap;
 use crate::frontend::parser::ast::*;
 use crate::middle_end::interpreter::fast_type::FastType;
 use crate::middle_end::semantic::environment::SymbolKind;
+use std::collections::HashMap;
 
 impl Interpreter {
     pub fn get_fast_type(&self, name: &str) -> FastType {
@@ -128,7 +128,8 @@ impl Interpreter {
                     if let SymbolKind::Variable {
                         type_node: BaseType::Type(inner),
                         ..
-                    } = &info.kind {
+                    } = &info.kind
+                    {
                         current = inner.as_str();
                         continue;
                     }

@@ -1,0 +1,10 @@
+// Fail Test: module declaration without '::' must be rejected
+public math_ops {
+    public fn multiply(a: int32, b: int32) -> int32 {
+        return a * b;
+    }
+}
+
+fn main() -> int32 {
+    return 0;
+}

@@ -59,8 +59,7 @@ impl SemanticAnalyzer {
                                 is_uninitialized: false,
                                 is_compilable: false,
                             };
-                            self
-                                .current_env
+                            self.current_env
                                 .borrow_mut()
                                 .define_or_update(var_name.clone(), info);
                         }
@@ -99,8 +98,7 @@ impl SemanticAnalyzer {
                                         is_uninitialized: false,
                                         is_compilable: false,
                                     };
-                                    self
-                                        .current_env
+                                    self.current_env
                                         .borrow_mut()
                                         .define_or_update(name.clone(), info);
                                 }
@@ -120,9 +118,8 @@ impl SemanticAnalyzer {
                 else_block,
             } => {
                 let cond_type = self.visit_expression(condition)?;
-                let is_bool_like = cond_type == "bool"
-                    || cond_type == "unknown"
-                    || cond_type.ends_with('*');
+                let is_bool_like =
+                    cond_type == "bool" || cond_type == "unknown" || cond_type.ends_with('*');
                 if !is_bool_like {
                     return Err("Semantic Error: if condition must be a boolean".to_string());
                 }
@@ -212,10 +209,7 @@ impl SemanticAnalyzer {
                         self.record_dependency(base_name.clone());
                         self.record_dependency(format!("{}::iter", base_name));
 
-                        let iter_sig = specialized_bp
-                            .handle_signatures
-                            .get("iter")
-                            .unwrap();
+                        let iter_sig = specialized_bp.handle_signatures.get("iter").unwrap();
                         let ret_str = iter_sig.return_type.as_str();
                         let (ret_base, ret_generics) = extract_type_args_from_str(&ret_str);
 
@@ -356,10 +350,7 @@ impl SemanticAnalyzer {
                         self.record_dependency(base_name.clone());
                         self.record_dependency(format!("{}::iter", base_name));
 
-                        let iter_sig = meta
-                            .handle_signatures
-                            .get("iter")
-                            .unwrap();
+                        let iter_sig = meta.handle_signatures.get("iter").unwrap();
                         let ret_str = iter_sig.return_type.as_str();
                         let (ret_base, ret_generics) = extract_type_args_from_str(ret_str.as_str());
 
@@ -510,13 +501,10 @@ impl SemanticAnalyzer {
                     if item_type != "unknown"
                         && !self.types_are_compatible(&declared_type, &item_type)
                     {
-                        return Err(
-                            format!(
-                                "Semantic Error: Type mismatch in for-in loop. Iterable elements are '{}', but item is declared as '{}'",
-                                item_type,
-                                declared_type
-                            )
-                        );
+                        return Err(format!(
+                            "Semantic Error: Type mismatch in for-in loop. Iterable elements are '{}', but item is declared as '{}'",
+                            item_type, declared_type
+                        ));
                     }
                     self.visit_statement(item)?;
                     self.current_env.borrow_mut().mark_initialized(name);
@@ -689,7 +677,10 @@ impl SemanticAnalyzer {
                     // Stage 2: Non-heap primitive check
                     if self.is_primitive_stack_type(&type_str) && !is_pointer_or_ref && !is_on_heap
                     {
-                        return Err(format!("Semantic Error: Cannot delete variable '{}' because it is not allocated on the heap.", name));
+                        return Err(format!(
+                            "Semantic Error: Cannot delete variable '{}' because it is not allocated on the heap.",
+                            name
+                        ));
                     }
 
                     // Stage 3: Class, Struct, Blueprint check for drop handle
@@ -700,13 +691,15 @@ impl SemanticAnalyzer {
                                 name, type_str
                             ));
                         }
-                    } else if self.is_struct_or_blueprint_type(&type_str) && !is_pointer_or_ref
-                        && !self.type_has_drop_handle(&type_str) {
-                            return Err(format!(
-                                "Semantic Error: Cannot delete object '{}' of type '{}' because it does not implement a 'drop' handle.",
-                                name, type_str
-                            ));
-                        }
+                    } else if self.is_struct_or_blueprint_type(&type_str)
+                        && !is_pointer_or_ref
+                        && !self.type_has_drop_handle(&type_str)
+                    {
+                        return Err(format!(
+                            "Semantic Error: Cannot delete object '{}' of type '{}' because it does not implement a 'drop' handle.",
+                            name, type_str
+                        ));
+                    }
 
                     // Mark as deleted and remove from active heap variables
                     self.memory.deleted_vars.insert(name.clone());
@@ -771,8 +764,12 @@ impl SemanticAnalyzer {
                     let is_main = self.scope.current_context.as_deref() == Some("main");
                     let main_allow = is_main
                         && (actual_type == "void"
-                            || ((expected_str == "void" || expected_str == "int" || expected_str == "int32")
-                                && (actual_type == "int" || actual_type == "int32" || actual_type == "void")));
+                            || ((expected_str == "void"
+                                || expected_str == "int"
+                                || expected_str == "int32")
+                                && (actual_type == "int"
+                                    || actual_type == "int32"
+                                    || actual_type == "void")));
                     if !main_allow
                         && actual_type != "unknown"
                         && expected_str != "unknown"
@@ -803,32 +800,29 @@ impl SemanticAnalyzer {
                 let thrown_type = self.visit_expression(expr)?;
                 if thrown_type != "unknown" {
                     let thrown_base = BaseType::from_str(&thrown_type);
-                    let bp_name = thrown_base
-                        .blueprint_name()
-                        .unwrap_or(&thrown_type);
-                    let is_throwable = if let Some(bp) = self.current_env.borrow().lookup_blueprint(bp_name) {
-                        bp.handles.contains(&HandleMethods::Throw)
-                            || bp.handle_signatures.contains_key("throw")
-                            || bp.handle_signatures.contains_key("$throw")
-                    } else if let Some(meta) = self.global_metadata.get(bp_name) {
-                        meta.handles.contains(&HandleMethods::Throw)
-                            || meta.handle_signatures.contains_key("throw")
-                            || meta.handle_signatures.contains_key("$throw")
-                    } else {
-                        false
-                    };
+                    let bp_name = thrown_base.blueprint_name().unwrap_or(&thrown_type);
+                    let is_throwable =
+                        if let Some(bp) = self.current_env.borrow().lookup_blueprint(bp_name) {
+                            bp.handles.contains(&HandleMethods::Throw)
+                                || bp.handle_signatures.contains_key("throw")
+                                || bp.handle_signatures.contains_key("$throw")
+                        } else if let Some(meta) = self.global_metadata.get(bp_name) {
+                            meta.handles.contains(&HandleMethods::Throw)
+                                || meta.handle_signatures.contains_key("throw")
+                                || meta.handle_signatures.contains_key("$throw")
+                        } else {
+                            false
+                        };
                     if !is_throwable {
-                        return Err(
-                            format!("Semantic Error: Type '{}' is not throwable. Only types implementing a 'throw' handle can be thrown.", thrown_type)
-                        );
+                        return Err(format!(
+                            "Semantic Error: Type '{}' is not throwable. Only types implementing a 'throw' handle can be thrown.",
+                            thrown_type
+                        ));
                     }
                 }
             }
 
-            Stmt::TryCatchStmt {
-                try_block,
-                catches,
-            } => {
+            Stmt::TryCatchStmt { try_block, catches } => {
                 self.enter_scope();
                 self.active_flags.insert(Flag::HasThrow);
                 for s in try_block {
@@ -839,10 +833,15 @@ impl SemanticAnalyzer {
 
                 for catch_clause in catches {
                     self.enter_scope();
-                    let catch_type = catch_clause.param_type.as_ref().cloned().unwrap_or_else(|| {
-                        self.record_dependency("Error".to_string());
-                        BaseType::from_str("Error")
-                    });
+                    let catch_type =
+                        catch_clause
+                            .param_type
+                            .as_ref()
+                            .cloned()
+                            .unwrap_or_else(|| {
+                                self.record_dependency("Error".to_string());
+                                BaseType::from_str("Error")
+                            });
                     let resolved_type = self.resolve_type(&catch_type);
                     let info = SymbolInfo {
                         name: catch_clause.param.clone(),
@@ -924,7 +923,7 @@ impl SemanticAnalyzer {
                                     type_node: BaseType::from_str(name),
                                     editability: Editability::NotEditable,
                                     is_array: false,
-                                    },
+                                },
                                 visibility: Visibility::Public,
                                 dependencies: vec![],
                                 is_used: false,
@@ -1001,7 +1000,10 @@ impl SemanticAnalyzer {
                     self.memory.deleted_vars.remove(name);
                     self.memory.heap_allocated_vars.insert(name.clone());
                 } else {
-                    return Err(format!("Semantic Error: Cannot assign to variable '{}' because it has been deleted.", name));
+                    return Err(format!(
+                        "Semantic Error: Cannot assign to variable '{}' because it has been deleted.",
+                        name
+                    ));
                 }
             } else if matches!(value, Expr::Instantiate { .. }) {
                 self.memory.heap_allocated_vars.insert(name.clone());
@@ -1046,39 +1048,40 @@ impl SemanticAnalyzer {
         // Complex types: look up handle
         let target_base = BaseType::from_str(target_type);
         if target_base.is_complex() {
-            let bp_name = target_base
-                .blueprint_name()
-                .unwrap_or(target_type);
+            let bp_name = target_base.blueprint_name().unwrap_or(target_type);
 
             return match resolve_handle_for_op(&self.current_env, bp_name, op) {
                 HandleLookupResult::Found(bp) => {
                     let handle = op_to_handle(op);
                     if !bp.handle_accepts_type(handle, expr_type) {
-                        Err(
-                            format!(
-                                "Semantic Error: Handle '{}' in '{}' does not accept type '{}'. Check the handle's parameter type.",
-                                handle.as_str(),
-                                bp_name,
-                                expr_type
-                            )
-                        )
+                        Err(format!(
+                            "Semantic Error: Handle '{}' in '{}' does not accept type '{}'. Check the handle's parameter type.",
+                            handle.as_str(),
+                            bp_name,
+                            expr_type
+                        ))
                     } else {
                         Ok(())
                     }
                 }
                 HandleLookupResult::BlueprintNotFound => Ok(()),
                 HandleLookupResult::HandleMissing { handle } => {
-                    if let Some(forwarded_target) = self.resolve_property_access_target_type(target_type) {
-                        return self.verify_operator_overload(&forwarded_target, expr_type, op, _target);
-                    }
-                    Err(
-                        format!(
-                            "Semantic Error: Type '{}' does not support the '{}' operator (missing handle '{}').",
-                            bp_name,
+                    if let Some(forwarded_target) =
+                        self.resolve_property_access_target_type(target_type)
+                    {
+                        return self.verify_operator_overload(
+                            &forwarded_target,
+                            expr_type,
                             op,
-                            handle.as_str()
-                        )
-                    )
+                            _target,
+                        );
+                    }
+                    Err(format!(
+                        "Semantic Error: Type '{}' does not support the '{}' operator (missing handle '{}').",
+                        bp_name,
+                        op,
+                        handle.as_str()
+                    ))
                 }
                 HandleLookupResult::UnknownOp => Ok(()),
             };
@@ -1146,13 +1149,12 @@ impl SemanticAnalyzer {
                 ..
             } => self.block_always_terminates(then_block) && self.block_always_terminates(eb),
             Stmt::IfStmt { .. } => false,
-            Stmt::TryCatchStmt {
-                try_block,
-                catches,
-            } => {
+            Stmt::TryCatchStmt { try_block, catches } => {
                 self.block_always_terminates(try_block)
                     && !catches.is_empty()
-                    && catches.iter().all(|c| self.block_always_terminates(&c.body))
+                    && catches
+                        .iter()
+                        .all(|c| self.block_always_terminates(&c.body))
             }
             Stmt::DoWhileStmt { body, .. } => match body {
                 EitherBlock::Inline(stmts) => self.block_always_terminates(stmts),
@@ -1164,10 +1166,11 @@ impl SemanticAnalyzer {
 
     pub(crate) fn validate_match_pattern(expr: &Expr) -> Result<(), String> {
         if let Expr::BinaryOp {
-                left,
-                operator,
-                right,
-            } = expr {
+            left,
+            operator,
+            right,
+        } = expr
+        {
             if operator == "||" || operator == "or" {
                 return Err(
                     "Semantic Error: Use single pipe '|' for pattern alternation in match, '||' and 'or' are not allowed in match patterns.".to_string()

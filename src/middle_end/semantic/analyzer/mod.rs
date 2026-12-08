@@ -1,10 +1,10 @@
-use crate::frontend::parser::ast::*;
 use crate::frontend::parser::ast::Flag;
+use crate::frontend::parser::ast::*;
 use crate::middle_end::semantic::environment::{
     BlueprintData, Environment, FnSignature, SymbolInfo, SymbolKind,
 };
 use crate::middle_end::semantic::handle_resolver::{
-    build_blueprint_from_metadata, op_to_handle, resolve_handle_for_op, HandleLookupResult,
+    HandleLookupResult, build_blueprint_from_metadata, op_to_handle, resolve_handle_for_op,
 };
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -39,7 +39,10 @@ impl ScopeContext {
     }
 
     pub fn is_member_context(&self) -> bool {
-        self.in_class || self.in_struct || self.current_type_name.is_some() || self.current_machine.is_some()
+        self.in_class
+            || self.in_struct
+            || self.current_type_name.is_some()
+            || self.current_machine.is_some()
     }
 }
 
@@ -85,8 +88,11 @@ pub struct SemanticAnalyzer {
     pub machine_labels: HashMap<String, HashMap<String, HashMap<String, BaseType>>>,
     pub class_hierarchy: HashMap<String, String>,
     pub target_backend: String,
+    /// Methods that use `this` (instance methods), keyed as "Type::method".
+    /// Populated from `impl`/`handle` blocks; used to reject static calls
+    /// like `Type::method()` on instance methods.
+    pub instance_methods: HashSet<String>,
 }
-
 
 impl SemanticAnalyzer {
     pub fn new(global_metadata: HashMap<String, TypeMetadata>) -> Self {
@@ -110,6 +116,7 @@ impl SemanticAnalyzer {
             fn_aliases: HashMap::new(),
             machine_labels: HashMap::new(),
             class_hierarchy: HashMap::new(),
+            instance_methods: HashSet::new(),
         };
         analyzer.import_metadata();
         analyzer
@@ -126,7 +133,6 @@ impl SemanticAnalyzer {
             self.current_env.borrow_mut().define_blueprint(name, bp);
         }
     }
-
 
     pub(crate) fn enter_scope(&mut self) {
         let new_env = Environment::with_parent(Rc::clone(&self.current_env));
@@ -220,7 +226,6 @@ impl SemanticAnalyzer {
         self.current_env = parent;
     }
 
-
     pub fn analyze(&mut self, ast: &Vec<Stmt>) -> Result<(), String> {
         // Pass 0: Pre-register @compile members, macros, and impl metadata so declaration order in file does not matter
         for stmt in ast {
@@ -257,10 +262,7 @@ impl SemanticAnalyzer {
             .current_context
             .clone()
             .unwrap_or_else(|| "main".to_string());
-        self.dependency_graph
-            .entry(ctx)
-            .or_default()
-            .insert(dep);
+        self.dependency_graph.entry(ctx).or_default().insert(dep);
     }
 
     pub fn record_type_dependencies(&mut self, type_node: &BaseType) {
@@ -280,10 +282,9 @@ impl SemanticAnalyzer {
         reachable.insert("main".to_string());
 
         for (name, info) in &self.current_env.borrow().symbols {
-            if info.is_used
-                && reachable.insert(name.clone()) {
-                    queue.push(name.clone());
-                }
+            if info.is_used && reachable.insert(name.clone()) {
+                queue.push(name.clone());
+            }
         }
 
         while let Some(curr) = queue.pop() {
@@ -317,16 +318,20 @@ impl SemanticAnalyzer {
                 // If it's a type name: automatically include its init, drop, and all handles
                 let init_sym = format!("{}::init", curr);
                 if self.dependency_graph.contains_key(&init_sym)
-                    && reachable.insert(init_sym.clone()) {
-                        queue.push(init_sym);
-                    }
+                    && reachable.insert(init_sym.clone())
+                {
+                    queue.push(init_sym);
+                }
                 if let Some(bp) = self.current_env.borrow().lookup_blueprint(&curr) {
                     for f_ty in bp.fields.values() {
                         let field_tname = match f_ty {
-                            BaseType::RawPointer(inner) | BaseType::Address(inner) => inner.as_str(),
+                            BaseType::RawPointer(inner) | BaseType::Address(inner) => {
+                                inner.as_str()
+                            }
                             other => other.as_str(),
                         };
-                        let clean_tname = field_tname.split('<').next().unwrap_or(&field_tname).trim();
+                        let clean_tname =
+                            field_tname.split('<').next().unwrap_or(&field_tname).trim();
                         if !clean_tname.is_empty() && reachable.insert(clean_tname.to_string()) {
                             queue.push(clean_tname.to_string());
                         }
@@ -348,9 +353,10 @@ impl SemanticAnalyzer {
                 }
                 let drop_sym = format!("{}::drop", curr);
                 if self.dependency_graph.contains_key(&drop_sym)
-                    && reachable.insert(drop_sym.clone()) {
-                        queue.push(drop_sym);
-                    }
+                    && reachable.insert(drop_sym.clone())
+                {
+                    queue.push(drop_sym);
+                }
                 // If curr is a derived class, check if any virtual methods of its base were already reached
                 if let Some(base) = self.class_hierarchy.get(&curr) {
                     for sym in &reachable.clone() {

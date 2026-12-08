@@ -54,7 +54,9 @@ impl SemanticAnalyzer {
             }
         }
         let info = self.make_blueprint_symbol(name, visibility.clone());
-        self.current_env.borrow_mut().define(name.to_string(), info)?;
+        self.current_env
+            .borrow_mut()
+            .define(name.to_string(), info)?;
         Ok(())
     }
 
@@ -70,15 +72,7 @@ impl SemanticAnalyzer {
         let is_builtin = Self::is_primitive_numeric(target)
             || matches!(
                 target,
-                "char"
-                    | "uchar"
-                    | "bool"
-                    | "flag"
-                    | "array"
-                    | "byte"
-                    | "usize"
-                    | "isize"
-                    | "type"
+                "char" | "uchar" | "bool" | "array" | "byte" | "usize" | "isize" | "type"
             );
         let symbol_opt = self.current_env.borrow().lookup(target);
         let meta_opt = self.global_metadata.get(target).cloned();
@@ -110,7 +104,10 @@ impl SemanticAnalyzer {
         if expected_generics > 0 && target_generics.len() != expected_generics {
             return Err(format!(
                 "Semantic Error: Type '{}' requires {} generic parameter(s) in 'impl {}<...>', found {}",
-                target, expected_generics, target, target_generics.len()
+                target,
+                expected_generics,
+                target,
+                target_generics.len()
             ));
         }
 
@@ -123,7 +120,11 @@ impl SemanticAnalyzer {
         };
 
         if !is_target_class {
-            for m in methods.iter().chain(static_block.iter()).chain(handle_block.iter()) {
+            for m in methods
+                .iter()
+                .chain(static_block.iter())
+                .chain(handle_block.iter())
+            {
                 if let Decl::FnDecl {
                     is_virtual: true, ..
                 } = m
@@ -197,7 +198,11 @@ impl SemanticAnalyzer {
             "greater_than_equal",
         ];
 
-        for h in methods.iter().chain(static_block.iter()).chain(handle_block.iter()) {
+        for h in methods
+            .iter()
+            .chain(static_block.iter())
+            .chain(handle_block.iter())
+        {
             if let Decl::FnDecl {
                 name: h_name,
                 params,
@@ -211,53 +216,45 @@ impl SemanticAnalyzer {
                 }
                 if is_fn {
                     if op_names.contains(&h_name.as_str()) || h_name == "call" {
-                        return Err(
-                            format!("Semantic Error: Operator overloading and 'call' handles are not allowed on function '{}'", target)
-                        );
+                        return Err(format!(
+                            "Semantic Error: Operator overloading and 'call' handles are not allowed on function '{}'",
+                            target
+                        ));
                     }
-                } else if is_block
-                    && op_names.contains(&h_name.as_str()) {
-                        return Err(
-                            format!("Semantic Error: Operator overloading handles are not allowed on block '{}'", target)
-                        );
-                    }
+                } else if is_block && op_names.contains(&h_name.as_str()) {
+                    return Err(format!(
+                        "Semantic Error: Operator overloading handles are not allowed on block '{}'",
+                        target
+                    ));
+                }
 
                 if matches!(
                     h_name.as_str(),
-                    "display"
-                        | "iterator"
-                        | "iter"
-                        | "copy"
-                        | "next"
-                        | "break"
-                        | "continue"
+                    "display" | "iterator" | "iter" | "copy" | "next" | "break" | "continue"
                 ) {
                     if !params.is_empty() {
-                        return Err(
-                            format!(
-                                "Semantic Error: Handle method '{}' cannot take any parameters on target '{}'",
-                                h_name,
-                                target
-                            )
-                        );
+                        return Err(format!(
+                            "Semantic Error: Handle method '{}' cannot take any parameters on target '{}'",
+                            h_name, target
+                        ));
                     }
                     if h_name == "display" {
                         let resolved_ret = self.resolve_type(return_type);
                         let is_valid = match &resolved_ret {
-                            BaseType::Str | BaseType::UStr | BaseType::Char | BaseType::UChar => true,
+                            BaseType::Str | BaseType::UStr | BaseType::Char | BaseType::UChar => {
+                                true
+                            }
                             BaseType::Array { base_type, .. } => {
                                 matches!(base_type.as_ref(), BaseType::Char | BaseType::UChar)
                             }
                             _ => false,
                         };
                         if !is_valid {
-                            return Err(
-                                format!(
-                                    "Semantic Error: Handle method 'display' must return 'str', 'char', or 'char[]', found '{}' on target '{}'",
-                                    return_type.as_str(),
-                                    target
-                                )
-                            );
+                            return Err(format!(
+                                "Semantic Error: Handle method 'display' must return 'str', 'char', or 'char[]', found '{}' on target '{}'",
+                                return_type.as_str(),
+                                target
+                            ));
                         }
                     }
                 }
@@ -285,7 +282,7 @@ impl SemanticAnalyzer {
             }
         } else if target == "char" {
             BaseType::Char
-        } else if target == "bool" || target == "flag" {
+        } else if target == "bool" {
             BaseType::Bool
         } else if target.starts_with("int") {
             BaseType::Int(Size::S32)
@@ -338,6 +335,23 @@ impl SemanticAnalyzer {
             .borrow_mut()
             .define("this".to_string(), this_info);
 
+        for m in methods.iter() {
+            if m.uses_this()
+                && let Decl::FnDecl { name, .. } = m
+            {
+                self.instance_methods
+                    .insert(format!("{}::{}", target, name));
+            }
+        }
+        for h in handle_block.iter() {
+            if h.uses_this()
+                && let Decl::FnDecl { name, .. } = h
+            {
+                self.instance_methods
+                    .insert(format!("{}::{}", target, name));
+            }
+        }
+
         for m in methods.iter().chain(static_block.iter()) {
             self.visit_declaration(m)?;
             if let Decl::FnDecl {
@@ -360,29 +374,31 @@ impl SemanticAnalyzer {
                         },
                     );
                 }
-                self.current_env.borrow_mut().mutate_blueprint(target, |bp| {
-                    let gen_params: Vec<String> = target_generics
-                        .iter()
-                        .filter_map(|g| match g {
-                            BaseType::GenericParam(n) => Some(n.clone()),
-                            _ => None,
-                        })
-                        .collect();
-                    if !gen_params.is_empty() {
-                        bp.generics = gen_params;
-                    }
-                    bp.methods.insert(
-                        name.clone(),
-                        FnSignature {
-                            name: name.clone(),
-                            generics: generics.clone(),
-                            params: params.clone(),
-                            return_type: return_type.clone(),
-                            is_virtual: false,
-                            is_abstract: false,
-                        },
-                    );
-                });
+                self.current_env
+                    .borrow_mut()
+                    .mutate_blueprint(target, |bp| {
+                        let gen_params: Vec<String> = target_generics
+                            .iter()
+                            .filter_map(|g| match g {
+                                BaseType::GenericParam(n) => Some(n.clone()),
+                                _ => None,
+                            })
+                            .collect();
+                        if !gen_params.is_empty() {
+                            bp.generics = gen_params;
+                        }
+                        bp.methods.insert(
+                            name.clone(),
+                            FnSignature {
+                                name: name.clone(),
+                                generics: generics.clone(),
+                                params: params.clone(),
+                                return_type: return_type.clone(),
+                                is_virtual: false,
+                                is_abstract: false,
+                            },
+                        );
+                    });
             }
         }
 
@@ -412,32 +428,34 @@ impl SemanticAnalyzer {
                         },
                     );
                 }
-                self.current_env.borrow_mut().mutate_blueprint(target, |bp| {
-                    let gen_params: Vec<String> = target_generics
-                        .iter()
-                        .filter_map(|g| match g {
-                            BaseType::GenericParam(n) => Some(n.clone()),
-                            _ => None,
-                        })
-                        .collect();
-                    if !gen_params.is_empty() {
-                        bp.generics = gen_params;
-                    }
-                    if hk != HandleMethods::NotFound && !bp.handles.contains(&hk) {
-                        bp.handles.insert(hk);
-                    }
-                    bp.handle_signatures.insert(
-                        name.clone(),
-                        FnSignature {
-                            name: name.clone(),
-                            generics: generics.clone(),
-                            params: params.clone(),
-                            return_type: return_type.clone(),
-                            is_virtual: false,
-                            is_abstract: false,
-                        },
-                    );
-                });
+                self.current_env
+                    .borrow_mut()
+                    .mutate_blueprint(target, |bp| {
+                        let gen_params: Vec<String> = target_generics
+                            .iter()
+                            .filter_map(|g| match g {
+                                BaseType::GenericParam(n) => Some(n.clone()),
+                                _ => None,
+                            })
+                            .collect();
+                        if !gen_params.is_empty() {
+                            bp.generics = gen_params;
+                        }
+                        if hk != HandleMethods::NotFound && !bp.handles.contains(&hk) {
+                            bp.handles.insert(hk);
+                        }
+                        bp.handle_signatures.insert(
+                            name.clone(),
+                            FnSignature {
+                                name: name.clone(),
+                                generics: generics.clone(),
+                                params: params.clone(),
+                                return_type: return_type.clone(),
+                                is_virtual: false,
+                                is_abstract: false,
+                            },
+                        );
+                    });
             }
         }
 

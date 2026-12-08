@@ -13,7 +13,6 @@ pub enum ProjectType {
     Module,
 }
 
-
 impl ProjectType {
     pub fn from_str_opt(s: &str) -> Option<Self> {
         match s.to_lowercase().as_str() {
@@ -103,8 +102,7 @@ impl FastManifest {
     pub fn load_from_file(path: &Path) -> Result<Self, String> {
         let content = fs::read_to_string(path)
             .map_err(|e| format!("Failed to read manifest file '{}': {}", path.display(), e))?;
-        toml::from_str(&content)
-            .map_err(|e| format!("Failed to parse '{}': {}", path.display(), e))
+        toml::from_str(&content).map_err(|e| format!("Failed to parse '{}': {}", path.display(), e))
     }
 
     pub fn save_to_file(&self, path: &Path) -> Result<(), String> {

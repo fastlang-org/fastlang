@@ -333,17 +333,8 @@ impl Parser {
                     Ok(BaseType::Object)
                 }
             }
-            TokenKind::Flag => {
-                self.advance();
-                Ok(BaseType::Flag)
-            }
-            TokenKind::TypeMethod
-            | TokenKind::TypeFn
-            | TokenKind::Fn
-            | TokenKind::TypeLambda
-            | TokenKind::TypeFunction => {
+            TokenKind::TypeFn | TokenKind::Fn | TokenKind::TypeLambda | TokenKind::TypeFunction => {
                 let kind_str = match &self.peek().kind {
-                    TokenKind::TypeMethod => "method",
                     TokenKind::TypeLambda => "lambda",
                     TokenKind::TypeFunction => "function",
                     _ => "fn",
@@ -358,13 +349,9 @@ impl Parser {
                         self.advance();
                     } else if matches!(
                         self.peek().kind,
-                        TokenKind::Fn
-                            | TokenKind::TypeFn
-                            | TokenKind::TypeMethod
-                            | TokenKind::TypeLambda
+                        TokenKind::Fn | TokenKind::TypeFn | TokenKind::TypeLambda
                     ) {
                         let sub_kind = match self.peek().kind {
-                            TokenKind::TypeMethod => "method",
                             TokenKind::TypeLambda => "lambda",
                             _ => "fn",
                         };
@@ -426,12 +413,6 @@ impl Parser {
                 }
 
                 match kind_str {
-                    "method" => Ok(BaseType::Method {
-                        name,
-                        params,
-                        return_type,
-                        mode: ExecutionMode::Runtime,
-                    }),
                     "lambda" => Ok(BaseType::Lambda {
                         name,
                         params,
@@ -769,7 +750,14 @@ impl Parser {
                 Ok(Expr::Super)
             }
             TokenKind::This => {
+                let tok = self.peek().clone();
                 self.advance();
+                if self.member_scope_depth == 0 {
+                    return Err(format!(
+                        "`this` can only be used inside an `impl` or `handle` block (at line {}, column {})",
+                        tok.line, tok.column
+                    ));
+                }
                 Ok(Expr::This)
             }
             TokenKind::Global => {
@@ -965,11 +953,6 @@ impl Parser {
                 self.advance();
                 Ok(Expr::Identifier(val))
             }
-            TokenKind::ToString => {
-                self.advance();
-                Ok(Expr::Identifier("to_string".to_string()))
-            }
-
             // --- Unary: !expr ---
             TokenKind::Not => {
                 self.advance();
@@ -1905,7 +1888,9 @@ impl Parser {
 
         if self.peek().kind == TokenKind::LBrace {
             self.advance();
+            self.fn_body_depth += 1;
             let body = self.parse_block("lambda".to_string())?;
+            self.fn_body_depth -= 1;
             self.consume(TokenKind::RBrace, "Expected '}' to close lambda body")?;
             Ok(Expr::Lambda {
                 params,
@@ -1928,11 +1913,20 @@ impl Parser {
         let mut final_expr = None;
 
         while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
+            let stmt_start = self.current;
             match self.parse_statement(ScopeType::Block) {
                 Ok(Some(Stmt::Splice(list))) => {
+                    if self.fn_body_depth > 0 {
+                        for s in &list {
+                            self.check_no_higher_level_decl(s, stmt_start)?;
+                        }
+                    }
                     stmts.extend(list);
                 }
                 Ok(Some(stmt)) => {
+                    if self.fn_body_depth > 0 {
+                        self.check_no_higher_level_decl(&stmt, stmt_start)?;
+                    }
                     if self.peek().kind == TokenKind::RBrace {
                         if let Stmt::ExpressionStmt(expr) = stmt {
                             if self.previous(None).kind != TokenKind::SemiColon {
@@ -1970,11 +1964,20 @@ impl Parser {
         let mut stmts = Vec::new();
 
         while !self.is_at_end() && self.peek().kind != TokenKind::DoubleRBrace {
+            let stmt_start = self.current;
             match self.parse_statement(ScopeType::Block) {
                 Ok(Some(Stmt::Splice(list))) => {
+                    if self.fn_body_depth > 0 {
+                        for s in &list {
+                            self.check_no_higher_level_decl(s, stmt_start)?;
+                        }
+                    }
                     stmts.extend(list);
                 }
                 Ok(Some(stmt)) => {
+                    if self.fn_body_depth > 0 {
+                        self.check_no_higher_level_decl(&stmt, stmt_start)?;
+                    }
                     stmts.push(stmt);
                 }
                 Ok(None) => {}

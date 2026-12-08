@@ -1,0 +1,35 @@
+// Test 28: Module declarations require '::' (name :: { })
+import std::fmt;
+
+math_utils :: {
+    fn add(a: int32, b: int32) -> int32 {
+        return a + b;
+    }
+    int32 offset = 100;
+
+    Inner :: {
+        fn scale(x: int32, f: int32) -> int32 {
+            return x * f;
+        }
+    }
+}
+
+public pub_mod :: {
+    public fn greet(name: str) -> str {
+        return "hello " + name;
+    }
+}
+
+fn main() -> int32 {
+    int32 sum = math_utils::add(20, 22);
+    println("add: ", sum); // EXPECT: add: 42
+
+    int32 scaled = math_utils::Inner::scale(6, 7);
+    println("nested: ", scaled); // EXPECT: nested: 42
+
+    str msg = pub_mod::greet("fastlang");
+    println(msg); // EXPECT: hello fastlang
+
+    println("ALL 28_MODULE_COLON TESTS PASSED"); // EXPECT: ALL 28_MODULE_COLON TESTS PASSED
+    return 0;
+}

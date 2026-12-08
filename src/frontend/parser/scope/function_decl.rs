@@ -1,4 +1,3 @@
-
 use crate::frontend::lexer::token::TokenKind;
 use crate::frontend::parser::ast::*;
 use crate::frontend::parser::parser::Parser;
@@ -19,16 +18,19 @@ impl Parser {
             is_abstract = true;
         }
 
-        if self.peek().kind == TokenKind::Fn || self.peek().kind == TokenKind::TypeMethod {
+        if self.peek().kind == TokenKind::Fn {
             self.advance();
         } else if !matches!(self.peek().kind, TokenKind::Identifier(_)) {
-            return Err("Expected 'fn' or 'method'".to_string());
+            return Err("Expected 'fn'".to_string());
         }
         let name = self.get_identifier("Expected function name")?;
         if self.peek().kind == TokenKind::Using {
             self.advance();
             let target = self.get_identifier("Expected target function name after 'using'")?;
-            self.consume(TokenKind::SemiColon, "Expected ';' after function alias declaration")?;
+            self.consume(
+                TokenKind::SemiColon,
+                "Expected ';' after function alias declaration",
+            )?;
             return Ok(Decl::FnAliasDecl {
                 visibility: Visibility::Public,
                 name,
@@ -70,10 +72,13 @@ impl Parser {
         self.consume(TokenKind::RParen, "Expected ')' after function parameters")?;
         if self.peek().kind == TokenKind::Arrow {
             self.advance();
-            if !(self.peek().kind == TokenKind::LBrace || self.peek().kind == TokenKind::SemiColon) {
+            if !(self.peek().kind == TokenKind::LBrace || self.peek().kind == TokenKind::SemiColon)
+            {
                 return_type = self.parse_return_type()?;
                 if self.peek().kind == TokenKind::Pipe || self.peek().kind == TokenKind::Or {
-                    return Err("Syntax Error: Union types are not supported in return type".to_string());
+                    return Err(
+                        "Syntax Error: Union types are not supported in return type".to_string()
+                    );
                 }
             }
         } else if name == "main" {
@@ -94,9 +99,12 @@ impl Parser {
             }
         } else {
             self.consume(TokenKind::LBrace, "Expected '{' to open function body")?;
+            self.fn_body_depth += 1;
             while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
+                let stmt_start = self.current;
                 match self.parse_statement(ScopeType::Fn) {
                     Ok(Some(stmt)) => {
+                        self.check_no_higher_level_decl(&stmt, stmt_start)?;
                         if self.peek().kind == TokenKind::RBrace {
                             match &stmt {
                                 Stmt::ExpressionStmt(expr) => {
@@ -125,6 +133,7 @@ impl Parser {
                 }
             }
             self.consume(TokenKind::RBrace, "Expected '}' to close statement block")?;
+            self.fn_body_depth -= 1;
             if self.peek().kind == TokenKind::SemiColon {
                 self.advance(); // consume ';'
             }
@@ -160,7 +169,10 @@ impl Parser {
         if self.peek().kind == TokenKind::Less {
             self.advance(); // consume '<'
             return_type = Some(self.parse_type()?);
-            self.consume(TokenKind::Greater, "Expected '>' to close block return type")?;
+            self.consume(
+                TokenKind::Greater,
+                "Expected '>' to close block return type",
+            )?;
         }
 
         let name = self.get_identifier("Expected block name")?;
@@ -205,5 +217,4 @@ impl Parser {
             statements,
         })
     }
-
 }

@@ -34,7 +34,13 @@ impl Parser {
         }
         let mut meta = TypeMetadata {
             name: name.clone(),
-            ty: BaseType::Class { name: name.clone(), fields: Box::new(HashMap::new()), methods: Box::new(HashMap::new()), constructor: None, generics: vec![] },
+            ty: BaseType::Class {
+                name: name.clone(),
+                fields: Box::new(HashMap::new()),
+                methods: Box::new(HashMap::new()),
+                constructor: None,
+                generics: vec![],
+            },
             fields: HashMap::new(),
             constructor: None,
             methods: HashMap::new(),
@@ -60,6 +66,7 @@ impl Parser {
             self.advance();
         }
         self.consume(TokenKind::LBrace, "Expected '{' to open class body")?;
+        self.member_scope_depth += 1;
 
         while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
             // we need to check if the token is valid for the setting
@@ -95,9 +102,8 @@ impl Parser {
                 //====================================================================
                 // public -> { ... }
                 //====================================================================
-                if
-                    self.peek().kind == TokenKind::Public &&
-                    !used_settings.contains(&Setting::Public)
+                if self.peek().kind == TokenKind::Public
+                    && !used_settings.contains(&Setting::Public)
                 {
                     public_block = self.parse_field_block(&mut meta, Visibility::Public)?;
                     used_settings.push(Setting::Public);
@@ -132,7 +138,7 @@ impl Parser {
                         self.advance(); // 'extends'
                         self.consume(TokenKind::Arrow, "Expected '->' after 'extends'")?;
                         extends = Some(
-                            self.get_identifier("Expected parent class name after 'extends'")?
+                            self.get_identifier("Expected parent class name after 'extends'")?,
                         );
                         used_settings.push(Setting::Extends);
                         continue;
@@ -151,17 +157,16 @@ impl Parser {
                     "DEBUG: Invalid field found : {} , that is not allow in the array typed scope to use it \n\t - use custom typed scope with enable some setting it will work if it valid",
                     t.as_str()
                 );
-                return Err(
-                    format!(
-                        "Syntax Error: Invalid field ''{:?}'' declaration at line {}, column {}",
-                        t,
-                        self.peek().line,
-                        self.peek().column
-                    )
-                );
+                return Err(format!(
+                    "Syntax Error: Invalid field ''{:?}'' declaration at line {}, column {}",
+                    t,
+                    self.peek().line,
+                    self.peek().column
+                ));
             }
         }
         self.consume(TokenKind::RBrace, "Expected '}' to close class body")?;
+        self.member_scope_depth -= 1;
         if self.peek().kind == TokenKind::SemiColon {
             self.advance();
         }
@@ -173,35 +178,60 @@ impl Parser {
             .chain(static_block.iter())
         {
             match decl {
-                Decl::VarDecl { name, type_node, .. } => {
+                Decl::VarDecl {
+                    name, type_node, ..
+                } => {
                     meta.fields.insert(name.clone(), type_node.clone());
                 }
-                Decl::DestructureDecl { assignments, type_node, .. } => {
+                Decl::DestructureDecl {
+                    assignments,
+                    type_node,
+                    ..
+                } => {
                     for (name, _) in assignments {
                         meta.fields.insert(name.clone(), type_node.clone());
                     }
                 }
-                Decl::FnDecl { name, generics, params, return_type, .. } => {
-                    meta.methods.insert(name.clone(), FnType {
-                        name: name.clone(),
-                        generics: generics.clone(),
-                        params: params.clone(),
-                        return_type: return_type.clone(),
-                        mode: ExecutionMode::Runtime,
-                    });
+                Decl::FnDecl {
+                    name,
+                    generics,
+                    params,
+                    return_type,
+                    ..
+                } => {
+                    meta.methods.insert(
+                        name.clone(),
+                        FnType {
+                            name: name.clone(),
+                            generics: generics.clone(),
+                            params: params.clone(),
+                            return_type: return_type.clone(),
+                            mode: ExecutionMode::Runtime,
+                        },
+                    );
                 }
                 _ => {}
             }
         }
         for hdl in &handle_block {
-            if let Decl::FnDecl { name, generics, params, return_type, .. } = hdl {
-                meta.handle_signatures.insert(name.clone(), FnType {
-                    name: name.clone(),
-                    generics: generics.clone(),
-                    params: params.clone(),
-                    return_type: return_type.clone(),
-                    mode: ExecutionMode::Runtime,
-                });
+            if let Decl::FnDecl {
+                name,
+                generics,
+                params,
+                return_type,
+                ..
+            } = hdl
+            {
+                meta.handle_signatures.insert(
+                    name.clone(),
+                    FnType {
+                        name: name.clone(),
+                        generics: generics.clone(),
+                        params: params.clone(),
+                        return_type: return_type.clone(),
+                        mode: ExecutionMode::Runtime,
+                    },
+                );
             }
         }
         self.metadata.insert(name.clone(), meta);
