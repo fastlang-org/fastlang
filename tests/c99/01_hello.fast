@@ -1,0 +1,8 @@
+import std::fmt;
+
+// EXPECT: Hello, C99!
+
+fn main() -> int32 {
+    println("Hello, C99!");
+    return 0;
+}

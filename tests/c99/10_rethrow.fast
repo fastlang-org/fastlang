@@ -1,0 +1,51 @@
+import std::fmt;
+import std::error;
+
+// EXPECT: inner: 1
+// EXPECT: inner2: 2
+// EXPECT: done
+
+struct MyError -> {
+    public -> {
+        int32 code = 0;
+    }
+    handle -> {
+        fn $throw() -> MyError {
+            return this;
+        }
+    }
+}
+
+fn thrower(code: int32) -> void {
+    MyError err;
+    err.code = code;
+    throw err;
+}
+
+fn main() -> int32 {
+    // Test 1: nested try with inner catch
+    try {
+        try {
+            thrower(1);
+        } catch (e: MyError) -> {
+            println("inner: ", e.code);
+        }
+    } catch (e: MyError) -> {
+        println("outer: ", e.code);
+    }
+
+    // Test 2: outer catch catches throw from inner try (no inner catch)
+    try {
+        try {
+            thrower(2);
+        } catch (e: MyError) -> {
+            // Just print and let it continue
+            println("inner2: ", e.code);
+        }
+    } catch (e: MyError) -> {
+        println("outer: ", e.code);
+    }
+
+    println("done");
+    return 0;
+}

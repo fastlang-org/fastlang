@@ -1,0 +1,35 @@
+import std::fmt;
+
+// EXPECT: add2: 30
+// EXPECT: add3: 60
+// EXPECT: fib10: 55
+// EXPECT: double: 42
+
+math :: {
+    fn double_it(x: int32) -> int32 {
+        return x * 2;
+    }
+}
+
+fn add(a: int32, b: int32) -> int32 {
+    return a + b;
+}
+
+fn add(a: int32, b: int32, c: int32) -> int32 {
+    return a + b + c;
+}
+
+fn fib(n: int32) -> int32 {
+    if (n <= 1) {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+fn main() -> int32 {
+    println("add2: ", add(10, 20));
+    println("add3: ", add(10, 20, 30));
+    println("fib10: ", fib(10));
+    println("double: ", math::double_it(21));
+    return 0;
+}

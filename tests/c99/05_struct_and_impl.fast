@@ -1,0 +1,37 @@
+import std::fmt;
+
+// EXPECT: make: 42
+// EXPECT: get_x: 7
+// EXPECT: sum: 42
+
+struct Point -> {
+    public -> {
+        int32 x = 0;
+        int32 y = 0;
+    }
+}
+
+impl Point -> {
+    fn make() -> int32 {
+        return 42;
+    }
+    fn get_x() -> int32 {
+        return this.x;
+    }
+    fn sum() -> int32 {
+        return this.x + this.y;
+    }
+}
+
+fn main() -> int32 {
+    int32 m = Point::make();
+    println("make: ", m);
+
+    Point p;
+    p.x = 7;
+    p.y = 35;
+    println("get_x: ", p.get_x());
+    println("sum: ", p.sum());
+
+    return 0;
+}

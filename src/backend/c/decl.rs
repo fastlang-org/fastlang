@@ -8,6 +8,22 @@ fn unsupported(feature: &str) -> String {
     format!("not supported by C99 backend yet: {}", feature)
 }
 
+/// Returns true when the type name is a FastLang primitive type that maps
+/// directly to a C type (no methods needed in C99).
+pub(crate) fn is_primitive_type_name(name: &str) -> bool {
+    matches!(
+        name,
+        "int8" | "int16" | "int32" | "int64" | "int128"
+            | "uint8" | "uint16" | "uint32" | "uint64" | "uint128"
+            | "isize" | "usize"
+            | "float32" | "float64"
+            | "char" | "uchar"
+            | "bool"
+            | "str" | "ustr"
+            | "void"
+    )
+}
+
 impl C99Generator {
     /// Phase A: walks top-level declarations collecting structs, function
     /// signatures, and extern prototypes.
@@ -36,79 +52,104 @@ impl C99Generator {
                 name,
                 public_block,
                 private_block,
+                handle_block,
                 ..
             } => {
                 let mut fields = Vec::new();
                 for b in public_block.iter().chain(private_block.iter()) {
-                    if let Decl::VarDecl {
-                        name: fname,
-                        type_node,
-                        ..
-                    } = b
-                    {
-                        fields.push((fname.clone(), type_node.clone()));
+                    match b {
+                        Decl::VarDecl {
+                            name: fname,
+                            type_node,
+                            ..
+                        } => fields.push((fname.clone(), type_node.clone())),
+                        Decl::ArrayDecl {
+                            name: fname,
+                            type_node,
+                            ..
+                        } => fields.push((fname.clone(), type_node.clone())),
+                        _ => {}
                     }
                 }
                 self.structs.push(StructDef {
                     name: name.clone(),
                     fields,
                 });
+                // Operator-overload (`handle`) methods are instance methods on
+                // the struct, lowered to `Name__handle(Name* this, ...)`.
+                self.collect_methods(name, handle_block)?;
+            }
+            Decl::ClassDecl {
+                name,
+                public_block,
+                private_block,
+                handle_block,
+                ..
+            } => {
+                // Lower `class` as `struct`: collect fields from public/private
+                // blocks and methods from all blocks (public, private, handle).
+                let mut fields = Vec::new();
+                for b in public_block.iter().chain(private_block.iter()) {
+                    match b {
+                        Decl::VarDecl {
+                            name: fname,
+                            type_node,
+                            ..
+                        } => fields.push((fname.clone(), type_node.clone())),
+                        Decl::ArrayDecl {
+                            name: fname,
+                            type_node,
+                            ..
+                        } => fields.push((fname.clone(), type_node.clone())),
+                        _ => {}
+                    }
+                }
+                self.structs.push(StructDef {
+                    name: name.clone(),
+                    fields,
+                });
+                // Collect methods from public/private blocks (inline methods)
+                // and the handle block (operator/handle methods).
+                for b in public_block.iter().chain(private_block.iter()) {
+                    self.collect_methods(name, std::slice::from_ref(b))?;
+                }
+                self.collect_methods(name, handle_block)?;
             }
             Decl::ImplDecl {
                 target,
+                target_generics,
                 methods,
+                handle_block,
+                static_block,
                 ..
             } => {
-                for m in methods {
-                    if let Decl::FnDecl {
-                        name,
-                        params,
-                        return_type,
-                        body,
-                        is_prototype,
-                        ..
-                    } = m
-                    {
-                        if *is_prototype {
-                            continue;
-                        }
-                        let is_instance = self.method_uses_this(body);
-                        let mut sig_params: Vec<(String, BaseType)> = Vec::new();
-                        if is_instance {
-                            let struct_ty = BaseType::Struct {
-                                name: target.clone(),
-                                fields: Box::default(),
-                                methods: Box::default(),
-                                generics: Vec::new(),
-                            };
-                            sig_params.push((
-                                "this".to_string(),
-                                BaseType::RawPointer(Box::new(struct_ty)),
-                            ));
-                        }
-                        for p in params {
-                            sig_params.push((p.name.clone(), p.type_node.clone()));
-                        }
-                        let c_name = self.assign_c_name(name, Some(target));
-                        self.fns.push(FnSig {
-                            c_name,
-                            base_name: name.clone(),
-                            ns: self.ns_prefix.clone(),
-                            ret: return_type.clone(),
-                            params: sig_params,
-                            is_method: true,
-                            impl_target: Some(target.clone()),
-                        });
-                    }
+                // Skip impl blocks for unsupported types (enums, blueprints
+                // with generics), generic impl blocks (not implemented yet,
+                // needs monomorphization), and primitive types (C99 uses C
+                // operators directly).
+                if self.unsupported_types.contains(target)
+                    || !target_generics.is_empty()
+                    || is_primitive_type_name(target)
+                {
+                    return Ok(());
                 }
+                self.collect_methods(target, methods)?;
+                self.collect_methods(target, handle_block)?;
+                self.collect_methods(target, static_block)?;
             }
             Decl::FnDecl {
                 name,
                 params,
                 return_type,
                 is_prototype,
+                generics,
                 ..
             } => {
+                // Skip generic functions; not implemented yet (needs
+                // monomorphization).
+                if !generics.is_empty() {
+                    return Ok(());
+                }
                 if *is_prototype {
                     // Body-less prototypes are declarations only; still register
                     // so calls resolve, but they have no body to emit.
@@ -153,29 +194,93 @@ impl C99Generator {
                 } else {
                     param_strs.join(", ")
                 };
-                self.extern_protos.push(format!("{} {}({});", ret, c_name, param_str));
+                self.extern_protos
+                    .push(format!("{} {}({});", ret, c_name, param_str));
             }
             Decl::ExternBlockDecl { decls, .. } => {
                 for d in decls {
                     self.collect_decl(d)?;
                 }
             }
-            Decl::Import { .. } | Decl::VarDecl { .. } | Decl::DefineDecl { .. } => {}
+            Decl::Import { .. }
+            | Decl::VarDecl { .. }
+            | Decl::DefineDecl { .. }
+            | Decl::CompileDecl { .. }
+            | Decl::MacroDecl { .. } => {}
             Decl::MachineDecl { .. } => return Err(unsupported("machine")),
-            Decl::ClassDecl { .. } => return Err(unsupported("class")),
-            Decl::BlueprintDecl { .. } => return Err(unsupported("blueprint")),
-            Decl::MacroDecl { .. } => return Err(unsupported("macro")),
-            Decl::CompileDecl { .. } => return Err(unsupported("@compile")),
-            Decl::EnumDecl { .. } => return Err(unsupported("enum")),
-            Decl::LabelDecl { .. } => return Err(unsupported("label")),
-            Decl::FnAliasDecl { .. } => return Err(unsupported("fn alias")),
-            Decl::BlockDecl { .. } => return Err(unsupported("block declaration")),
-            Decl::ObjectDecl { .. } => return Err(unsupported("object declaration")),
-            Decl::DestructureDecl { .. } => return Err(unsupported("destructuring")),
-            Decl::ObjectDestructureDecl { .. } => {
-                return Err(unsupported("object destructuring"))
+            // Blueprint declarations are skipped during collection; if a
+            // blueprint type is actually used in generated code, `c_type`
+            // will emit a clean error. This allows unused blueprint
+            // declarations (e.g. std prelude types) to be ignored.
+            Decl::BlueprintDecl { name, generics, .. } => {
+                // Track blueprints with generics as unsupported; non-generic
+                // blueprints without share/type fields lower to plain structs.
+                if !generics.is_empty() {
+                    self.unsupported_types.insert(name.clone());
+                }
             }
-            Decl::ArrayDecl { .. } => return Err(unsupported("array declaration")),
+            // Enum declarations are skipped during collection; if an enum
+            // type is actually used in generated code, `c_type` will emit a
+            // clean error. This allows unused enum declarations (e.g. std
+            // prelude types) to be ignored.
+            Decl::EnumDecl { name, .. } => {
+                self.unsupported_types.insert(name.clone());
+            }
+            // All other declaration kinds are compile-time constructs or
+            // outside the C99 subset; emit a clean error.
+            _ => {
+                return Err(unsupported(&format!("declaration {:?}", decl)));
+            }
+        }
+        Ok(())
+    }
+
+    /// Collects method signatures (`impl` methods and struct `handle` operator
+    /// methods) as `Target__method` functions, prepending a `this` pointer for
+    /// instance methods.
+    fn collect_methods(&mut self, target: &str, methods: &[Decl]) -> Result<(), String> {
+        for m in methods {
+            if let Decl::FnDecl {
+                name,
+                params,
+                return_type,
+                body,
+                is_prototype,
+                generics,
+                ..
+            } = m
+            {
+                if *is_prototype || !generics.is_empty() {
+                    continue;
+                }
+                let is_instance = self.method_uses_this(body);
+                let mut sig_params: Vec<(String, BaseType)> = Vec::new();
+                if is_instance {
+                    let struct_ty = BaseType::Struct {
+                        name: target.to_string(),
+                        fields: Box::default(),
+                        methods: Box::default(),
+                        generics: Vec::new(),
+                    };
+                    sig_params.push((
+                        "this".to_string(),
+                        BaseType::RawPointer(Box::new(struct_ty)),
+                    ));
+                }
+                for p in params {
+                    sig_params.push((p.name.clone(), p.type_node.clone()));
+                }
+                let c_name = self.assign_c_name(name, Some(target));
+                self.fns.push(FnSig {
+                    c_name,
+                    base_name: name.clone(),
+                    ns: self.ns_prefix.clone(),
+                    ret: return_type.clone(),
+                    params: sig_params,
+                    is_method: true,
+                    impl_target: Some(target.to_string()),
+                });
+            }
         }
         Ok(())
     }
@@ -186,15 +291,19 @@ impl C99Generator {
             Some(t) => format!("{}__{}", t, name),
             None => format!("{}{}", self.ns_prefix, name),
         };
+        // Avoid collisions with C keywords and common C library functions
+        // (e.g. `sizeof`, `rand`, `malloc`) by prefixing with `__fast_`.
+        let base = if is_c_fn_conflict(&base) {
+            format!("__fast_{}", base)
+        } else {
+            base
+        };
         // Count existing fns with the same base c_name stem.
         let stem = base.clone();
         let count = self
             .fns
             .iter()
-            .filter(|f| {
-                f.c_name == stem
-                    || f.c_name.starts_with(&format!("{}__", stem))
-            })
+            .filter(|f| f.c_name == stem || f.c_name.starts_with(&format!("{}__", stem)))
             .count();
         if count == 0 {
             base
@@ -202,4 +311,25 @@ impl C99Generator {
             format!("{}__{}", base, count)
         }
     }
+}
+
+/// Returns true when a function name collides with a C keyword or common C
+/// library function, requiring a `__fast_` prefix to avoid linker/compile
+/// conflicts.
+fn is_c_fn_conflict(name: &str) -> bool {
+    // Strip any namespace/method prefix to check the base identifier.
+    let base = name.rsplit("__").next().unwrap_or(name);
+    matches!(
+        base,
+        // C keywords that are also valid function-like identifiers in FastLang
+        "sizeof" | "typeof" | "alignof" | "offsetof" | "static_assert"
+            // Common C library functions
+            | "malloc" | "calloc" | "realloc" | "free" | "rand" | "srand"
+            | "printf" | "fprintf" | "sprintf" | "snprintf" | "scanf"
+            | "memcpy" | "memmove" | "memset" | "memcmp" | "strlen" | "strcpy"
+            | "strcmp" | "strncmp" | "strcat" | "strstr" | "strchr"
+            | "exit" | "abort" | "atexit"
+            | "open" | "close" | "read" | "write" | "lseek"
+            | "time" | "clock" | "sleep" | "usleep"
+    )
 }

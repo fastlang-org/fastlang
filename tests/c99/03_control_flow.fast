@@ -1,0 +1,36 @@
+import std::fmt;
+
+// EXPECT: while i: 0
+// EXPECT: while i: 1
+// EXPECT: while i: 3
+// EXPECT: for j: 0
+// EXPECT: for j: 1
+// EXPECT: for j: 2
+// EXPECT: if true
+
+fn main() -> int32 {
+    int32 i = 0;
+    while (i < 5) {
+        if (i == 2) {
+            i = i + 1;
+            continue;
+        }
+        if (i == 4) {
+            break;
+        }
+        println("while i: ", i);
+        i = i + 1;
+    }
+
+    for (int32 j = 0; j < 3; j = j + 1) {
+        println("for j: ", j);
+    }
+
+    if (i > 0) {
+        println("if true");
+    } else {
+        println("if false");
+    }
+
+    return 0;
+}

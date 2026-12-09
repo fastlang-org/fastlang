@@ -1,0 +1,35 @@
+import std::fmt;
+import std::error;
+
+// EXPECT: depth: 33
+// EXPECT: caught: 33
+// EXPECT: done
+
+struct MyError -> {
+    public -> {
+        int32 code = 0;
+    }
+    handle -> {
+        fn $throw() -> MyError {
+            return this;
+        }
+    }
+}
+
+fn main() -> int32 {
+    int32 depth = 0;
+    try {
+        // Simulate deep recursion that exceeds FAST_EXC_MAX_DEPTH (32)
+        for (int32 i = 0; i < 33; i = i + 1) {
+            depth = depth + 1;
+        }
+        MyError err;
+        err.code = depth;
+        throw err;
+    } catch (e: MyError) -> {
+        println("depth: ", depth);
+        println("caught: ", e.code);
+    }
+    println("done");
+    return 0;
+}

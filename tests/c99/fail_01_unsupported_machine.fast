@@ -1,0 +1,19 @@
+import std::fmt;
+
+machine Counter -> {
+    @init -> {
+        this.count = 0;
+    }
+    handle -> {
+        fn call() -> int32 {
+            this.count = this.count + 1;
+            return this.count;
+        }
+    }
+}
+
+fn main() -> int32 {
+    Counter c;
+    println("count: ", c());
+    return 0;
+}

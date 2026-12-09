@@ -58,14 +58,8 @@ impl Parser {
                     }
                 };
                 step = step_val;
-                self.consume(
-                    TokenKind::RBracket,
-                    "Expected ']' after '[+N]' in enum",
-                )?;
-                self.consume(
-                    TokenKind::SemiColon,
-                    "Expected ';' after '[+N]' in enum",
-                )?;
+                self.consume(TokenKind::RBracket, "Expected ']' after '[+N]' in enum")?;
+                self.consume(TokenKind::SemiColon, "Expected ';' after '[+N]' in enum")?;
                 continue;
             }
 

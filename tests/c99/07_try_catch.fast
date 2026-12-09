@@ -1,0 +1,42 @@
+import std::fmt;
+
+// EXPECT: result: 10
+// EXPECT: caught code: -1
+
+struct MyError -> {
+    public -> {
+        int32 code = 0;
+    }
+    handle -> {
+        fn $throw() -> MyError {
+            return this;
+        }
+    }
+}
+
+fn might_fail(x: int32) -> int32 {
+    if (x < 0) {
+        MyError err;
+        err.code = -1;
+        throw err;
+    }
+    return x * 2;
+}
+
+fn main() -> int32 {
+    try {
+        int32 r = might_fail(5);
+        println("result: ", r);
+    } catch (e: MyError) -> {
+        println("caught code: ", e.code);
+    }
+
+    try {
+        int32 r = might_fail(-3);
+        println("result: ", r);
+    } catch (e: MyError) -> {
+        println("caught code: ", e.code);
+    }
+
+    return 0;
+}

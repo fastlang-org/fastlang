@@ -1,0 +1,20 @@
+import std::fmt;
+
+// EXPECT: int: 42
+// EXPECT: float: 3.14
+// EXPECT: bool: true
+// EXPECT: char: A
+// EXPECT: multi: hello 42 3.14
+
+fn main() -> int32 {
+    int32 i = 42;
+    float64 f = 3.14;
+    bool b = true;
+    char c = 'A';
+    println("int: ", i);
+    println("float: ", f);
+    println("bool: ", b);
+    println("char: ", c);
+    println("multi: ", "hello", " ", 42, " ", 3.14);
+    return 0;
+}

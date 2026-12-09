@@ -1,0 +1,36 @@
+import std::fmt;
+
+// EXPECT: sum: 13
+// EXPECT: diff: 7
+// EXPECT: prod: 30
+// EXPECT: quot: 3
+// EXPECT: rem: 1
+// EXPECT: fdiv: 0.625
+// EXPECT: big: 5000000000
+// EXPECT: cast: 7
+// EXPECT: flag: true
+
+fn main() -> int32 {
+    int32 a = 10;
+    int32 b = 3;
+    println("sum: ", a + b);
+    println("diff: ", a - b);
+    println("prod: ", a * b);
+    println("quot: ", a / b);
+    println("rem: ", a % b);
+
+    float64 f = 2.5;
+    float64 g = 4.0;
+    println("fdiv: ", f / g);
+
+    int64 big = 5000000000;
+    println("big: ", big);
+
+    int32 c = 7.9 as int32;
+    println("cast: ", c);
+
+    bool flag = true;
+    println("flag: ", flag);
+
+    return 0;
+}

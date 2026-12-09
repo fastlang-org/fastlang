@@ -3,6 +3,7 @@
 use crate::backend::c::generator::C99Generator;
 use crate::backend::c::types;
 use crate::frontend::parser::ast::*;
+use crate::middle_end::semantic::handle_resolver::op_to_handle;
 
 impl C99Generator {
     /// Emits an expression as a C expression string.
@@ -13,17 +14,25 @@ impl C99Generator {
             Expr::LiteralFloat(f) => Ok(format_float(*f)),
             Expr::LiteralString(s) => Ok(format!("\"{}\"", escape_c_string(s))),
             Expr::LiteralUString(s) => Ok(format!("\"{}\"", escape_c_string(s))),
-            Expr::LiteralBool(b) => Ok(if *b { "true".to_string() } else { "false".to_string() }),
+            Expr::LiteralBool(b) => Ok(if *b {
+                "true".to_string()
+            } else {
+                "false".to_string()
+            }),
             Expr::LiteralChar(c) => Ok(format!("'{}'", escape_char(*c))),
             Expr::LiteralUChar(c) => Ok(format!("'{}'", *c as u8 as char)),
             Expr::LiteralVoid => Ok("((void)0)".to_string()),
             Expr::LiteralUndefined => Ok("((void*)0)".to_string()),
             Expr::Identifier(name) => Ok(name.clone()),
             Expr::This => Ok("this".to_string()),
-            Expr::Super => Err(unsupported("super")),
-            Expr::Global => Err(unsupported("global")),
+            Expr::Super => Err(self.unsupported_with_context("super")),
+            Expr::Global => Err(self.unsupported_with_context("global")),
 
             Expr::UnaryOp { operator, operand } => {
+                // Struct operator overloading: `!x` / `-x` on structs.
+                if let Some(lowered) = self.try_struct_unary_op(operator, operand)? {
+                    return Ok(lowered);
+                }
                 let inner = self.visit_expr(operand)?;
                 Ok(match operator.as_str() {
                     "-" => format!("(-{})", inner),
@@ -31,7 +40,12 @@ impl C99Generator {
                     "~" => format!("(~{})", inner),
                     "*" => format!("(*{})", inner),
                     "&" => format!("(&{})", inner),
-                    _ => return Err(unsupported(&format!("unary operator `{}`", operator))),
+                    _ => {
+                        return Err(self.unsupported_with_context(&format!(
+                            "unary operator `{}`",
+                            operator
+                        )));
+                    }
                 })
             }
 
@@ -40,6 +54,10 @@ impl C99Generator {
                 operator,
                 right,
             } => {
+                // Struct operator overloading: lower to a mangled handle call.
+                if let Some(lowered) = self.try_struct_binary_op(left, operator, right)? {
+                    return Ok(lowered);
+                }
                 let l = self.visit_expr(left)?;
                 let r = self.visit_expr(right)?;
                 let op = match operator.as_str() {
@@ -61,7 +79,12 @@ impl C99Generator {
                     "^" => "^",
                     "<<" => "<<",
                     ">>" => ">>",
-                    _ => return Err(unsupported(&format!("binary operator `{}`", operator))),
+                    _ => {
+                        return Err(self.unsupported_with_context(&format!(
+                            "binary operator `{}`",
+                            operator
+                        )));
+                    }
                 };
                 Ok(format!("({} {} {})", l, op, r))
             }
@@ -75,11 +98,7 @@ impl C99Generator {
                 Ok(format!("({})({})", ct, e))
             }
 
-            Expr::Call {
-                callee,
-                args,
-                ..
-            } => self.visit_call(callee, args),
+            Expr::Call { callee, args, .. } => self.visit_call(callee, args),
 
             Expr::PropertyAccess { object, property } => {
                 // `this.field` -> `this->field`; `obj.field` -> `obj.field`.
@@ -91,7 +110,10 @@ impl C99Generator {
                 }
             }
 
-            Expr::NamespaceAccess { namespace, property } => {
+            Expr::NamespaceAccess {
+                namespace,
+                property,
+            } => {
                 // `ns::name` -> `ns__name`
                 let prop = self.visit_expr(property)?;
                 Ok(format!("{}__{}", namespace, prop))
@@ -99,7 +121,7 @@ impl C99Generator {
 
             Expr::IndexAccess { object, indices } => {
                 if indices.len() != 1 {
-                    return Err(unsupported("multi-dimensional index access"));
+                    return Err(self.unsupported_with_context("multi-dimensional index access"));
                 }
                 let obj = self.visit_expr(object)?;
                 let idx = self.visit_expr(&indices[0])?;
@@ -111,7 +133,10 @@ impl C99Generator {
                 match operator.as_str() {
                     "++" => Ok(format!("(++{})", e)),
                     "--" => Ok(format!("(--{})", e)),
-                    _ => Err(unsupported(&format!("prefix operator `{}`", operator))),
+                    _ => Err(self.unsupported_with_context(&format!(
+                        "prefix operator `{}`",
+                        operator
+                    ))),
                 }
             }
 
@@ -120,8 +145,22 @@ impl C99Generator {
                 match operator.as_str() {
                     "++" => Ok(format!("({}++)", e)),
                     "--" => Ok(format!("({}--)", e)),
-                    _ => Err(unsupported(&format!("postfix operator `{}`", operator))),
+                    _ => Err(self.unsupported_with_context(&format!(
+                        "postfix operator `{}`",
+                        operator
+                    ))),
                 }
+            }
+
+            Expr::IfExpr {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                let cond = self.visit_expr(condition)?;
+                let then_c = self.visit_expr(then_branch)?;
+                let else_c = self.visit_expr(else_branch)?;
+                Ok(format!("({} ? {} : {})", cond, then_c, else_c))
             }
 
             Expr::Instantiate { target, args } => {
@@ -136,12 +175,21 @@ impl C99Generator {
                 Ok(format!("({} ){{0}}", ct))
             }
 
-            _ => Err(unsupported(&format!("expression {:?}", expr))),
+            _ => Err(self.unsupported_with_context(&format!("expression {:?}", expr))),
         }
     }
 
     /// Handles function/method calls, including println/print lowering.
     fn visit_call(&mut self, callee: &Expr, args: &[Expr]) -> Result<String, String> {
+        // Compile-time guard: @compile intrinsics must not reach the backend.
+        if let Expr::NamespaceAccess { namespace, .. } = callee
+            && namespace == "@compile"
+        {
+            return Err(format!(
+                "compile-time function reached the C backend: @compile::{}",
+                call_name(callee).unwrap_or_else(|| "unknown".to_string())
+            ));
+        }
         // println / print interception.
         if let Some(fname) = call_name(callee) {
             if fname == "println" || fname.ends_with("::println") || fname.ends_with("__println") {
@@ -161,8 +209,14 @@ impl C99Generator {
                 .and_then(|t| t.blueprint_name().map(|s| s.to_string()))
                 .unwrap_or_default();
             let method_c = format!("{}__{}", type_name, property);
-            // Instance method: pass &obj as `this`.
-            let mut arg_codes = vec![format!("&{}", obj_code)];
+            // Instance method: pass the object as `this`. `this` is already
+            // a pointer (`Type* this`), so don't take its address again.
+            let this_arg = if matches!(**object, Expr::This) {
+                obj_code.clone()
+            } else {
+                format!("&{}", obj_code)
+            };
+            let mut arg_codes = vec![this_arg];
             for a in args {
                 arg_codes.push(self.visit_expr(a)?);
             }
@@ -170,18 +224,17 @@ impl C99Generator {
         }
 
         // Namespace / associated call: `Type::method(args)` or `ns::fn(args)`.
-        if let Expr::NamespaceAccess { namespace, property } = callee {
+        if let Expr::NamespaceAccess {
+            namespace,
+            property,
+        } = callee
+        {
             let prop = self.visit_expr(property)?;
             let mut arg_codes = Vec::new();
             for a in args {
                 arg_codes.push(self.visit_expr(a)?);
             }
-            return Ok(format!(
-                "{}__{}({})",
-                namespace,
-                prop,
-                arg_codes.join(", ")
-            ));
+            return Ok(format!("{}__{}({})", namespace, prop, arg_codes.join(", ")));
         }
 
         // Regular function call (with overload resolution by arity).
@@ -209,16 +262,17 @@ impl C99Generator {
     }
 
     /// Finds the function signature matching a call by name and argument count.
-    pub(crate) fn resolve_fn_sig(&self, name: &str, arg_count: usize) -> Option<&crate::backend::c::generator::FnSig> {
+    pub(crate) fn resolve_fn_sig(
+        &self,
+        name: &str,
+        arg_count: usize,
+    ) -> Option<&crate::backend::c::generator::FnSig> {
         let ns = self.ns_prefix.clone();
         let candidates: Vec<&crate::backend::c::generator::FnSig> = self
             .fns
             .iter()
             .filter(|f| {
-                f.base_name == name
-                    && f.ns == ns
-                    && f.impl_target.is_none()
-                    && !f.is_method
+                f.base_name == name && f.ns == ns && f.impl_target.is_none() && !f.is_method
             })
             .collect();
         if candidates.is_empty() {
@@ -256,11 +310,7 @@ impl C99Generator {
         if args.is_empty() {
             return Ok(format!("printf(\"{}\")", c_fmt));
         }
-        Ok(format!(
-            "printf(\"{}\", {})",
-            c_fmt,
-            arg_codes.join(", ")
-        ))
+        Ok(format!("printf(\"{}\", {})", c_fmt, arg_codes.join(", ")))
     }
 
     /// Renders an expression as a printf argument with a matching format
@@ -304,7 +354,10 @@ impl C99Generator {
                 PrintfCat::Signed
             }
             Expr::BinaryOp {
-                operator, left, right, ..
+                operator,
+                left,
+                right,
+                ..
             } => match operator.as_str() {
                 "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||" => PrintfCat::Bool,
                 _ => {
@@ -331,11 +384,109 @@ impl C99Generator {
     }
 
     /// Best-effort type of an expression (for method call lowering).
-    fn expr_type(&self, expr: &Expr) -> Option<BaseType> {
+    pub(crate) fn expr_type(&self, expr: &Expr) -> Option<BaseType> {
         match expr {
+            Expr::LiteralInt(_) => Some(BaseType::Int(Size::S32)),
+            Expr::LiteralUInt(_) => Some(BaseType::UInt(Size::S32)),
+            Expr::LiteralFloat(_) => Some(BaseType::Float(Size::S64)),
+            Expr::LiteralString(_) | Expr::LiteralUString(_) => Some(BaseType::Str),
+            Expr::LiteralBool(_) => Some(BaseType::Bool),
+            Expr::LiteralChar(_) => Some(BaseType::Char),
+            Expr::LiteralUChar(_) => Some(BaseType::UChar),
             Expr::Identifier(name) => self.var_types.get(name).cloned(),
+            Expr::This => self.impl_target.as_ref().map(|t| BaseType::Struct {
+                name: t.clone(),
+                fields: Box::default(),
+                methods: Box::default(),
+                generics: Vec::new(),
+            }),
+            Expr::UnaryOp { operator, operand } => {
+                if operator == "!" {
+                    Some(BaseType::Bool)
+                } else {
+                    self.expr_type(operand)
+                }
+            }
+            Expr::Call { callee, args, .. } => {
+                if let Some(name) = call_name(callee) {
+                    let base = name.rsplit("::").next().unwrap_or(name.as_str());
+                    if let Some(sig) = self.resolve_fn_sig(base, args.len()) {
+                        return Some(sig.ret.clone());
+                    }
+                }
+                None
+            }
             _ => None,
         }
+    }
+
+    /// Lowers a binary operator on a struct operand to a mangled handle call
+    /// `Struct__handle(&left, right)`. Returns `None` when the left operand is
+    /// not a struct with a matching handle method.
+    fn try_struct_binary_op(
+        &mut self,
+        left: &Expr,
+        operator: &str,
+        right: &Expr,
+    ) -> Result<Option<String>, String> {
+        let handle = op_to_handle(operator);
+        if matches!(handle, HandleMethods::NotFound) {
+            return Ok(None);
+        }
+        let handle_name = handle.as_str();
+        let Some(struct_name) = self.struct_name_of(left) else {
+            return Ok(None);
+        };
+        let Some(c_name) = self.find_handle_c_name(&struct_name, handle_name) else {
+            return Ok(None);
+        };
+        let l = self.visit_expr(left)?;
+        let r = self.visit_expr(right)?;
+        Ok(Some(format!("{}(&{}, {})", c_name, l, r)))
+    }
+
+    /// Lowers a unary operator on a struct operand to a mangled handle call
+    /// `Struct__handle(&operand)`. Returns `None` when not applicable.
+    fn try_struct_unary_op(
+        &mut self,
+        operator: &str,
+        operand: &Expr,
+    ) -> Result<Option<String>, String> {
+        let handle_name = match operator {
+            "!" => "not",
+            "-" => "negate",
+            _ => return Ok(None),
+        };
+        let Some(struct_name) = self.struct_name_of(operand) else {
+            return Ok(None);
+        };
+        let Some(c_name) = self.find_handle_c_name(&struct_name, handle_name) else {
+            return Ok(None);
+        };
+        let o = self.visit_expr(operand)?;
+        Ok(Some(format!("{}(&{})", c_name, o)))
+    }
+
+    /// Returns the struct/blueprint name of an expression's type, if any.
+    pub(crate) fn struct_name_of(&self, expr: &Expr) -> Option<String> {
+        self.expr_type(expr)
+            .and_then(|t| t.blueprint_name().map(|s| s.to_string()))
+    }
+
+    /// Finds the mangled C name of an instance handle method on a struct.
+    pub(crate) fn find_handle_c_name(
+        &self,
+        struct_name: &str,
+        handle_name: &str,
+    ) -> Option<String> {
+        self.fns
+            .iter()
+            .find(|f| {
+                f.impl_target.as_deref() == Some(struct_name)
+                    && f.base_name == handle_name
+                    && f.params.first().map(|p| p.0.as_str()) == Some("this")
+            })
+            .map(|f| f.c_name.clone())
     }
 }
 
@@ -371,7 +522,10 @@ fn base_type_printf_cat(bt: &BaseType) -> PrintfCat {
 fn call_name(callee: &Expr) -> Option<String> {
     match callee {
         Expr::Identifier(n) => Some(n.clone()),
-        Expr::NamespaceAccess { namespace, property } => {
+        Expr::NamespaceAccess {
+            namespace,
+            property,
+        } => {
             if let Expr::Identifier(p) = property.as_ref() {
                 Some(format!("{}::{}", namespace, p))
             } else {
@@ -386,7 +540,10 @@ fn call_name(callee: &Expr) -> Option<String> {
 fn expr_name(expr: &Expr) -> String {
     match expr {
         Expr::Identifier(n) => n.clone(),
-        Expr::NamespaceAccess { namespace, property } => {
+        Expr::NamespaceAccess {
+            namespace,
+            property,
+        } => {
             if let Expr::Identifier(p) = property.as_ref() {
                 format!("{}__{}", namespace, p)
             } else {
@@ -429,8 +586,4 @@ fn escape_char(c: char) -> String {
         '\r' => "\\r".to_string(),
         _ => c.to_string(),
     }
-}
-
-fn unsupported(feature: &str) -> String {
-    format!("not supported by C99 backend yet: {}", feature)
 }

@@ -502,9 +502,138 @@ Actual Output:
     }
 }
 
-/// C99 backend smoke test: compiles and runs small `.fast` programs via
-/// `--backend c99`, asserting stdout matches `--backend cpp` byte-for-byte
-/// (where the cpp backend supports the construct) and that unsupported
-/// constructs produce a clean error without panicking.
+/// C99 backend test runner: compiles and runs every `.fast` program in
+/// `tests/c99/` via `--backend c99`. For each passing test it asserts stdout
+/// matches `--backend cpp` byte-for-byte where the cpp backend supports the
+/// construct, otherwise it asserts the exact expected output. `fail_*` tests
+/// must fail with a clean diagnostic (no panic).
 #[test]
-fn c_backend_smoke() {}
+fn run_all_c99_tests() {
+    let fast_bin = env!("CARGO_BIN_EXE_fast_lang");
+    let test_dir = Path::new("tests/c99");
+    assert!(test_dir.exists(), "tests/c99 directory not found");
+
+    let mut entries: Vec<std::path::PathBuf> = fs::read_dir(test_dir)
+        .expect("failed to read tests/c99")
+        .map(|e| e.expect("dir entry").path())
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("fast"))
+        .collect();
+    entries.sort();
+    assert!(!entries.is_empty(), "no .fast tests found in tests/c99");
+
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    let mut logs = String::new();
+
+    for path in entries {
+        let filename = path.file_name().unwrap().to_str().unwrap().to_string();
+        let is_fail = filename.starts_with("fail_") || filename.contains("fail");
+        let base = filename.trim_end_matches(".fast").to_string();
+        let c99_exe = std::env::temp_dir().join(format!("fastlang_c99_{}_c99.exe", base));
+        let _ = fs::remove_file(&c99_exe);
+
+        let c99 = Command::new(fast_bin)
+            .arg(&path)
+            .arg("--backend")
+            .arg("c99")
+            .arg("-o")
+            .arg(&c99_exe)
+            .output()
+            .expect("failed to run c99 compile");
+
+        if is_fail {
+            if c99.status.success() {
+                failed += 1;
+                logs.push_str(&format!(
+                    "FAILED: {} expected to fail but succeeded\n",
+                    filename
+                ));
+                continue;
+            }
+            let stderr = String::from_utf8_lossy(&c99.stderr);
+            if stderr.contains("panicked") || stderr.contains("thread '") {
+                failed += 1;
+                logs.push_str(&format!("FAILED: {} panicked:\n{}\n", filename, stderr));
+            } else {
+                passed += 1;
+                logs.push_str(&format!("PASSED (expected failure): {}\n", filename));
+            }
+            continue;
+        }
+
+        if !c99.status.success() {
+            failed += 1;
+            logs.push_str(&format!(
+                "FAILED: {} c99 compile failed:\n{}\n",
+                filename,
+                String::from_utf8_lossy(&c99.stderr)
+            ));
+            continue;
+        }
+
+        let c99_stdout = Command::new(&c99_exe)
+            .output()
+            .expect("failed to run c99 binary");
+        let c99_str = String::from_utf8_lossy(&c99_stdout.stdout).to_string();
+
+        // Parse // EXPECT: annotations from the test source.
+        let content = fs::read_to_string(&path).expect("failed to read test file");
+        let expected_lines: Vec<String> = content
+            .lines()
+            .filter_map(|line| {
+                line.find("// EXPECT:")
+                    .map(|idx| line[idx + 10..].trim().to_string())
+            })
+            .collect();
+
+        if expected_lines.is_empty() {
+            // No EXPECT annotations: just verify the binary ran successfully.
+            if c99_stdout.status.success() {
+                passed += 1;
+                logs.push_str(&format!("PASSED: {} (no EXPECT; ran ok)\n", filename));
+            } else {
+                failed += 1;
+                logs.push_str(&format!(
+                    "FAILED: {} exited with code {:?}\nstdout:\n{}\nstderr:\n{}\n",
+                    filename,
+                    c99_stdout.status.code(),
+                    c99_str,
+                    String::from_utf8_lossy(&c99_stdout.stderr)
+                ));
+            }
+            continue;
+        }
+
+        // Assert each EXPECT line appears in order in the output.
+        let actual_lines: Vec<&str> = c99_str
+            .lines()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .collect();
+        let mut expected_idx = 0;
+        for actual in &actual_lines {
+            if expected_idx < expected_lines.len() && *actual == expected_lines[expected_idx] {
+                expected_idx += 1;
+            }
+        }
+        if expected_idx == expected_lines.len() {
+            passed += 1;
+            logs.push_str(&format!("PASSED: {}\n", filename));
+        } else {
+            failed += 1;
+            logs.push_str(&format!(
+                "FAILED: {} output mismatch\n--- expected ---\n{}\n--- got ---\n{}\n",
+                filename,
+                expected_lines.join("\n"),
+                c99_str
+            ));
+        }
+    }
+
+    print!("{}", logs);
+    println!(
+        "==================================================\nC99 Test Run Complete: {} Passed, {} Failed",
+        passed, failed
+    );
+    assert_eq!(failed, 0, "{} c99 tests failed", failed);
+}

@@ -3687,3 +3687,7 @@ enum Vocab : str {
     () = Noun(str),
 }
 //also `set io;` :
+
+macro _self_replace_ &[^][&[.][feild : ident] | {bd : block}] -> {
+   if(feild.)
+} 

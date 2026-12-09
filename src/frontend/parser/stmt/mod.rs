@@ -22,10 +22,8 @@ impl Parser {
         if let TokenKind::Identifier(n) = &self.peek().kind {
             if n == "set" {
                 let next = self.tokens.get(self.current + 1).map(|t| &t.kind);
-                let looks_like_old_set = matches!(
-                    next,
-                    Some(TokenKind::Identifier(_)) | Some(TokenKind::Dot)
-                );
+                let looks_like_old_set =
+                    matches!(next, Some(TokenKind::Identifier(_)) | Some(TokenKind::Dot));
                 if looks_like_old_set {
                     return Err(
                         "the 'set' keyword has been removed; use plain assignment 'x = y;' for reassignment, 'fn name(...) -> ret;' for declarations, or '[+N];' for enum steps"

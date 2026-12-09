@@ -1,0 +1,69 @@
+import std::fmt;
+
+// EXPECT: add: 4,6
+// EXPECT: sub: 2,2
+// EXPECT: mul: 10,20
+// EXPECT: eq: false
+// EXPECT: ne: true
+// EXPECT: eq_same: true
+
+struct Vec2 -> {
+    public -> {
+        int32 x = 0;
+        int32 y = 0;
+    }
+    handle -> {
+        fn add(other: Vec2) -> Vec2 {
+            Vec2 r;
+            r.x = this.x + other.x;
+            r.y = this.y + other.y;
+            return r;
+        }
+        fn sub(other: Vec2) -> Vec2 {
+            Vec2 r;
+            r.x = this.x - other.x;
+            r.y = this.y - other.y;
+            return r;
+        }
+        fn mul(s: int32) -> Vec2 {
+            Vec2 r;
+            r.x = this.x * s;
+            r.y = this.y * s;
+            return r;
+        }
+        fn partial_equal(other: Vec2) -> bool {
+            return (this.x == other.x) && (this.y == other.y);
+        }
+        fn not_equal(other: Vec2) -> bool {
+            return (this.x != other.x) || (this.y != other.y);
+        }
+    }
+}
+
+fn main() -> int32 {
+    Vec2 a;
+    a.x = 1;
+    a.y = 2;
+    Vec2 b;
+    b.x = 3;
+    b.y = 4;
+
+    Vec2 c = a + b;
+    println("add: ", c.x, ",", c.y);
+
+    Vec2 d = b - a;
+    println("sub: ", d.x, ",", d.y);
+
+    Vec2 e = a * 10;
+    println("mul: ", e.x, ",", e.y);
+
+    println("eq: ", a == b);
+    println("ne: ", a != b);
+
+    Vec2 same;
+    same.x = 1;
+    same.y = 2;
+    println("eq_same: ", a == same);
+
+    return 0;
+}

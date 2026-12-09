@@ -1,0 +1,12 @@
+import std::fmt;
+
+// This test verifies that @compile intrinsics produce a clean error
+// when they reach the C99 backend (they should be resolved at compile time).
+
+fn main() -> int32 {
+    // @compile::backend() should be resolved at compile time, not reach backend.
+    // If it does reach the backend, we get a clean error.
+    auto backend = @compile::backend();
+    println("backend: ", backend);
+    return 0;
+}

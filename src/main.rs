@@ -1491,14 +1491,53 @@ fn main() {
         if debug {
             println!("\n=== Code Generation (C99) ===");
         }
-        // Only user modules: the std prelude uses features outside the C99 MVP.
-        let c99_modules: Vec<&crate::loader::LoadedModule> = program
+        // Use the same reachability-pruned program as the C++ backend.
+        // Main AST is pruned for non-module projects; module ASTs are pruned
+        // with is_main_file=false (keeps all methods of reachable types).
+        let pruned_main_ast = if is_module_project {
+            program.main_ast.clone()
+        } else {
+            prune_ast_for_reachability(
+                &program.main_ast,
+                &reachable_symbols,
+                &combined_fn_overloads,
+                true,
+            )
+        };
+        let pruned_modules: Vec<crate::loader::LoadedModule> = program
             .modules
             .iter()
-            .filter(|m| !m.name.starts_with("std") && m.name != "std")
+            .map(|m| {
+                // Filter @compile:: functions (same as C++ backend).
+                let filtered_ast: Vec<Stmt> = m
+                    .ast
+                    .iter()
+                    .filter_map(|stmt| match stmt {
+                        Stmt::Declaration(Decl::FnDecl { name, .. })
+                            if name.starts_with("@compile::") =>
+                        {
+                            None
+                        }
+                        _ => Some(stmt.clone()),
+                    })
+                    .collect();
+                // Prune module AST with is_main_file=false.
+                let pruned_ast = prune_ast_for_reachability(
+                    &filtered_ast,
+                    &reachable_symbols,
+                    &combined_fn_overloads,
+                    false,
+                );
+                crate::loader::LoadedModule {
+                    name: m.name.clone(),
+                    path: m.path.clone(),
+                    ast: pruned_ast,
+                }
+            })
             .collect();
+        let c99_modules: Vec<&crate::loader::LoadedModule> = pruned_modules.iter().collect();
         let mut cgen = crate::backend::c::generator::C99Generator::new();
-        let c_source = match cgen.generate(&c99_modules, &program.main_ast) {
+        let c_source = match cgen.generate(&c99_modules, &pruned_main_ast) {
             Ok(src) => src,
             Err(e) => {
                 eprintln!("error: {}", e);
@@ -1523,17 +1562,14 @@ fn main() {
                 .output()
                 .map(|o| o.status.success())
                 .unwrap_or(false);
-            if gcc_ok {
-                "gcc"
-            } else {
-                "clang"
-            }
+            if gcc_ok { "gcc" } else { "clang" }
         };
         let mut cc = std::process::Command::new(compiler);
         cc.arg("-std=c99")
             .arg("-Wall")
             .arg("-Wextra")
             .arg("-Werror")
+            .arg(format!("-I{}", build_dir.display()))
             .arg(&c_path)
             .arg("-o")
             .arg(&exe_path);

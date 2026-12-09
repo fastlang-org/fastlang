@@ -28,13 +28,30 @@ pub fn c_type(bt: &BaseType) -> Result<String, String> {
         BaseType::Void => Ok("void".to_string()),
         BaseType::RawPointer(inner) => Ok(format!("{}*", c_type(inner)?)),
         BaseType::Address(inner) => Ok(format!("{}*", c_type(inner)?)),
+        // Dynamic arrays lower to pointers to the element type in C99.
+        BaseType::Array { base_type, .. } => Ok(format!("{}*", c_type(base_type)?)),
         BaseType::Struct { name, .. }
-        | BaseType::Blueprint { name, .. }
         | BaseType::Class { name, .. }
-        | BaseType::Block { name, .. }
-        | BaseType::Enum { name, .. } => Ok(name.clone()),
+        | BaseType::Block { name, .. } => Ok(name.clone()),
+        // Blueprints that refer to user-defined types (structs/classes) map
+        // to their name; generic parameters and unresolved blueprints are
+        // not implemented yet (needs monomorphization).
+        BaseType::Blueprint { name, .. } => {
+            if is_generic_param_name(name) {
+                Err(unsupported("generic type parameter"))
+            } else {
+                // Strip any `blueprint::` namespace prefix for the C type name.
+                let stripped = name.rsplit("::").next().unwrap_or(name);
+                Ok(stripped.to_string())
+            }
+        }
+        // Enums are unsupported in C99; they require tagged unions or C enums
+        // with payload support, neither of which is implemented yet.
+        BaseType::Enum { .. } => Err(unsupported("enum type")),
         BaseType::Type(inner) => c_type(inner),
-        other => Err(unsupported(&other.as_str())),
+        // Generic parameters, function types, and other complex types are
+        // unsupported in C99.
+        _ => Err(unsupported("complex type")),
     }
 }
 
@@ -70,4 +87,19 @@ pub fn is_bool(bt: &BaseType) -> bool {
 
 fn unsupported(feature: &str) -> String {
     format!("not supported by C99 backend yet: {}", feature)
+}
+
+/// Returns true when a blueprint name looks like a generic type parameter
+/// (single uppercase letter, possibly with `...` variadic prefix) rather than
+/// a user-defined type name.
+fn is_generic_param_name(name: &str) -> bool {
+    // Strip variadic prefix and any namespace/blueprint prefix.
+    let stripped = name.strip_prefix("...").unwrap_or(name);
+    let stripped = stripped.rsplit("::").next().unwrap_or(stripped);
+    // Single uppercase letter (T, K, V, ...) is the generic param convention.
+    stripped.len() == 1
+        && stripped
+            .chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_uppercase())
 }

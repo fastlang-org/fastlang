@@ -468,10 +468,7 @@ impl SemanticAnalyzer {
     ) -> Result<(), String> {
         use crate::middle_end::interpreter::intrinsics::CompilerIntrinsics;
         let Some(sig) = CompilerIntrinsics::find_compile_member(fn_name) else {
-            return Err(format!(
-                "no compiler intrinsic `{}` in `@compile`",
-                fn_name
-            ));
+            return Err(format!("no compiler intrinsic `{}` in `@compile`", fn_name));
         };
         let arg_count = params.len();
         if arg_count < sig.min_args || arg_count > sig.max_args {

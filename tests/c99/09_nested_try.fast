@@ -1,0 +1,28 @@
+import std::fmt;
+import std::error;
+
+// EXPECT: caught: 42
+// EXPECT: after: done
+
+struct MyError -> {
+    public -> {
+        int32 code = 0;
+    }
+    handle -> {
+        fn $throw() -> MyError {
+            return this;
+        }
+    }
+}
+
+fn main() -> int32 {
+    try {
+        MyError err;
+        err.code = 42;
+        throw err;
+    } catch (e: MyError) -> {
+        println("caught: ", e.code);
+    }
+    println("after: ", "done");
+    return 0;
+}

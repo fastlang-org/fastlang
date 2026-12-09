@@ -3,6 +3,7 @@
 use crate::backend::c::generator::C99Generator;
 use crate::backend::c::types;
 use crate::frontend::parser::ast::*;
+use crate::middle_end::semantic::handle_resolver::op_to_handle;
 
 impl C99Generator {
     /// Emits a single statement.
@@ -32,10 +33,28 @@ impl C99Generator {
                 Ok(())
             }
             Stmt::ReturnStmt(expr) => {
+                // Pop try buffers before returning (control-flow exit).
+                self.emit_try_pops();
                 match expr {
                     Some(e) => {
                         let code = self.visit_expr(e)?;
-                        self.emit_line(&format!("return {};", code));
+                        // `return this` in a method whose return type is a
+                        // struct value (not pointer) needs dereferencing:
+                        // `this` is `Type*` but the function returns `Type`.
+                        let needs_deref = matches!(e, Expr::This)
+                            && self.current_return_type.as_ref().is_some_and(|rt| {
+                                matches!(
+                                    rt,
+                                    BaseType::Struct { .. }
+                                        | BaseType::Class { .. }
+                                        | BaseType::Blueprint { .. }
+                                )
+                            });
+                        if needs_deref {
+                            self.emit_line(&format!("return *{};", code));
+                        } else {
+                            self.emit_line(&format!("return {};", code));
+                        }
                     }
                     None => self.emit_line("return;"),
                 }
@@ -104,7 +123,10 @@ impl C99Generator {
                     Some(s) => self.stmt_to_string(s)?,
                     None => String::new(),
                 };
-                self.emit_line(&format!("for ({}; {}; {}) {{", init_code, cond_code, inc_code));
+                self.emit_line(&format!(
+                    "for ({}; {}; {}) {{",
+                    init_code, cond_code, inc_code
+                ));
                 self.indent_level_inc();
                 self.loop_depth += 1;
                 self.visit_either_block(body)?;
@@ -119,7 +141,10 @@ impl C99Generator {
                         let n = self.visit_expr(c)?;
                         self.label_counter += 1;
                         let lbl = format!("__loop_{}", self.label_counter);
-                        self.emit_line(&format!("for (int32_t {} = 0; {} < ({}); {}++) {{", lbl, lbl, n, lbl));
+                        self.emit_line(&format!(
+                            "for (int32_t {} = 0; {} < ({}); {}++) {{",
+                            lbl, lbl, n, lbl
+                        ));
                         self.indent_level_inc();
                         self.loop_depth += 1;
                         self.visit_either_block(body)?;
@@ -140,10 +165,14 @@ impl C99Generator {
                 Ok(())
             }
             Stmt::BreakStmt => {
+                // Pop try buffers before breaking (control-flow exit).
+                self.emit_try_pops();
                 self.emit_line("break;");
                 Ok(())
             }
             Stmt::ContinueStmt => {
+                // Pop try buffers before continuing (control-flow exit).
+                self.emit_try_pops();
                 self.emit_line("continue;");
                 Ok(())
             }
@@ -158,6 +187,11 @@ impl C99Generator {
                 Ok(())
             }
             Stmt::ReassignStmt { target, op, value } => {
+                // Struct compound assignment: `v += w` -> `v = Vec2__add(&v, w)`.
+                if let Some(lowered) = self.try_struct_reassign(target, op, value)? {
+                    self.emit_line(&format!("{};", lowered));
+                    return Ok(());
+                }
                 let t = self.visit_expr(target)?;
                 let v = self.visit_expr(value)?;
                 let cop = match op.as_str() {
@@ -169,17 +203,54 @@ impl C99Generator {
                 Ok(())
             }
             Stmt::UsingStmt(_) => Ok(()),
-            Stmt::ForInStmt { .. } | Stmt::ForIn { .. } => Err(unsupported("for-in loop")),
-            Stmt::ThrowStmt(_) => Err(unsupported("throw")),
-            Stmt::TryCatchStmt { .. } => Err(unsupported("try/catch")),
-            Stmt::YieldStmt(_) => Err(unsupported("yield")),
-            Stmt::GotoStmt(_) => Err(unsupported("goto")),
-            Stmt::LeaveStmt => Err(unsupported("leave")),
-            Stmt::SwitchStmt { .. } => Err(unsupported("switch")),
-            Stmt::CaseStmt { .. } => Err(unsupported("case")),
-            Stmt::CompileValidation { .. } => Err(unsupported("@compile validation")),
-            Stmt::AddPropertyStmt { .. } => Err(unsupported("add property")),
-            Stmt::DelStmt { .. } => Err(unsupported("del")),
+            Stmt::ThrowStmt(expr) => {
+                let val = self.visit_expr(expr)?;
+                let ty_name = self.expr_type_name(expr);
+                // Store the thrown value and its type, then unwind to the
+                // nearest enclosing try via longjmp. Pointer-sized values
+                // (strings, pointers) are stored directly; integers go
+                // through intptr_t to avoid truncation.
+                let is_ptr = self
+                    .expr_type(expr)
+                    .map(|bt| {
+                        types::is_string(&bt)
+                            || matches!(bt, BaseType::RawPointer(_) | BaseType::Address(_))
+                    })
+                    .unwrap_or(false);
+                let is_struct = self
+                    .expr_type(expr)
+                    .map(|bt| {
+                        matches!(
+                            bt,
+                            BaseType::Struct { .. }
+                                | BaseType::Class { .. }
+                                | BaseType::Blueprint { .. }
+                        )
+                    })
+                    .unwrap_or(false);
+                let store_val = if is_struct {
+                    // Struct values are stored by pointer to avoid copying.
+                    format!("(void*)(&({}))", val)
+                } else if is_ptr {
+                    format!("(void*)({})", val)
+                } else {
+                    format!("(void*)(intptr_t)({})", val)
+                };
+                self.emit_line(&format!(
+                    "__fast_exc_vals[__fast_exc_depth - 1] = {};",
+                    store_val
+                ));
+                self.emit_line(&format!(
+                    "__fast_exc_types[__fast_exc_depth - 1] = \"{}\";",
+                    ty_name
+                ));
+                self.emit_line("longjmp(__fast_exc_bufs[__fast_exc_depth - 1], 1);");
+                Ok(())
+            }
+            Stmt::TryCatchStmt { try_block, catches } => self.emit_try_catch(try_block, catches),
+            // All other statement kinds are outside the C99 subset; emit a
+            // clean error naming the unsupported feature.
+            _ => Err(self.unsupported_with_context(&format!("statement {:?}", stmt))),
         }
     }
 
@@ -206,26 +277,163 @@ impl C99Generator {
                 }
                 Ok(())
             }
-            Decl::ArrayDecl { .. } => Err(unsupported("array declaration")),
-            Decl::DestructureDecl { .. } => Err(unsupported("destructuring")),
-            Decl::ObjectDestructureDecl { .. } => Err(unsupported("object destructuring")),
-            Decl::ObjectDecl { .. } => Err(unsupported("object declaration")),
-            Decl::BlockDecl { .. } => Err(unsupported("block declaration")),
-            Decl::DefineDecl { .. } => Err(unsupported("define")),
-            Decl::FnDecl { .. } => Err(unsupported("nested function")),
-            Decl::ClassDecl { .. } => Err(unsupported("class")),
-            Decl::BlueprintDecl { .. } => Err(unsupported("blueprint")),
-            Decl::MachineDecl { .. } => Err(unsupported("machine")),
-            Decl::MacroDecl { .. } => Err(unsupported("macro")),
-            Decl::CompileDecl { .. } => Err(unsupported("@compile")),
-            Decl::EnumDecl { .. } => Err(unsupported("enum")),
-            Decl::StructDecl { .. } => Err(unsupported("nested struct")),
-            Decl::ImplDecl { .. } => Err(unsupported("nested impl")),
-            Decl::NamespaceDecl { .. } => Err(unsupported("nested namespace")),
-            Decl::Import { .. } => Ok(()),
-            Decl::ExternBlockDecl { .. } | Decl::ExternFnDecl { .. } => Ok(()),
-            Decl::LabelDecl { .. } => Err(unsupported("label")),
-            Decl::FnAliasDecl { .. } => Err(unsupported("fn alias")),
+            // All other local declaration kinds are outside the C99 subset;
+            // emit a clean error naming the unsupported feature.
+            Decl::MachineDecl { .. } => Err(self.unsupported_with_context("machine")),
+            _ => Err(self.unsupported_with_context(&format!(
+                "local declaration {:?}",
+                decl
+            ))),
+        }
+    }
+
+    /// Lowers a struct compound assignment (`v += w`) to
+    /// `v = Struct__handle(&v, w)`. Returns `None` for plain `=` or non-struct
+    /// targets.
+    fn try_struct_reassign(
+        &mut self,
+        target: &Expr,
+        op: &str,
+        value: &Expr,
+    ) -> Result<Option<String>, String> {
+        let handle = op_to_handle(op);
+        if matches!(handle, HandleMethods::NotFound) {
+            return Ok(None);
+        }
+        let handle_name = handle.as_str();
+        let Some(struct_name) = self.struct_name_of(target) else {
+            return Ok(None);
+        };
+        // Prefer the dedicated reassign handle (e.g. `add_reassign`), falling
+        // back to the base handle (e.g. `add`) when only that is defined.
+        let c_name = self
+            .find_handle_c_name(&struct_name, handle_name)
+            .or_else(|| {
+                handle_name
+                    .strip_suffix("_reassign")
+                    .and_then(|base| self.find_handle_c_name(&struct_name, base))
+            });
+        let Some(c_name) = c_name else {
+            return Ok(None);
+        };
+        let t = self.visit_expr(target)?;
+        let v = self.visit_expr(value)?;
+        Ok(Some(format!("{} = {}(&{}, {})", t, c_name, t, v)))
+    }
+
+    /// Emits `__fast_exc_pop()` for each active try block (for control-flow exits).
+    fn emit_try_pops(&mut self) {
+        for _ in 0..self.try_depth {
+            self.emit_line("__fast_exc_pop();");
+        }
+    }
+
+    /// Emits a try/catch statement using setjmp/longjmp.
+    ///
+    /// Design:
+    /// - `throw` stores value/type at current depth, then longjmps to that depth's jmp_buf.
+    /// - The catch block pops the buffer BEFORE executing, so `throw` inside catch
+    ///   propagates to the OUTER try (depth already decremented).
+    /// - Locals modified in try body and read in catch are declared `volatile`.
+    /// - Uncaught exceptions call `__fast_exc_uncaught` and exit(1).
+    fn emit_try_catch(
+        &mut self,
+        try_block: &[Stmt],
+        catches: &[CatchClause],
+    ) -> Result<(), String> {
+        self.label_counter += 1;
+        let idx_var = format!("__exc_idx_{}", self.label_counter);
+        self.emit_line(&format!("int {} = __fast_exc_push();", idx_var));
+        self.emit_line(&format!(
+            "if ({} >= 0 && setjmp(__fast_exc_bufs[{}]) == 0) {{",
+            idx_var, idx_var
+        ));
+        self.indent_level_inc();
+        // Track try depth and index for control-flow exits.
+        self.try_depth += 1;
+        self.try_indices.push(idx_var.clone());
+        for s in try_block {
+            self.visit_stmt(s)?;
+        }
+        self.try_indices.pop();
+        self.try_depth -= 1;
+        self.indent_level_dec();
+        self.emit_line("__fast_exc_pop(); } else {");
+        self.indent_level_inc();
+        // Bind the thrown value to each catch parameter with type dispatch.
+        // Pop the buffer BEFORE executing catch body so throw inside catch
+        // propagates to outer try.
+        for (i, c) in catches.iter().enumerate() {
+            let is_last = i == catches.len() - 1;
+            let cond = match &c.param_type {
+                Some(pt) => {
+                    let ct = types::c_type(pt)?;
+                    format!(
+                        "__fast_exc_types[{}] != NULL && strcmp(__fast_exc_types[{}], \"{}\") == 0",
+                        idx_var, idx_var, ct
+                    )
+                }
+                None => "1".to_string(),
+            };
+            if i == 0 {
+                self.emit_line(&format!("if ({}) {{", cond));
+            } else {
+                self.emit_line(&format!("}} else if ({}) {{", cond));
+            }
+            self.indent_level_inc();
+            // Declare and bind the catch parameter.
+            if let Some(pt) = &c.param_type {
+                let ct = types::c_type(pt)?;
+                let is_ptr = types::is_string(pt)
+                    || matches!(pt, BaseType::RawPointer(_) | BaseType::Address(_));
+                let is_struct = matches!(
+                    pt,
+                    BaseType::Struct { .. } | BaseType::Class { .. } | BaseType::Blueprint { .. }
+                );
+                let bind_val = if is_struct {
+                    // Struct values were stored by pointer; dereference.
+                    format!("(*({}*)__fast_exc_vals[{}])", ct, idx_var)
+                } else if is_ptr {
+                    format!("({})__fast_exc_vals[{}]", ct, idx_var)
+                } else {
+                    format!("({})(intptr_t)__fast_exc_vals[{}]", ct, idx_var)
+                };
+                self.emit_line(&format!("{} {} = {};", ct, c.param, bind_val));
+                self.var_types.insert(c.param.clone(), pt.clone());
+            } else {
+                self.emit_line(&format!(
+                    "void* {} = __fast_exc_vals[{}];",
+                    c.param, idx_var
+                ));
+            }
+            // Pop BEFORE catch body so throw inside catch uses outer depth.
+            self.emit_line("__fast_exc_pop();");
+            for s in &c.body {
+                self.visit_stmt(s)?;
+            }
+            self.indent_level_dec();
+            if is_last {
+                self.emit_line("} else {");
+                self.indent_level_inc();
+                self.emit_line(&format!(
+                    "__fast_exc_uncaught(__fast_exc_types[{}], __fast_exc_vals[{}]);",
+                    idx_var, idx_var
+                ));
+                self.indent_level_dec();
+                self.emit_line("}");
+            }
+        }
+        self.indent_level_dec();
+        self.emit_line("}");
+        Ok(())
+    }
+
+    /// Returns a C type name string for an expression (for exception type tags).
+    fn expr_type_name(&self, expr: &Expr) -> String {
+        if let Some(bt) = self.expr_type(expr) {
+            types::c_type(&bt).unwrap_or_else(|_| "int".to_string())
+        } else {
+            "int".to_string()
         }
     }
 
@@ -265,8 +473,4 @@ impl C99Generator {
         }
         Ok(t.trim_end().to_string())
     }
-}
-
-fn unsupported(feature: &str) -> String {
-    format!("not supported by C99 backend yet: {}", feature)
 }

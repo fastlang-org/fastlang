@@ -27,6 +27,7 @@ tests/test_*.json
 tests/test_temp.json
 
 # Ignore all files in the "build" directory
+tests/**/build
 build/*
 tests/build/*
 examples/build/*
