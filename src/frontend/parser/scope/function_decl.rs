@@ -162,6 +162,12 @@ impl Parser {
         }
 
         Ok(Decl::FnDecl {
+            attributes: Vec::new(),
+            is_inline: false,
+            is_instance: false,
+            extern_name: None,
+            deprecated: None,
+            must_use: false,
             visibility: Visibility::Private,
             is_virtual,
             is_abstract,

@@ -1,4 +1,6 @@
-use crate::frontend::lexer::token::{Span, SyntaxContext, Token, TokenKind};
+use crate::frontend::lexer::token::{
+    Delim, FileId, Span, Token, TokenKind, TokenStream, TokenTree,
+};
 
 pub struct Scanner {
     source: Vec<char>,
@@ -10,6 +12,7 @@ pub struct Scanner {
     code_brace_stack: Vec<usize>,
     at_f_pending: bool,
     token_stream_depth: usize,
+    file_id: FileId,
 }
 
 impl Scanner {
@@ -42,7 +45,14 @@ impl Scanner {
             code_brace_stack: Vec::new(),
             at_f_pending: false,
             token_stream_depth: 0,
+            file_id: FileId(0),
         }
+    }
+
+    pub fn new_with_file(source: String, file_id: FileId) -> Self {
+        let mut scanner = Self::new(source);
+        scanner.file_id = file_id;
+        scanner
     }
 
     /// Look at the character `offset` positions ahead without consuming anything.
@@ -68,6 +78,151 @@ impl Scanner {
 
     fn is_at_end(&self) -> bool {
         self.position >= self.source.len()
+    }
+
+    fn scan_balanced_body(&mut self, start_line: usize, start_column: usize) -> (String, bool) {
+        let mut body = String::new();
+        let mut stack = vec!['}'];
+        let mut quote: Option<char> = None;
+        let mut escaped = false;
+        let mut line_comment = false;
+        let mut block_comment = false;
+        while let Some(ch) = self.advance() {
+            if line_comment {
+                body.push(ch);
+                if ch == '\n' {
+                    line_comment = false;
+                    self.line += 1;
+                    self.column = 1;
+                }
+                continue;
+            }
+            if block_comment {
+                body.push(ch);
+                if ch == '*' && self.peek() == Some('/') {
+                    body.push(self.advance().unwrap());
+                    block_comment = false;
+                }
+                if ch == '\n' {
+                    self.line += 1;
+                    self.column = 1;
+                }
+                continue;
+            }
+            if let Some(q) = quote {
+                body.push(ch);
+                if escaped {
+                    escaped = false;
+                } else if ch == '\\' {
+                    escaped = true;
+                } else if ch == q {
+                    quote = None;
+                }
+                if ch == '\n' {
+                    self.line += 1;
+                    self.column = 1;
+                }
+                continue;
+            }
+            if ch == '/' && self.peek() == Some('/') {
+                body.push(ch);
+                body.push(self.advance().unwrap());
+                line_comment = true;
+                continue;
+            }
+            if ch == '/' && self.peek() == Some('*') {
+                body.push(ch);
+                body.push(self.advance().unwrap());
+                block_comment = true;
+                continue;
+            }
+            if ch == '"' || ch == '\'' {
+                quote = Some(ch);
+                body.push(ch);
+                continue;
+            }
+            match ch {
+                '{' => {
+                    stack.push('}');
+                    body.push(ch);
+                }
+                '(' => {
+                    stack.push(')');
+                    body.push(ch);
+                }
+                '[' => {
+                    stack.push(']');
+                    body.push(ch);
+                }
+                '}' | ')' | ']' => {
+                    if stack.last().copied() != Some(ch) {
+                        return (body, false);
+                    }
+                    stack.pop();
+                    if stack.is_empty() {
+                        return (body, true);
+                    }
+                    body.push(ch);
+                }
+                _ => body.push(ch),
+            }
+            if ch == '\n' {
+                self.line += 1;
+                self.column = 1;
+            }
+        }
+        let _ = (start_line, start_column);
+        (body, false)
+    }
+
+    fn tokenize_token_trees(&self, body: &str, span: Span) -> Vec<TokenTree> {
+        let tokens = Scanner::scan_all(body);
+        let mut trees = Vec::new();
+        let mut i = 0usize;
+        while i < tokens.len() {
+            let open = match tokens[i].kind {
+                TokenKind::LParen => Some((Delim::Parenthesis, TokenKind::RParen)),
+                TokenKind::LBrace => Some((Delim::Brace, TokenKind::RBrace)),
+                TokenKind::LBracket => Some((Delim::Bracket, TokenKind::RBracket)),
+                _ => None,
+            };
+            if let Some((delim, close)) = open {
+                let mut depth = 1usize;
+                let start = i;
+                i += 1;
+                let inner_start = i;
+                while i < tokens.len() && depth > 0 {
+                    if tokens[i].kind == tokens[start].kind {
+                        depth += 1;
+                    }
+                    if tokens[i].kind == close {
+                        depth -= 1;
+                    }
+                    if depth > 0 {
+                        i += 1;
+                    }
+                }
+                if depth == 0 {
+                    let inner_tokens = tokens[inner_start..i].to_vec();
+                    let stream = TokenStream {
+                        trees: inner_tokens.into_iter().map(TokenTree::Token).collect(),
+                        span,
+                        source_text: String::new(),
+                    };
+                    trees.push(TokenTree::Group {
+                        delim,
+                        stream,
+                        span,
+                    });
+                } else {
+                    trees.push(TokenTree::Token(tokens[start].clone()));
+                }
+            } else {
+                trees.push(TokenTree::Token(tokens[i].clone()));
+            }
+            i += 1;
+        }
+        trees
     }
 
     fn skip_whitespace(&mut self) {
@@ -841,86 +996,92 @@ impl Scanner {
             }
             '^' => TokenKind::Caret,
             '#' => {
-                if let Some('{') = self.peek() {
-                    self.advance(); // consume '{'
+                let mut hashes = 1usize;
+                while self.peek() == Some('#') {
+                    self.advance();
+                    hashes += 1;
+                }
+                if self.peek() == Some('{') {
+                    self.advance();
                     self.token_stream_depth += 1;
-                    let mut text = String::new();
-                    let mut stack = vec!['}'];
-                    let mut in_string = false;
-                    let mut escaped = false;
-                    let mut closed = false;
-                    while !self.is_at_end() {
-                        let ch = self.advance().unwrap();
-                        if in_string {
-                            text.push(ch);
-                            if escaped {
-                                escaped = false;
-                            } else if ch == '\\' {
-                                escaped = true;
-                            } else if ch == '"' {
-                                in_string = false;
+                    let span_start = start_offset;
+                    let raw_start = self.position;
+                    if hashes >= 2 {
+                        let mut raw = String::new();
+                        let mut closed = false;
+                        while !self.is_at_end() {
+                            if self.peek() == Some('}')
+                                && (0..hashes).all(|i| self.peek_at(i + 1) == Some('#'))
+                            {
+                                self.advance();
+                                for _ in 0..hashes {
+                                    self.advance();
+                                }
+                                closed = true;
+                                break;
                             }
+                            let ch = self.advance().unwrap();
                             if ch == '\n' {
                                 self.line += 1;
                                 self.column = 1;
                             }
-                            continue;
+                            raw.push(ch);
                         }
-                        if ch == '"' {
-                            in_string = true;
-                            text.push(ch);
-                            continue;
+                        self.token_stream_depth = self.token_stream_depth.saturating_sub(1);
+                        if !closed {
+                            TokenKind::Error(format!(
+                                "Unterminated raw fence opened at line {}, column {} (expected }}{}#)",
+                                start_line,
+                                start_column,
+                                "#".repeat(hashes.saturating_sub(1))
+                            ))
+                        } else {
+                            let span =
+                                Span::new(self.file_id, span_start as u32, self.position as u32);
+                            TokenKind::TokenStream(TokenStream {
+                                trees: vec![TokenTree::RawText {
+                                    content: raw.clone(),
+                                    span,
+                                }],
+                                span,
+                                source_text: raw,
+                            })
                         }
-                        match ch {
-                            '{' => {
-                                stack.push('}');
-                                text.push(ch);
-                            }
-                            '(' => {
-                                stack.push(')');
-                                text.push(ch);
-                            }
-                            '[' => {
-                                stack.push(']');
-                                text.push(ch);
-                            }
-                            '}' | ')' | ']' => {
-                                if stack.last().copied() != Some(ch) {
-                                    self.token_stream_depth =
-                                        self.token_stream_depth.saturating_sub(1);
-                                    return Token::new(
-                                        TokenKind::Error(format!(
-                                            "Mismatched delimiter '{}' in TokenStream at line {}",
-                                            ch, start_line
-                                        )),
-                                        start_line,
-                                        start_column,
-                                    );
-                                }
-                                stack.pop();
-                                if stack.is_empty() {
-                                    closed = true;
-                                    break;
-                                }
-                                text.push(ch);
-                            }
-                            _ => text.push(ch),
-                        }
-                        if ch == '\n' {
-                            self.line += 1;
-                            self.column = 1;
-                        }
-                    }
-                    self.token_stream_depth = self.token_stream_depth.saturating_sub(1);
-                    if !closed {
-                        TokenKind::Error(format!(
-                            "Unterminated balanced TokenStream block starting at line {}",
-                            start_line
-                        ))
                     } else {
-                        TokenKind::TokenStream(text)
+                        let (body, closed) = self.scan_balanced_body(start_line, start_column);
+                        self.token_stream_depth = self.token_stream_depth.saturating_sub(1);
+                        if !closed {
+                            TokenKind::Error(format!(
+                                "Unterminated balanced TokenStream block opened at line {}, column {}",
+                                start_line, start_column
+                            ))
+                        } else {
+                            let span =
+                                Span::new(self.file_id, span_start as u32, self.position as u32);
+                            let content_span = Span::new(
+                                self.file_id,
+                                raw_start as u32,
+                                (self.position - 1) as u32,
+                            );
+                            let mut trees = self.tokenize_token_trees(&body, content_span);
+                            if !body.is_empty() && trees.is_empty() {
+                                trees.push(TokenTree::RawText {
+                                    content: body.clone(),
+                                    span: content_span,
+                                });
+                            }
+                            TokenKind::TokenStream(TokenStream {
+                                trees,
+                                span,
+                                source_text: body,
+                            })
+                        }
                     }
                 } else {
+                    for _ in 1..hashes {
+                        self.position -= 1;
+                        self.column = self.column.saturating_sub(1);
+                    }
                     TokenKind::Hash
                 }
             }
@@ -958,11 +1119,7 @@ impl Scanner {
 
             other if !other.is_ascii() => TokenKind::Unknown {
                 text: other.to_string(),
-                span: Span {
-                    lo: start_offset,
-                    hi: self.position,
-                    ctxt: SyntaxContext::default(),
-                },
+                span: Span::new(self.file_id, start_offset as u32, self.position as u32),
             },
             other => TokenKind::Error(format!(
                 "Unexpected character '{}' at line {}",
@@ -974,11 +1131,7 @@ impl Scanner {
             kind,
             start_line,
             start_column,
-            Span {
-                lo: start_offset,
-                hi: self.position,
-                ctxt: SyntaxContext::default(),
-            },
+            Span::new(self.file_id, start_offset as u32, self.position as u32),
         )
     }
 }

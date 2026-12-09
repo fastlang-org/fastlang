@@ -229,6 +229,11 @@ impl Parser {
         self.metadata.insert(name.clone(), meta);
 
         Ok(Decl::StructDecl {
+            attributes: Vec::new(),
+            repr_c: false,
+            is_packed: false,
+            deprecated: None,
+            must_use: false,
             visibility: Visibility::Private,
             name,
             handles: used_handles,

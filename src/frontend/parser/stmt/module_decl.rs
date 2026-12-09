@@ -171,6 +171,7 @@ impl Parser {
                         "Expected ';' after type declaration in extern block",
                     )?;
                     let decl = Decl::DefineDecl {
+                        attributes: Vec::new(),
                         visibility: Visibility::Public,
                         name: t_name,
                         type_alias,
@@ -427,6 +428,31 @@ impl Parser {
             return Err("Expected '=' or '->' after define identifier".to_string());
         }
 
+        if self.peek().kind == TokenKind::Hash
+            && self.peek_ahead(1).map(|token| &token.kind) == Some(&TokenKind::LBracket)
+        {
+            let bundled = self.parse_attributes()?;
+            if bundled.is_empty() {
+                return Err(
+                    "Syntax Error: attribute bundle must contain at least one attribute"
+                        .to_string(),
+                );
+            }
+            self.consume(TokenKind::SemiColon, "Expected ';' after attribute alias")?;
+            self.attribute_aliases.insert(name.clone(), bundled);
+            return Ok(Decl::DefineDecl {
+                attributes: Vec::new(),
+                visibility: if is_public {
+                    Visibility::Public
+                } else {
+                    Visibility::Private
+                },
+                name,
+                type_alias: None,
+                value: None,
+            });
+        }
+
         let is_type = match &self.peek().kind {
             TokenKind::TypeInt(_)
             | TokenKind::TypeUInt(_)
@@ -467,6 +493,7 @@ impl Parser {
             self.type_aliases.insert(name.clone(), t.clone());
             self.consume(TokenKind::SemiColon, "Expected ';' after define type alias")?;
             Ok(Decl::DefineDecl {
+                attributes: Vec::new(),
                 visibility,
                 name,
                 type_alias: Some(t),
@@ -476,6 +503,7 @@ impl Parser {
             let val = self.parse_expression()?;
             self.consume(TokenKind::SemiColon, "Expected ';' after define value")?;
             Ok(Decl::DefineDecl {
+                attributes: Vec::new(),
                 visibility,
                 name,
                 type_alias: None,

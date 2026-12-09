@@ -9,7 +9,112 @@ use crate::frontend::parser::ast::*;
 use crate::frontend::parser::parser::Parser;
 
 impl Parser {
+    fn parse_attributes(&mut self) -> Result<Vec<Attribute>, String> {
+        let mut attributes = Vec::new();
+        while self.peek().kind == TokenKind::Hash
+            && self.peek_ahead(1).map(|t| &t.kind) == Some(&TokenKind::LBracket)
+        {
+            let token = self.peek().clone();
+            let span = token.span;
+            self.advance();
+            self.advance();
+            if self.peek().kind == TokenKind::RBracket {
+                return Err(format!(
+                    "Syntax Error: empty attribute '#[]' at line {}, column {} (span {}..{})",
+                    token.line, token.column, span.lo, span.hi
+                ));
+            }
+            let name = self.get_identifier("Expected attribute name")?;
+            let mut args = Vec::new();
+            if self.peek().kind == TokenKind::LParen {
+                self.advance();
+                while !self.is_at_end() && self.peek().kind != TokenKind::RParen {
+                    args.push(self.parse_expression()?);
+                    if self.peek().kind == TokenKind::Comma {
+                        self.advance();
+                    } else if self.peek().kind != TokenKind::RParen {
+                        return Err(
+                            "Syntax Error: expected ',' or ')' in attribute arguments".to_string()
+                        );
+                    }
+                }
+                self.consume(TokenKind::RParen, "Expected ')' after attribute arguments")?;
+            }
+            self.consume(TokenKind::RBracket, "Expected ']' after attribute")?;
+            if args.is_empty() {
+                if let Some(expanded) = self.attribute_aliases.get(&name) {
+                    attributes.extend(expanded.iter().cloned());
+                    continue;
+                }
+            }
+            attributes.push(Attribute { name, args, span });
+        }
+        Ok(attributes)
+    }
+
+    fn attach_attributes(
+        &mut self,
+        mut decl: Decl,
+        attributes: Vec<Attribute>,
+    ) -> Result<Decl, String> {
+        match &mut decl {
+            Decl::StructDecl {
+                attributes: slot, ..
+            }
+            | Decl::ImplDecl {
+                attributes: slot, ..
+            }
+            | Decl::EnumDecl {
+                attributes: slot, ..
+            }
+            | Decl::FnDecl {
+                attributes: slot, ..
+            }
+            | Decl::DefineDecl {
+                attributes: slot, ..
+            }
+            | Decl::MacroDecl {
+                attributes: slot, ..
+            } => *slot = attributes.clone(),
+            _ => {
+                return Err(
+                    "Syntax Error: attributes are not supported on this declaration".to_string(),
+                );
+            }
+        }
+        if let Decl::MacroDecl { .. } = &mut decl {
+            if let Some(Decl::MacroDecl { name, .. }) = self.macro_patterns.last()
+                && let Decl::MacroDecl {
+                    name: decl_name, ..
+                } = &decl
+                && name == decl_name
+            {
+                self.macro_patterns.pop();
+            }
+            self.validate_macro_definition(&decl)?;
+            self.macro_patterns.push(decl.clone());
+        }
+        Ok(decl)
+    }
+
     pub(crate) fn parse_statement(&mut self, scope: ScopeType) -> Result<Option<Stmt>, String> {
+        if self.peek().kind == TokenKind::Hash
+            && self.peek_ahead(1).map(|t| &t.kind) == Some(&TokenKind::LBracket)
+        {
+            let attributes = self.parse_attributes()?;
+            if attributes.is_empty() {
+                return Err("Syntax Error: expected an attribute inside '#[]'".to_string());
+            }
+            let statement = self.parse_statement(scope)?;
+            if let Some(Stmt::Declaration(decl)) = statement {
+                return Ok(Some(Stmt::Declaration(
+                    self.attach_attributes(decl, attributes)?,
+                )));
+            }
+            return Err(
+                "Syntax Error: attributes can only be attached to declarations".to_string(),
+            );
+        }
         // General pattern-driven macro matching: any registered macro pattern
         // may start with the current token (keyword, operator, or leading
         // parameter). Failed matches restore the parser position, so blocks,
@@ -44,24 +149,7 @@ impl Parser {
                 }
                 return Ok(Some(Stmt::ExpressionStmt(expr)));
             }
-            TokenKind::Hash
-                if self.peek_ahead(1).map(|t| &t.kind) == Some(&TokenKind::LBracket)
-                    && (self.peek_ahead(2).map(|t| &t.kind)
-                        == Some(&TokenKind::Identifier("sealed".to_string()))) =>
-            {
-                self.advance();
-                self.advance();
-                let attr = self.get_identifier("Expected macro attribute")?;
-                self.consume(TokenKind::RBracket, "Expected ']' after attribute")?;
-                if attr != "sealed" || self.peek().kind != TokenKind::TypeMacro {
-                    return Err(format!(
-                        "Syntax Error: unsupported attribute '#[{}]' here; expected #[sealed] before macro",
-                        attr
-                    ));
-                }
-                self.parse_macro_decl_with_attrs(true)
-                    .map(Stmt::Declaration)
-            }
+
             TokenKind::Import => self.parse_import_stmt().map(Stmt::Declaration),
             TokenKind::Public => self.parse_exported_stmt().map(Stmt::Declaration),
             TokenKind::Extern => self.parse_extern_decl().map(Stmt::Declaration),

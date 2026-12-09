@@ -206,6 +206,7 @@ pub fn decl_to_json(decl: &Decl) -> Value {
             params,
             return_type,
             body,
+            ..
         } => json!({
             "type": "FnDecl",
             "name": name,

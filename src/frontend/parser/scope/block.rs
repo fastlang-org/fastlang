@@ -427,6 +427,12 @@ impl Parser {
                 }
 
                 handle_fn.push(Decl::FnDecl {
+                    attributes: Vec::new(),
+                    is_inline: false,
+                    is_instance: false,
+                    extern_name: None,
+                    deprecated: None,
+                    must_use: false,
                     visibility: Visibility::Private,
                     is_virtual: false,
                     is_abstract: false,

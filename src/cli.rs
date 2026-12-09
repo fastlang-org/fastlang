@@ -655,6 +655,7 @@ pub struct CliOptions {
     pub clean_artifacts: bool,
     pub debug_errors: bool,
     pub run_after_compile: bool,
+    pub run_target: Option<String>,
     pub is_build_cmd: bool,
     pub run_args: Vec<String>,
     pub is_test_file: bool,
@@ -689,6 +690,7 @@ pub fn parse_cli(args: &[String]) -> CliOptions {
     let mut clean_artifacts = false;
     let mut debug_errors = false;
     let mut run_args = Vec::new();
+    let mut run_target: Option<String> = None;
 
     while i < args.len() {
         if args[i] == "--" {
@@ -774,6 +776,8 @@ pub fn parse_cli(args: &[String]) -> CliOptions {
                 || Path::new(&args[i]).is_file();
             if is_file || !run_after_compile {
                 user_target_file = Some(args[i].clone());
+            } else if run_target.is_none() {
+                run_target = Some(args[i].clone());
             } else {
                 run_args.push(args[i].clone());
             }
@@ -859,6 +863,7 @@ pub fn parse_cli(args: &[String]) -> CliOptions {
         clean_artifacts,
         debug_errors,
         run_after_compile,
+        run_target,
         is_build_cmd,
         run_args,
         is_test_file,

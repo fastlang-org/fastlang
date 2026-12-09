@@ -309,6 +309,13 @@ impl Interpreter {
             is_virtual,
             is_abstract,
             is_prototype: _,
+            attributes,
+            is_inline,
+            is_instance,
+            extern_name,
+            deprecated,
+            must_use,
+            ..
         } = decl
         {
             if name == "main" || generics.is_empty() || name.contains("_br") {
@@ -389,6 +396,12 @@ impl Interpreter {
                         br_body.extend(post.clone());
 
                         let br_decl = Decl::FnDecl {
+                            attributes: attributes.clone(),
+                            is_inline: *is_inline,
+                            is_instance: *is_instance,
+                            extern_name: extern_name.clone(),
+                            deprecated: deprecated.clone(),
+                            must_use: *must_use,
                             name: br_n.clone(),
                             generics: generics.clone(),
                             params: params.clone(),

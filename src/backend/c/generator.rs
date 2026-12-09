@@ -23,6 +23,7 @@ pub struct FnSig {
     pub is_method: bool,
     /// The struct/blueprint this method belongs to, if any.
     pub impl_target: Option<String>,
+    pub is_inline: bool,
 }
 
 /// A collected struct definition for `typedef struct` emission.
@@ -30,6 +31,8 @@ pub struct FnSig {
 pub struct StructDef {
     pub name: String,
     pub fields: Vec<(String, BaseType)>,
+    pub repr_c: bool,
+    pub is_packed: bool,
 }
 
 /// C99 code generator.
@@ -119,7 +122,8 @@ impl C99Generator {
 
     fn emit_headers(&mut self) {
         // Embed the C99 runtime header directly (like C++ backend does).
-        self.output.push_str(&crate::backend::c::runtime::generate_c_runtime_header());
+        self.output
+            .push_str(&crate::backend::c::runtime::generate_c_runtime_header());
         self.emit_line("");
     }
 
@@ -128,7 +132,12 @@ impl C99Generator {
         let struct_names: std::collections::HashSet<String> =
             structs.iter().map(|s| s.name.clone()).collect();
         for s in &structs {
-            self.emit_line(&format!("typedef struct {} {{", s.name));
+            let packed = if s.is_packed {
+                " __attribute__((packed))"
+            } else {
+                ""
+            };
+            self.emit_line(&format!("typedef struct{} {} {{", packed, s.name));
             self.indent_level_inc();
             for (fname, fty) in &s.fields {
                 match types::c_type(fty) {
@@ -202,7 +211,8 @@ impl C99Generator {
             } else {
                 params.join(", ")
             };
-            self.emit_line(&format!("{} {}({});", ret, f.c_name, param_str));
+            let linkage = if f.is_inline { "static inline " } else { "" };
+            self.emit_line(&format!("{}{} {}({});", linkage, ret, f.c_name, param_str));
         }
         if !fns.is_empty() {
             self.emit_line("");
@@ -231,11 +241,7 @@ impl C99Generator {
 
     /// Computes which functions are actually called, starting from `main`.
     /// Only these functions will have bodies emitted (dead code elimination).
-    fn compute_needed_fns(
-        &mut self,
-        modules: &[&crate::loader::LoadedModule],
-        main_ast: &[Stmt],
-    ) {
+    fn compute_needed_fns(&mut self, modules: &[&crate::loader::LoadedModule], main_ast: &[Stmt]) {
         // Build a map from function C name to the set of C names it calls.
         let mut call_graph: HashMap<String, Vec<String>> = HashMap::new();
         // Collect all function bodies for scanning.
@@ -296,9 +302,7 @@ impl C99Generator {
                 is_prototype,
                 ..
             } => {
-                if !is_prototype
-                    && let Some(sig) = self.resolve_fn_sig(name, params.len())
-                {
+                if !is_prototype && let Some(sig) = self.resolve_fn_sig(name, params.len()) {
                     out.push((sig.c_name.clone(), body.clone()));
                 }
             }
@@ -491,7 +495,10 @@ impl C99Generator {
                 self.scan_expr_for_calls(right, calls);
                 // Check for struct operator overloading (handle methods).
                 let handle = crate::middle_end::semantic::handle_resolver::op_to_handle(operator);
-                if !matches!(handle, crate::frontend::parser::ast::HandleMethods::NotFound) {
+                if !matches!(
+                    handle,
+                    crate::frontend::parser::ast::HandleMethods::NotFound
+                ) {
                     let handle_name = handle.as_str();
                     // Mark all handle methods with this name as needed.
                     for f in &self.fns {
@@ -547,13 +554,14 @@ impl C99Generator {
                 body,
                 is_prototype,
                 generics,
+                is_inline,
                 ..
             } => {
                 if *is_prototype || !generics.is_empty() {
                     return Ok(());
                 }
                 let c_name = self.resolve_fn_c_name(name, params, None)?;
-                self.emit_fn_definition(&c_name, return_type, params, body, None)?;
+                self.emit_fn_definition(&c_name, return_type, params, body, None, *is_inline)?;
                 Ok(())
             }
             Decl::NamespaceDecl { name, decls, .. } => {
@@ -654,6 +662,7 @@ impl C99Generator {
                     body,
                     is_prototype,
                     generics,
+                    is_inline,
                     ..
                 } = m
                 {
@@ -661,7 +670,15 @@ impl C99Generator {
                         continue;
                     }
                     let c_name = self.resolve_fn_c_name(name, params, Some(target))?;
-                    self.emit_fn_definition(&c_name, return_type, params, body, Some(target))?;
+                    let is_inline = *is_inline;
+                    self.emit_fn_definition(
+                        &c_name,
+                        return_type,
+                        params,
+                        body,
+                        Some(target),
+                        is_inline,
+                    )?;
                 }
             }
             Ok(())
@@ -678,14 +695,14 @@ impl C99Generator {
         params: &[Param],
         body: &[Stmt],
         impl_target: Option<&str>,
+        is_inline: bool,
     ) -> Result<(), String> {
         // Skip functions that are not actually called (dead code elimination).
         if !self.needed_fns.contains(c_name) {
             return Ok(());
         }
-        let ret = types::c_type(return_type).map_err(|e| {
-            format!("{} (in function `{}`)", e, c_name)
-        })?;
+        let ret =
+            types::c_type(return_type).map_err(|e| format!("{} (in function `{}`)", e, c_name))?;
         let mut param_strs: Vec<String> = Vec::new();
         let mut param_names: Vec<String> = Vec::new();
         // Prepend `this` for instance methods.
@@ -696,9 +713,8 @@ impl C99Generator {
             param_names.push("this".to_string());
         }
         for p in params {
-            let ct = types::c_type(&p.type_node).map_err(|e| {
-                format!("{} (in function `{}`, param `{}`)", e, c_name, p.name)
-            })?;
+            let ct = types::c_type(&p.type_node)
+                .map_err(|e| format!("{} (in function `{}`, param `{}`)", e, c_name, p.name))?;
             let pname = if p.name.is_empty() {
                 format!("arg{}", param_strs.len())
             } else {
@@ -713,7 +729,8 @@ impl C99Generator {
         } else {
             param_strs.join(", ")
         };
-        self.emit_line(&format!("{} {}({}) {{", ret, c_name, param_str));
+        let linkage = if is_inline { "static inline " } else { "" };
+        self.emit_line(&format!("{}{} {}({}) {{", linkage, ret, c_name, param_str));
         self.indent_level_inc();
         // Register param types for println inference.
         for p in params {

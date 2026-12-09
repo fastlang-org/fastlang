@@ -1,6 +1,7 @@
 use crate::backend::cpp::generator::CodeGenerator;
 use crate::backend::cpp::stmt::types::*;
 use crate::frontend::parser::ast::*;
+
 use crate::middle_end::semantic::analyzer::detect_execution_mode;
 
 impl CodeGenerator {
@@ -17,7 +18,6 @@ impl CodeGenerator {
                 value,
                 editability,
                 assign_op,
-                place: _,
                 ..
             } => {
                 let cpp_type = if matches!(type_node, BaseType::Unknown) || assign_op == ":=" {
@@ -337,7 +337,12 @@ impl CodeGenerator {
                 is_abstract,
                 is_prototype: _,
                 visibility: _,
+                is_inline,
+                extern_name,
+                ..
             } => {
+                let has_inline_attribute = *is_inline;
+                let emitted_name = extern_name.as_deref().unwrap_or(name.as_str());
                 if name.starts_with("@compile::")
                     || detect_execution_mode(body) == ExecutionMode::FullyCompilable
                 {
@@ -414,7 +419,7 @@ impl CodeGenerator {
                     }
                 }
 
-                let safe_name_str = cpp_safe_name(name);
+                let safe_name_str = cpp_safe_name(emitted_name);
                 let safe_name = safe_name_str.as_str();
 
                 if *is_abstract {
@@ -432,8 +437,15 @@ impl CodeGenerator {
                 }
 
                 let virtual_prefix = if *is_virtual { "virtual " } else { "" };
+                let extern_prefix = if extern_name.is_some() && !self.in_class_or_scope {
+                    "extern \"C\" "
+                } else {
+                    ""
+                };
                 let static_prefix = if self.in_static_block { "static " } else { "" };
-                let inline_prefix = if !self.in_static_block
+                let inline_prefix = if has_inline_attribute && safe_name != "main" {
+                    "inline "
+                } else if !self.in_static_block
                     && !self.in_class_or_scope
                     && safe_name != "main"
                     && !*is_virtual
@@ -449,7 +461,8 @@ impl CodeGenerator {
                     self.emit("int main(int fl_argc, char* fl_argv[]) {");
                 } else {
                     self.emit(&format!(
-                        "{}{}{}{} {}({}) {{",
+                        "{}{}{}{}{} {}({}) {{",
+                        extern_prefix,
                         static_prefix,
                         inline_prefix,
                         virtual_prefix,

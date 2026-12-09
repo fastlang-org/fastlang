@@ -1,7 +1,7 @@
 use core::mem::discriminant;
 use std::collections::HashMap;
 
-use crate::frontend::lexer::token::{Span, SyntaxContext, Token, TokenKind};
+use crate::frontend::lexer::token::{Span, Token, TokenKind};
 use crate::frontend::parser::ast::*;
 
 // Fallback token returned when `current` runs past the end of the stream.
@@ -11,11 +11,7 @@ const EOF_TOKEN: Token = Token {
     kind: TokenKind::EOF,
     line: 0,
     column: 0,
-    span: Span {
-        lo: 0,
-        hi: 0,
-        ctxt: SyntaxContext(crate::frontend::lexer::token::ExpnId(0)),
-    },
+    span: Span::DUMMY,
 };
 
 pub struct Parser {
@@ -27,6 +23,7 @@ pub struct Parser {
     pub(crate) macro_metadata: std::collections::HashSet<String>,
     pub(crate) current_generics: std::collections::HashSet<String>,
     pub(crate) type_aliases: HashMap<String, BaseType>,
+    pub(crate) attribute_aliases: HashMap<String, Vec<Attribute>>,
     pub(crate) in_match_pattern: bool,
     pub(crate) macro_patterns: Vec<Decl>,
     pub(crate) inplace_block_depth: usize,
@@ -76,6 +73,7 @@ impl Parser {
             macro_metadata,
             current_generics: std::collections::HashSet::new(),
             type_aliases,
+            attribute_aliases: HashMap::new(),
             in_match_pattern: false,
             macro_patterns: Vec::new(),
             inplace_block_depth: 0,

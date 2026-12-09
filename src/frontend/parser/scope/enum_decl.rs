@@ -338,6 +338,8 @@ impl Parser {
         }
 
         Ok(Decl::EnumDecl {
+            attributes: Vec::new(),
+            deprecated: None,
             visibility: Visibility::Private,
             name,
             underlying_type,

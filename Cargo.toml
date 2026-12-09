@@ -1,6 +1,6 @@
 [package]
 name = "fast_lang"
-version = "0.1.6-a13nsnf"
+version = "0.1.6-a14nsnf"
 edition = "2024"
 
 [dependencies]

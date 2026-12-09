@@ -1,16 +1,46 @@
 use std::sync::{Mutex, OnceLock};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct FileId(pub u32);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct ExpnId(pub u32);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct SyntaxContext(pub ExpnId);
+pub struct SyntaxContext(pub u32);
+
+impl SyntaxContext {
+    pub const ROOT: Self = Self(0);
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Span {
-    pub lo: usize,
-    pub hi: usize,
+    pub file: FileId,
+    pub lo: u32,
+    pub hi: u32,
     pub ctxt: SyntaxContext,
+}
+
+impl Span {
+    pub const DUMMY: Self = Self {
+        file: FileId(0),
+        lo: 0,
+        hi: 0,
+        ctxt: SyntaxContext::ROOT,
+    };
+
+    pub const fn new(file: FileId, lo: u32, hi: u32) -> Self {
+        Self {
+            file,
+            lo,
+            hi,
+            ctxt: SyntaxContext::ROOT,
+        }
+    }
+
+    pub const fn with_ctxt(self, ctxt: SyntaxContext) -> Self {
+        Self { ctxt, ..self }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,13 +49,55 @@ pub struct ExpansionInfo {
     pub def_site: Span,
 }
 
-static EXPANSIONS: OnceLock<Mutex<Vec<ExpansionInfo>>> = OnceLock::new();
+#[derive(Default)]
+struct HygieneTables {
+    expansions: Vec<ExpansionInfo>,
+    contexts: Vec<Vec<ExpnId>>,
+}
+
+static HYGIENE: OnceLock<Mutex<HygieneTables>> = OnceLock::new();
+
+fn hygiene() -> &'static Mutex<HygieneTables> {
+    HYGIENE.get_or_init(|| Mutex::new(HygieneTables::default()))
+}
+
+pub fn intern_context(marks: &[ExpnId]) -> SyntaxContext {
+    if marks.is_empty() {
+        return SyntaxContext::ROOT;
+    }
+    let mut tables = hygiene().lock().expect("hygiene table lock poisoned");
+    if let Some(index) = tables
+        .contexts
+        .iter()
+        .position(|existing| existing == marks)
+    {
+        return SyntaxContext(index as u32 + 1);
+    }
+    tables.contexts.push(marks.to_vec());
+    SyntaxContext(tables.contexts.len() as u32)
+}
+
+pub fn context_marks(context: SyntaxContext) -> Vec<ExpnId> {
+    if context == SyntaxContext::ROOT {
+        return Vec::new();
+    }
+    hygiene()
+        .lock()
+        .ok()
+        .and_then(|tables| tables.contexts.get(context.0 as usize - 1).cloned())
+        .unwrap_or_default()
+}
+
+pub fn apply_mark(context: SyntaxContext, mark: ExpnId) -> SyntaxContext {
+    let mut marks = context_marks(context);
+    marks.push(mark);
+    intern_context(&marks)
+}
 
 pub fn register_expansion(call_site: Span, def_site: Span) -> ExpnId {
-    let table = EXPANSIONS.get_or_init(|| Mutex::new(Vec::new()));
-    let mut entries = table.lock().expect("expansion table lock poisoned");
-    let id = ExpnId(entries.len() as u32 + 1);
-    entries.push(ExpansionInfo {
+    let mut tables = hygiene().lock().expect("hygiene table lock poisoned");
+    let id = ExpnId(tables.expansions.len() as u32 + 1);
+    tables.expansions.push(ExpansionInfo {
         call_site,
         def_site,
     });
@@ -36,12 +108,87 @@ pub fn expansion_info(id: ExpnId) -> Option<ExpansionInfo> {
     if id.0 == 0 {
         return None;
     }
-    EXPANSIONS
-        .get()?
+    hygiene()
         .lock()
         .ok()?
+        .expansions
         .get(id.0 as usize - 1)
         .copied()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Delim {
+    Parenthesis,
+    Brace,
+    Bracket,
+    None,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TokenTree {
+    Token(Token),
+    Group {
+        delim: Delim,
+        stream: TokenStream,
+        span: Span,
+    },
+    RawText {
+        content: String,
+        span: Span,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct TokenStream {
+    pub trees: Vec<TokenTree>,
+    pub span: Span,
+    pub source_text: String,
+}
+
+impl TokenStream {
+    pub fn empty(span: Span) -> Self {
+        Self {
+            trees: Vec::new(),
+            span,
+            source_text: String::new(),
+        }
+    }
+
+    pub fn as_str(&self) -> String {
+        if !self.source_text.is_empty() {
+            return self.source_text.clone();
+        }
+        self.trees
+            .iter()
+            .map(TokenTree::as_str)
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    pub fn len(&self) -> usize {
+        self.trees.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.trees.is_empty()
+    }
+}
+
+impl TokenTree {
+    pub fn as_str(&self) -> String {
+        match self {
+            Self::Token(token) => token.kind.as_str().to_string(),
+            Self::RawText { content, .. } => content.clone(),
+            Self::Group { delim, stream, .. } => {
+                let (open, close) = match delim {
+                    Delim::Parenthesis => ("(", ")"),
+                    Delim::Brace => ("{", "}"),
+                    Delim::Bracket => ("[", "]"),
+                    Delim::None => ("", ""),
+                };
+                format!("{}{}{}", open, stream.as_str(), close)
+            }
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Clone)]
@@ -95,12 +242,13 @@ pub enum TokenKind {
     Throw, // throw
 
     //new meta
-    Leave,                                // leave
-    Yield,                                // yield
-    Goto,                                 // goto
-    LabelName(String),                    // label_name  @string
-    TemplateText(String),                 // Raw template text inside foreign blocks
-    TokenStream(String),                  // Balanced raw token stream from #{...}
+    Leave,                    // leave
+    Yield,                    // yield
+    Goto,                     // goto
+    LabelName(String),        // label_name  @string
+    TemplateText(String),     // Raw template text inside foreign blocks
+    TokenStream(TokenStream), // Balanced raw token trees from #{...}
+    RawText { content: String, span: Span },
     Unknown { text: String, span: Span }, // Unrecognized text within a TokenStream block
     // comments
     MultiLineComment,
@@ -264,7 +412,8 @@ impl TokenKind {
             TokenKind::Goto => "goto",
             TokenKind::LabelName(v) => v,
             TokenKind::TemplateText(v) => v,
-            TokenKind::TokenStream(v) => v,
+            TokenKind::TokenStream(_) => "TokenStream",
+            TokenKind::RawText { content, .. } => content,
             TokenKind::Unknown { text, .. } => text,
             TokenKind::TypeClass => "class",
             TokenKind::TypeMacro => "macro",
@@ -378,11 +527,7 @@ impl Token {
             kind,
             line,
             column,
-            span: Span {
-                lo: 0,
-                hi: 0,
-                ctxt: SyntaxContext::default(),
-            },
+            span: Span::DUMMY,
         }
     }
 

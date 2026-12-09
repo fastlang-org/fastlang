@@ -16,10 +16,6 @@ impl Parser {
         self.parse_macro_decl_inner(false, true)
     }
 
-    pub(crate) fn parse_macro_decl_with_attrs(&mut self, sealed: bool) -> Result<Decl, String> {
-        self.parse_macro_decl_inner(sealed, false)
-    }
-
     pub(crate) fn parse_macro_decl_inner(
         &mut self,
         sealed: bool,
@@ -155,6 +151,7 @@ impl Parser {
         }
 
         let decl = Decl::MacroDecl {
+            attributes: Vec::new(),
             visibility: std::mem::replace(&mut visibility, Visibility::Private),
             name,
             generics,
@@ -367,9 +364,15 @@ impl Parser {
         } else if let Some(kw) = MacroKeyword::from_token_kind(&self.peek().kind) {
             self.advance();
             pattern.push(MacroPatternItem::Keyword(kw));
-        } else if let TokenKind::TemplateText(text) | TokenKind::TokenStream(text) =
-            self.peek().kind.clone()
-        {
+        } else if matches!(
+            self.peek().kind,
+            TokenKind::TemplateText(_) | TokenKind::TokenStream(_)
+        ) {
+            let text = match self.peek().kind.clone() {
+                TokenKind::TemplateText(text) => text,
+                TokenKind::TokenStream(stream) => stream.as_str(),
+                _ => unreachable!(),
+            };
             self.advance(); // consume the balanced #{...} macro parameter signature
             let sub_tokens = Scanner::scan_all(&text);
             let mut sub_parser = Parser::new_with_aliases(sub_tokens, self.type_aliases.clone());
@@ -624,7 +627,7 @@ impl Parser {
         Ok(true)
     }
 
-    fn validate_macro_definition(&self, decl: &Decl) -> Result<(), String> {
+    pub(crate) fn validate_macro_definition(&self, decl: &Decl) -> Result<(), String> {
         let Decl::MacroDecl {
             name,
             pattern,
@@ -725,6 +728,9 @@ impl Parser {
                 ..
             } = existing
             {
+                if name == other && *other_sealed && pattern != other_pattern {
+                    return Err(format!("Cannot overload sealed macro '{}'", other));
+                }
                 if pattern == other_pattern && name != other && (*other_sealed || *sealed) {
                     if *other_sealed {
                         return Err(format!("Cannot overload sealed macro '{}'", other));

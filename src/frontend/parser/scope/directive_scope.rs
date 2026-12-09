@@ -42,6 +42,7 @@ impl Parser {
                     Stmt::Declaration(d) => decls.push(d),
                     Stmt::ThrowStmt(expr) => {
                         decls.push(Decl::DefineDecl {
+                            attributes: Vec::new(),
                             visibility: Visibility::Private,
                             name: String::new(),
                             type_alias: None,

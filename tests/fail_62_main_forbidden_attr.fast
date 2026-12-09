@@ -1,0 +1,5 @@
+// A run target cannot replace the process entrypoint itself.
+#[run(test)]
+fn main() -> int32 {
+    return 0;
+}

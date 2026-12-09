@@ -1992,6 +1992,13 @@ pub enum MacroPatternItem {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+pub struct Attribute {
+    pub name: String,
+    pub args: Vec<Expr>,
+    pub span: crate::frontend::lexer::token::Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub enum Decl {
     VarDecl {
         visibility: Visibility,
@@ -2057,6 +2064,7 @@ pub enum Decl {
         share_directive: Option<BlueprintShareDirective>,
     },
     ImplDecl {
+        attributes: Vec<Attribute>,
         target: String,
         target_generics: Vec<BaseType>,
         is_handle_impl: bool,
@@ -2066,6 +2074,11 @@ pub enum Decl {
     },
 
     StructDecl {
+        attributes: Vec<Attribute>,
+        repr_c: bool,
+        is_packed: bool,
+        deprecated: Option<Option<String>>,
+        must_use: bool,
         visibility: Visibility,
         name: String,
         handles: Vec<HandleMethods>,
@@ -2077,6 +2090,8 @@ pub enum Decl {
     },
 
     EnumDecl {
+        attributes: Vec<Attribute>,
+        deprecated: Option<Option<String>>,
         visibility: Visibility,
         name: String,
         underlying_type: Option<BaseType>,
@@ -2086,6 +2101,12 @@ pub enum Decl {
         variants: Vec<EnumVariant>,
     },
     FnDecl {
+        attributes: Vec<Attribute>,
+        is_inline: bool,
+        is_instance: bool,
+        extern_name: Option<String>,
+        deprecated: Option<Option<String>>,
+        must_use: bool,
         visibility: Visibility,
         is_virtual: bool,
         is_abstract: bool,
@@ -2139,12 +2160,14 @@ pub enum Decl {
         handle_block: Vec<Decl>,
     },
     DefineDecl {
+        attributes: Vec<Attribute>,
         visibility: Visibility,
         name: String,
         type_alias: Option<BaseType>,
         value: Option<Expr>,
     },
     MacroDecl {
+        attributes: Vec<Attribute>,
         visibility: Visibility,
         name: String,
         generics: Vec<BaseType>,
@@ -2165,6 +2188,15 @@ pub enum Decl {
 }
 
 impl Decl {
+    pub fn is_instance_method(&self) -> bool {
+        match self {
+            Decl::FnDecl {
+                body, is_instance, ..
+            } => body.iter().any(Stmt::uses_this) || *is_instance,
+            _ => false,
+        }
+    }
+
     /// Returns the declaration kind name when `decl` is a higher-level
     /// declaration that can never appear inside a function body or an
     /// executable block (only statements and variable/object declarations

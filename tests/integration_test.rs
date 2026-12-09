@@ -65,6 +65,50 @@ fn test_project_system_cli() {
         stdout
     );
 
+    fs::write(
+        app_dir.join("src/main.fast"),
+        "import std::fmt;\n#[test]\nfn run_test_entry() -> int32 { println(\"RUN_ATTRIBUTE_SELECTED\"); return 0; }\nfn main() -> int32 { println(\"MAIN_SHOULD_NOT_RUN\"); return 0; }\n",
+    )
+    .unwrap();
+    let output_run_target = Command::new(fast_bin)
+        .current_dir(&app_dir)
+        .arg("run")
+        .arg("test")
+        .output()
+        .expect("failed to run #[run(test)] target");
+    assert!(
+        output_run_target.status.success(),
+        "fast run test failed: {}",
+        String::from_utf8_lossy(&output_run_target.stderr)
+    );
+    let run_target_stdout = String::from_utf8_lossy(&output_run_target.stdout);
+    assert!(run_target_stdout.contains("RUN_ATTRIBUTE_SELECTED"));
+    assert!(!run_target_stdout.contains("MAIN_SHOULD_NOT_RUN"));
+
+    fs::write(
+        app_dir.join("src/entrypoints.fast"),
+        "#[run(module_entry)]\npublic fn module_entrypoint() -> int32 { return 42; }\n",
+    )
+    .unwrap();
+    fs::write(
+        app_dir.join("src/main.fast"),
+        "import std::fmt;\nimport entrypoints;\nfn main() -> int32 { println(\"MAIN_SHOULD_NOT_RUN\"); return 0; }\n",
+    )
+    .unwrap();
+    let output_module_target = Command::new(fast_bin)
+        .current_dir(&app_dir)
+        .arg("run")
+        .arg("module_entry")
+        .output()
+        .expect("failed to run cross-module #[run] target");
+    assert_eq!(
+        output_module_target.status.code(),
+        Some(42),
+        "cross-module fast run failed: stdout={}, stderr={}",
+        String::from_utf8_lossy(&output_module_target.stdout),
+        String::from_utf8_lossy(&output_module_target.stderr)
+    );
+
     // Verify on-demand std: only types, error, and imported fmt are generated
     assert!(
         app_dir.join("build/lib/std_types.hpp").exists(),
@@ -258,10 +302,11 @@ fn run_directory_tests(test_dir: &Path, backend: &str) {
 
             chunk_handles.push(thread::spawn(move || {
                 let filename = path.file_name().unwrap().to_str().unwrap().to_string();
-                if let Ok(filter) = std::env::var("FASTLANG_FILTER") {
-                    if !filter.is_empty() && !filename.contains(&filter) {
-                        return;
-                    }
+                if let Ok(filter) = std::env::var("FASTLANG_FILTER")
+                    && !filter.is_empty()
+                    && !filename.contains(&filter)
+                {
+                    return;
                 }
                 println!("--> Starting test: {}", filename);
                 let should_fail = filename.starts_with("fail_")

@@ -103,6 +103,7 @@ impl SemanticAnalyzer {
                 handle_block,
                 static_block,
                 constructor,
+                ..
             } => self.visit_struct_decl(
                 visibility,
                 name,
@@ -192,6 +193,7 @@ impl SemanticAnalyzer {
                 methods,
                 handle_block,
                 static_block,
+                ..
             } => self.visit_impl_decl(
                 target,
                 target_generics,
@@ -216,6 +218,7 @@ impl SemanticAnalyzer {
                 type_alias,
                 value,
                 visibility,
+                ..
             } => self.visit_define_decl(name, type_alias, value, visibility),
 
             Decl::NamespaceDecl { name, decls, .. } => self.visit_namespace_decl(name, decls),

@@ -661,6 +661,7 @@ fn prune_decl_for_reachability(
         }
 
         Decl::StructDecl {
+            attributes,
             visibility,
             name,
             handles,
@@ -669,6 +670,10 @@ fn prune_decl_for_reachability(
             handle_block,
             static_block,
             constructor,
+            repr_c,
+            is_packed,
+            deprecated,
+            must_use,
         } => {
             if !reachable.contains(name) {
                 return None;
@@ -694,6 +699,11 @@ fn prune_decl_for_reachability(
             };
 
             Some(Decl::StructDecl {
+                attributes: attributes.clone(),
+                repr_c: *repr_c,
+                is_packed: *is_packed,
+                deprecated: deprecated.clone(),
+                must_use: *must_use,
                 visibility: visibility.clone(),
                 name: name.clone(),
                 handles: handles.clone(),
@@ -706,6 +716,7 @@ fn prune_decl_for_reachability(
         }
 
         Decl::ImplDecl {
+            attributes,
             target,
             target_generics,
             is_handle_impl,
@@ -746,6 +757,7 @@ fn prune_decl_for_reachability(
                 None
             } else {
                 Some(Decl::ImplDecl {
+                    attributes: attributes.clone(),
                     target: target.clone(),
                     target_generics: target_generics.clone(),
                     is_handle_impl: *is_handle_impl,
@@ -757,6 +769,7 @@ fn prune_decl_for_reachability(
         }
 
         Decl::EnumDecl {
+            attributes,
             visibility,
             name,
             underlying_type,
@@ -764,6 +777,7 @@ fn prune_decl_for_reachability(
             handles,
             handle_block,
             variants,
+            deprecated,
         } => {
             if !reachable.contains(name) {
                 return None;
@@ -775,6 +789,8 @@ fn prune_decl_for_reachability(
             }
 
             Some(Decl::EnumDecl {
+                attributes: attributes.clone(),
+                deprecated: deprecated.clone(),
                 visibility: visibility.clone(),
                 name: name.clone(),
                 underlying_type: underlying_type.clone(),
@@ -879,6 +895,7 @@ fn main() {
         clean_artifacts,
         debug_errors,
         run_after_compile,
+        run_target,
         is_build_cmd: _,
         run_args,
         is_test_file: _,
@@ -911,6 +928,121 @@ fn main() {
         std::fs::write("ast_debug.txt", format!("{:#?}", program.main_ast)).unwrap();
     }
 
+    if let Some(run_name) = run_target.as_deref() {
+        let mut selected: Option<(String, BaseType)> = None;
+        for statement in &program.main_ast {
+            if let Stmt::Declaration(Decl::FnDecl {
+                name,
+                params,
+                return_type,
+                attributes,
+                ..
+            }) = statement
+            {
+                if attributes.iter().any(|attribute| {
+                    crate::middle_end::interpreter::attributes::AttributeRegistry::run_target(
+                        attribute,
+                    )
+                    .is_some_and(|target| target == run_name)
+                }) {
+                    if !params.is_empty() {
+                        eprintln!(
+                            "Error: #[run({})] function '{}' must not take parameters.",
+                            run_name, name
+                        );
+                        std::process::exit(1);
+                    }
+                    if selected.is_some() {
+                        eprintln!("Error: multiple functions use #[run({})].", run_name);
+                        std::process::exit(1);
+                    }
+                    selected = Some((name.clone(), return_type.clone()));
+                }
+            }
+        }
+        for module in &program.modules {
+            for statement in &module.ast {
+                if let Stmt::Declaration(Decl::FnDecl {
+                    name,
+                    params,
+                    return_type,
+                    attributes,
+                    ..
+                }) = statement
+                    && attributes.iter().any(|attribute| {
+                        crate::middle_end::interpreter::attributes::AttributeRegistry::run_target(
+                            attribute,
+                        )
+                        .is_some_and(|target| target == run_name)
+                    })
+                {
+                    if !params.is_empty() {
+                        eprintln!(
+                            "Error: #[run({})] function '{}' must not take parameters.",
+                            run_name, name
+                        );
+                        std::process::exit(1);
+                    }
+                    if selected.is_some() {
+                        eprintln!("Error: multiple functions use #[run({})].", run_name);
+                        std::process::exit(1);
+                    }
+                    let module_scope = module.name.replace('/', "::");
+                    selected = Some((format!("{}::{}", module_scope, name), return_type.clone()));
+                }
+            }
+        }
+        let Some((function_name, return_type)) = selected else {
+            eprintln!(
+                "Error: no function annotated with #[run({})] was found.",
+                run_name
+            );
+            std::process::exit(1);
+        };
+        let call = Expr::Call {
+            callee: Box::new(Expr::Identifier(function_name)),
+            generics: Vec::new(),
+            args: Vec::new(),
+        };
+        let main_body = if return_type == BaseType::Void {
+            vec![
+                Stmt::ExpressionStmt(call),
+                Stmt::ReturnStmt(Some(Expr::LiteralInt(0))),
+            ]
+        } else {
+            vec![Stmt::ReturnStmt(Some(call))]
+        };
+        let mut replaced_main = false;
+        for statement in &mut program.main_ast {
+            if let Stmt::Declaration(Decl::FnDecl { name, body, .. }) = statement
+                && name == "main"
+            {
+                *body = main_body.clone();
+                replaced_main = true;
+                break;
+            }
+        }
+        if !replaced_main {
+            program.main_ast.push(Stmt::Declaration(Decl::FnDecl {
+                attributes: Vec::new(),
+                is_inline: false,
+                is_instance: false,
+                extern_name: None,
+                deprecated: None,
+                must_use: false,
+                visibility: crate::frontend::parser::ast::Visibility::Private,
+                is_virtual: false,
+                is_abstract: false,
+                is_prototype: false,
+                name: "main".to_string(),
+                generics: Vec::new(),
+                params: Vec::new(),
+                return_type: BaseType::Int(crate::frontend::parser::ast::Size::S32),
+                body: main_body,
+            }));
+        }
+    }
+
     if emit_ast {
         let json_str = ast_to_json_string(&program.main_ast);
         if let Some(out_f) = ast_output_file {
@@ -920,6 +1052,21 @@ fn main() {
             println!("{}", json_str);
         }
         return;
+    }
+
+    for module in &mut program.modules {
+        if let Err(error) =
+            crate::middle_end::interpreter::attributes::evaluate_attributes(&mut module.ast)
+        {
+            eprintln!("{}", error);
+            std::process::exit(1);
+        }
+    }
+    if let Err(error) =
+        crate::middle_end::interpreter::attributes::evaluate_attributes(&mut program.main_ast)
+    {
+        eprintln!("{}", error);
+        std::process::exit(1);
     }
 
     let mut envs: HashMap<String, Rc<RefCell<Environment>>> = HashMap::new();

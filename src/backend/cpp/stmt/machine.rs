@@ -325,7 +325,6 @@ impl CodeGenerator {
                             Stmt::Declaration(Decl::VarDecl {
                                 name: f_name,
                                 value,
-                                assign_op: _,
                                 ..
                             }) => {
                                 if field_names.contains(f_name) {

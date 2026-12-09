@@ -3687,7 +3687,33 @@ enum Vocab : str {
     () = Noun(str),
 }
 //also `set io;` :
-
-macro _self_replace_ &[^][&[.][feild : ident] | {bd : block}] -> {
-   if(feild.)
+// ^.feild , ^.method() , ^.{}
+#[super(item : struct)]
+macro _self_replace_ &[^][&[.][feild : ident]<...T>(args : ...T)? | &[.]?{bd : block}] -> {
+  if(feild.get_or() != ident()) {
+    if(args){
+        return in {
+            item.feild(...args);
+        }
+    }else{
+        return in {
+            item.feild;
+        }
+    }
+  }else {
+    return in {
+        item {
+            bd
+        };
+    }
+  }
 } 
+
+/*
+    pub const DUMMY: Self = Self {
+        file: FileId(0),
+        lo: 0,
+        hi: 0,
+        ctxt: SyntaxContext::ROOT,
+    };
+*/

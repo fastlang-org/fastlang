@@ -13,13 +13,25 @@ fn unsupported(feature: &str) -> String {
 pub(crate) fn is_primitive_type_name(name: &str) -> bool {
     matches!(
         name,
-        "int8" | "int16" | "int32" | "int64" | "int128"
-            | "uint8" | "uint16" | "uint32" | "uint64" | "uint128"
-            | "isize" | "usize"
-            | "float32" | "float64"
-            | "char" | "uchar"
+        "int8"
+            | "int16"
+            | "int32"
+            | "int64"
+            | "int128"
+            | "uint8"
+            | "uint16"
+            | "uint32"
+            | "uint64"
+            | "uint128"
+            | "isize"
+            | "usize"
+            | "float32"
+            | "float64"
+            | "char"
+            | "uchar"
             | "bool"
-            | "str" | "ustr"
+            | "str"
+            | "ustr"
             | "void"
     )
 }
@@ -50,6 +62,8 @@ impl C99Generator {
             }
             Decl::StructDecl {
                 name,
+                repr_c,
+                is_packed,
                 public_block,
                 private_block,
                 handle_block,
@@ -74,6 +88,8 @@ impl C99Generator {
                 self.structs.push(StructDef {
                     name: name.clone(),
                     fields,
+                    repr_c: *repr_c,
+                    is_packed: *is_packed,
                 });
                 // Operator-overload (`handle`) methods are instance methods on
                 // the struct, lowered to `Name__handle(Name* this, ...)`.
@@ -107,6 +123,8 @@ impl C99Generator {
                 self.structs.push(StructDef {
                     name: name.clone(),
                     fields,
+                    repr_c: false,
+                    is_packed: false,
                 });
                 // Collect methods from public/private blocks (inline methods)
                 // and the handle block (operator/handle methods).
@@ -143,6 +161,8 @@ impl C99Generator {
                 return_type,
                 is_prototype,
                 generics,
+                extern_name,
+                is_inline,
                 ..
             } => {
                 // Skip generic functions; not implemented yet (needs
@@ -158,7 +178,9 @@ impl C99Generator {
                     .iter()
                     .map(|p| (p.name.clone(), p.type_node.clone()))
                     .collect();
-                let c_name = self.assign_c_name(name, None);
+                let c_name = extern_name
+                    .clone()
+                    .unwrap_or_else(|| self.assign_c_name(name, None));
                 self.fns.push(FnSig {
                     c_name,
                     base_name: name.clone(),
@@ -167,6 +189,7 @@ impl C99Generator {
                     params: sig_params,
                     is_method: false,
                     impl_target: None,
+                    is_inline: *is_inline,
                 });
             }
             Decl::ExternFnDecl {
@@ -244,16 +267,16 @@ impl C99Generator {
                 name,
                 params,
                 return_type,
-                body,
                 is_prototype,
                 generics,
+                is_inline,
                 ..
             } = m
             {
                 if *is_prototype || !generics.is_empty() {
                     continue;
                 }
-                let is_instance = self.method_uses_this(body);
+                let is_instance = m.is_instance_method();
                 let mut sig_params: Vec<(String, BaseType)> = Vec::new();
                 if is_instance {
                     let struct_ty = BaseType::Struct {
@@ -279,6 +302,7 @@ impl C99Generator {
                     params: sig_params,
                     is_method: true,
                     impl_target: Some(target.to_string()),
+                    is_inline: *is_inline,
                 });
             }
         }

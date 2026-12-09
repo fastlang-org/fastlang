@@ -355,6 +355,7 @@ impl Parser {
             }
             self.member_scope_depth -= 1;
             return Ok(Decl::ImplDecl {
+                attributes: Vec::new(),
                 target,
                 target_generics,
                 is_handle_impl: true,
@@ -392,6 +393,7 @@ impl Parser {
             }
             self.member_scope_depth -= 1;
             return Ok(Decl::ImplDecl {
+                attributes: Vec::new(),
                 target,
                 target_generics,
                 is_handle_impl: false,
@@ -539,6 +541,7 @@ impl Parser {
 
         self.member_scope_depth -= 1;
         Ok(Decl::ImplDecl {
+            attributes: Vec::new(),
             target,
             target_generics,
             is_handle_impl: false,

@@ -1,3 +1,4 @@
+pub mod attributes;
 pub mod env;
 pub mod eval;
 pub mod fast_type;

@@ -140,7 +140,7 @@ impl CodeGenerator {
                 if name.starts_with('@') {
                     format!("fastlang_string_create_from_ptr(\"{}\")", name)
                 } else {
-                    cpp_safe_name(name)
+                    cpp_safe_name(self.extern_symbols.get(name).map_or(name, String::as_str))
                 }
             }
             Expr::This => {

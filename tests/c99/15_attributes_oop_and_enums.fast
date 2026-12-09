@@ -1,0 +1,48 @@
+// C99 attribute parser, ABI/layout, and enum-lowering coverage.
+#[repr(C)]
+#[packed]
+struct C99AttributeLayout -> {
+    public -> {
+        int32 value = 8;
+    }
+}
+
+#[extern_name("fastlang_c99_attribute_symbol")]
+fn c99_attribute_abi_symbol() -> int32 {
+    return 31;
+}
+
+#[deprecated("use the replacement API")]
+fn c99_deprecated_attribute_target() -> int32 {
+    return 6;
+}
+
+#[must_use]
+fn c99_must_use_attribute_target() -> int32 {
+    return 7;
+}
+
+#[test]
+fn c99_attribute_test_alias() -> int32 {
+    return 0;
+}
+#[inline]
+fn c99_attribute_value() -> int32 {
+    return 23;
+}
+
+#[auto_key(upper)]
+enum C99AttributeVerb: str {
+    GET;
+    POST;
+}
+
+fn main() -> int32 {
+    if (c99_attribute_abi_symbol() != 31 || c99_deprecated_attribute_target() != 6 || c99_must_use_attribute_target() != 7) {
+        return 1;
+    }
+    if (c99_attribute_value() != 23) {
+        return 1;
+    }
+    return 0;
+}

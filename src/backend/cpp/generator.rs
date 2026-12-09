@@ -42,6 +42,7 @@ pub struct CodeGenerator {
     pub(crate) used_enums: HashSet<String>,
     pub(crate) namespaces: HashSet<String>,
     pub(crate) forward_declared_fns: HashSet<String>,
+    pub(crate) extern_symbols: HashMap<String, String>,
     pub(crate) type_aliases: HashMap<String, String>,
     pub(crate) foreign_types: HashSet<String>,
     pub(crate) in_static_block: bool,
@@ -93,6 +94,7 @@ impl CodeGenerator {
             types_with_drop: HashSet::new(),
             namespaces: HashSet::new(),
             forward_declared_fns: HashSet::new(),
+            extern_symbols: HashMap::new(),
             type_aliases: HashMap::new(),
             foreign_types: HashSet::new(),
             in_static_block: false,
@@ -372,6 +374,14 @@ impl CodeGenerator {
 
     pub fn scan_declarations(&mut self, flat_ast: &[Stmt]) {
         for stmt in flat_ast {
+            if let Stmt::Declaration(Decl::FnDecl {
+                name,
+                extern_name: Some(symbol),
+                ..
+            }) = stmt
+            {
+                self.extern_symbols.insert(name.clone(), symbol.clone());
+            }
             if let Stmt::Declaration(Decl::BlueprintDecl {
                 name,
                 definition,
@@ -785,6 +795,7 @@ impl CodeGenerator {
                 methods,
                 handle_block,
                 static_block,
+                ..
             }) = stmt
             {
                 if target == "type" {
@@ -1162,7 +1173,7 @@ impl CodeGenerator {
                                     continue;
                                 }
                             }
-                            let is_instance = m.uses_this();
+                            let is_instance = m.is_instance_method();
                             if !is_instance {
                                 self.in_static_block = true;
                             }

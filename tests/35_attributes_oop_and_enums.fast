@@ -1,0 +1,54 @@
+// Attribute parser, ABI/layout, and enum-lowering coverage.
+#[repr(C)]
+#[packed]
+struct AttributeLayout -> {
+    public -> {
+        int32 value = 5;
+    }
+}
+
+#[extern_name("fastlang_attribute_symbol")]
+fn attribute_abi_symbol() -> int32 {
+    return 29;
+}
+
+#[deprecated("use the replacement API")]
+fn deprecated_attribute_target() -> int32 {
+    return 3;
+}
+
+#[must_use]
+fn must_use_attribute_target() -> int32 {
+    return 4;
+}
+
+#[test]
+fn attribute_test_alias() -> int32 {
+    return 0;
+}
+define InlineAlias = #[inline];
+#[InlineAlias]
+fn attribute_inline_value() -> int32 {
+    return 17;
+}
+
+#[run(test)]
+fn attribute_run_target() -> int32 {
+    return 0;
+}
+
+#[auto_key(lower)]
+enum AttributeVerb: str {
+    GET;
+    POST;
+}
+
+fn main() -> int32 {
+    if (attribute_abi_symbol() != 29 || deprecated_attribute_target() != 3 || must_use_attribute_target() != 4) {
+        return 1;
+    }
+    if (attribute_inline_value() != 17) {
+        return 1;
+    }
+    return 0;
+}

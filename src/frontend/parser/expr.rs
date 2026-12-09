@@ -787,8 +787,13 @@ impl Parser {
                 self.advance();
                 self.parse_interpolated_string(&val)
             }
-            TokenKind::TemplateText(t) | TokenKind::TokenStream(t) => {
+            TokenKind::TemplateText(t) => {
                 let val = t.clone();
+                self.advance();
+                self.parse_interpolated_string(&val)
+            }
+            TokenKind::TokenStream(stream) => {
+                let val = stream.as_str();
                 self.advance();
                 self.parse_interpolated_string(&val)
             }
@@ -2119,49 +2124,49 @@ impl Parser {
 
                 if let Some(MacroPatternItem::BlockParam { .. }) = pattern.get(1) {
                     let mut block_text = String::new();
-                    if let TokenKind::TemplateText(text) | TokenKind::TokenStream(text) =
-                        &self.peek().kind
-                    {
-                        block_text = text.clone();
-                        self.advance();
-                    } else {
-                        if self.peek().kind == TokenKind::Hash {
+                    match &self.peek().kind {
+                        TokenKind::TemplateText(text) => {
+                            block_text = text.clone();
                             self.advance();
                         }
-                        if self.peek().kind == TokenKind::LBrace {
+                        TokenKind::TokenStream(stream) => {
+                            block_text = stream.as_str();
                             self.advance();
-                            let mut depth = 1;
-                            while !self.is_at_end() && depth > 0 {
-                                if self.peek().kind == TokenKind::LBrace {
-                                    depth += 1;
-                                    block_text.push('{');
-                                } else if self.peek().kind == TokenKind::RBrace {
-                                    depth -= 1;
-                                    if depth == 0 {
-                                        self.advance();
-                                        break;
-                                    }
-                                    block_text.push('}');
-                                } else {
-                                    let temp_str;
-                                    let tok_str = match &self.peek().kind {
-                                        TokenKind::TemplateText(t) | TokenKind::TokenStream(t) => {
-                                            t.as_str()
-                                        }
-                                        other => {
-                                            temp_str = other.as_str();
-                                            &temp_str
-                                        }
-                                    };
-                                    if !block_text.is_empty()
-                                        && !block_text.ends_with('\n')
-                                        && !block_text.ends_with(' ')
-                                    {
-                                        block_text.push(' ');
-                                    }
-                                    block_text.push_str(tok_str);
-                                }
+                        }
+                        _ => {
+                            if self.peek().kind == TokenKind::Hash {
                                 self.advance();
+                            }
+                            if self.peek().kind == TokenKind::LBrace {
+                                self.advance();
+                                let mut depth = 1;
+                                while !self.is_at_end() && depth > 0 {
+                                    if self.peek().kind == TokenKind::LBrace {
+                                        depth += 1;
+                                        block_text.push('{');
+                                    } else if self.peek().kind == TokenKind::RBrace {
+                                        depth -= 1;
+                                        if depth == 0 {
+                                            self.advance();
+                                            break;
+                                        }
+                                        block_text.push('}');
+                                    } else {
+                                        let tok_str = match &self.peek().kind {
+                                            TokenKind::TemplateText(text) => text.clone(),
+                                            TokenKind::TokenStream(stream) => stream.as_str(),
+                                            other => other.as_str().to_string(),
+                                        };
+                                        if !block_text.is_empty()
+                                            && !block_text.ends_with('\n')
+                                            && !block_text.ends_with(' ')
+                                        {
+                                            block_text.push(' ');
+                                        }
+                                        block_text.push_str(&tok_str);
+                                    }
+                                    self.advance();
+                                }
                             }
                         }
                     }

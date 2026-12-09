@@ -710,7 +710,6 @@ impl CodeGenerator {
             handle_block,
             constructor,
             generics,
-            visibility: _,
             ..
         } = decl
         {
@@ -918,12 +917,12 @@ impl CodeGenerator {
     pub(crate) fn visit_struct_decl(&mut self, decl: &Decl) {
         if let Decl::StructDecl {
             name,
+            is_packed,
             public_block,
             private_block,
             static_block,
             constructor,
             handle_block,
-            visibility: _,
             ..
         } = decl
         {
@@ -934,7 +933,12 @@ impl CodeGenerator {
             let old_class_name = self.current_class_name.clone();
             self.in_class_or_scope = true;
             self.current_class_name = Some(name.clone());
-            self.emit(&format!("struct {} {{", name));
+            let packed_attr = if *is_packed {
+                " __attribute__((packed))"
+            } else {
+                ""
+            };
+            self.emit(&format!("struct{} {} {{", packed_attr, name));
             self.indent_level += 1;
             if decls_use_flag(public_block, &Flag::Broken)
                 || decls_use_flag(private_block, &Flag::Broken)
