@@ -1,5 +1,5 @@
 // Test 29: Executable bare blocks (name { } / name -> T { }) vs modules (name :: { })
-import std::fmt;
+import std::fmt::*;
 
 empty_blk {
 }

@@ -1,5 +1,5 @@
-import std::fmt;
-import std::error;
+import std::fmt::*;
+import std::error::*;
 
 // EXPECT: caught: 42
 // EXPECT: after: done

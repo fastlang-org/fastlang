@@ -1,4 +1,4 @@
-import std::error;
+import std::error::*;
 import @c "clib/fmt.h";
 
 extern @c "clib/fmt.h" ::  {

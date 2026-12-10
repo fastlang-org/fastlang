@@ -1,5 +1,5 @@
-import std::fmt;
-import std::error;
+import std::fmt::*;
+import std::error::*;
 
 // EXPECT: inner: 1
 // EXPECT: inner2: 2

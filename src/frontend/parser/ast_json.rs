@@ -294,12 +294,16 @@ pub fn decl_to_json(decl: &Decl) -> Value {
             imports,
             abi,
             alias,
+            is_public,
+            glob,
         } => json!({
             "type": "Import",
             "module": module_path.join("/"),
             "imports": imports,
             "abi": abi,
-            "alias": alias
+            "alias": alias,
+            "is_public": is_public,
+            "glob": glob
         }),
         Decl::NamespaceDecl {
             visibility,

@@ -1,5 +1,5 @@
 // Golden fixture: bracket-parameter macro expansion.
-import std::fmt;
+import std::fmt::*;
 
 macro greet[name: str] -> {
     return in {

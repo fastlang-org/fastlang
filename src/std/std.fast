@@ -1,6 +1,6 @@
 // FastLang Standard Library: Core Prelude, types and error included
-import std::types;
-import std::error;
+import std::types::*;
+import std::error::*;
 using types;
 
 

@@ -1,4 +1,4 @@
-import std::string;
+import std::string::*;
 
 class DatabaseError extends Error -> {
     public -> {

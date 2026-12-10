@@ -1,5 +1,5 @@
 // FastLang Example: Smart Pointers & Memory Management (.fast)
-import std::fmt;
+import std::fmt::*;
 
 class User -> {
     public -> {

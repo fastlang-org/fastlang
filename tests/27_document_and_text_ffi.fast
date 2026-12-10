@@ -6,10 +6,10 @@
 // EXPECT: Dynamic variable ext=custom matched Default Raw: something
 // EXPECT: --- Document and Text FFI Tests Passed Successfully ---
 
-import std::fmt;
-import std::types;
-import std::document;
-import std::time;
+import std::fmt::*;
+import std::types::*;
+import std::document::*;
+import std::time::*;
 
 using document;
 

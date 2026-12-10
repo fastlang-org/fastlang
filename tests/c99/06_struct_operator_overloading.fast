@@ -1,4 +1,4 @@
-import std::fmt;
+import std::fmt::*;
 
 // EXPECT: add: 4,6
 // EXPECT: sub: 2,2

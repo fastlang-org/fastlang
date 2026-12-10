@@ -955,6 +955,96 @@ impl SemanticAnalyzer {
                             .define_blueprint(bp_name, bp_data);
                     }
                 }
+                // Module/namespace path using: `using foo::bar;`,
+                // `using foo::bar::*;`, `using foo::bar::sym;`, and plain
+                // `using bar;` where `bar::` qualified symbols were injected.
+                let path = name.strip_suffix("::*").unwrap_or(name.as_str());
+                let prefix = format!("{}::", path);
+                let has_prefixed = self
+                    .current_env
+                    .borrow()
+                    .symbols
+                    .keys()
+                    .any(|k| k.starts_with(&prefix))
+                    || self.fn_overloads.keys().any(|k| k.starts_with(&prefix));
+                if path.contains("::") || has_prefixed {
+                    let (sym_matches, bp_matches, fn_matches) = {
+                        let env = self.current_env.borrow();
+                        let syms: Vec<(String, SymbolInfo)> = env
+                            .symbols
+                            .iter()
+                            .filter(|(k, _)| k.starts_with(&prefix))
+                            .map(|(k, v)| (k[prefix.len()..].to_string(), v.clone()))
+                            .collect();
+                        let bps: Vec<(String, BlueprintData)> = env
+                            .blueprints
+                            .iter()
+                            .filter(|(k, _)| k.starts_with(&prefix))
+                            .map(|(k, v)| (k[prefix.len()..].to_string(), v.clone()))
+                            .collect();
+                        let fns: Vec<(String, Vec<FnSignature>)> = self
+                            .fn_overloads
+                            .iter()
+                            .filter(|(k, _)| k.starts_with(&prefix))
+                            .map(|(k, v)| (k[prefix.len()..].to_string(), v.clone()))
+                            .collect();
+                        (syms, bps, fns)
+                    };
+                    for (short, info) in sym_matches {
+                        self.current_env.borrow_mut().define_or_update(short, info);
+                    }
+                    for (short, bp) in bp_matches {
+                        self.current_env.borrow_mut().define_blueprint(short, bp);
+                    }
+                    for (short, sigs) in fn_matches {
+                        self.fn_overloads.entry(short).or_default().extend(sigs);
+                    }
+                    // Single-symbol using: the full path is itself a qualified key.
+                    let short_single = path.rsplit("::").next().unwrap_or(path);
+                    // Inline-namespace resolution: `using ns::sym;` / `using ns::*;`
+                    // where symbols live in a namespace env rather than flat keys.
+                    let ns_env_opt = self.current_env.borrow().lookup_namespace(path);
+                    if let Some(ns_env) = ns_env_opt {
+                        let (symbols, blueprints) = {
+                            let borrowed = ns_env.borrow();
+                            (borrowed.symbols.clone(), borrowed.blueprints.clone())
+                        };
+                        for (sym_name, sym_info) in symbols {
+                            self.current_env
+                                .borrow_mut()
+                                .define_or_update(sym_name, sym_info);
+                        }
+                        for (bp_name, bp_data) in blueprints {
+                            self.current_env
+                                .borrow_mut()
+                                .define_blueprint(bp_name, bp_data);
+                        }
+                    }
+                    let segments: Vec<&str> = path.split("::").collect();
+                    if segments.len() > 1 {
+                        let qualified_info = self.current_env.borrow().lookup_qualified(
+                            &segments[..segments.len() - 1],
+                            segments[segments.len() - 1],
+                        );
+                        if let Some(info) = qualified_info {
+                            self.current_env
+                                .borrow_mut()
+                                .define_or_update(short_single.to_string(), info);
+                        }
+                    }
+                    let single_info = self.current_env.borrow().symbols.get(path).cloned();
+                    if let Some(info) = single_info {
+                        self.current_env
+                            .borrow_mut()
+                            .define_or_update(short_single.to_string(), info);
+                    }
+                    if let Some(sigs) = self.fn_overloads.get(path).cloned() {
+                        self.fn_overloads
+                            .entry(short_single.to_string())
+                            .or_default()
+                            .extend(sigs);
+                    }
+                }
             }
             _ => {}
         }

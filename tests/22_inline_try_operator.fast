@@ -1,5 +1,5 @@
 // Test 22: Inline Try Operator '?' (Error Propagation and Handling)
-import std::fmt;
+import std::fmt::*;
 
 fn compute_ok() -> Result<int32> {
     return Ok(100);

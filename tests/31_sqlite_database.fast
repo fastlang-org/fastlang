@@ -7,8 +7,8 @@
 // EXPECT: User #2: trezone (Score: 100)
 // EXPECT: SQLite statement finalized and database closed
 // EXPECT: ALL 31_SQLITE_DATABASE TESTS PASSED
-import std::fmt;
-import std::sql;
+import std::fmt::*;
+import std::sql::*;
 
 fn main() -> void {
     fmt::println("Testing FastLang SQLite Engine...");

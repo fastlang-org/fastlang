@@ -1,5 +1,5 @@
 import std;
-import std::fmt;
+import std::fmt::*;
 
 fn test_grouped((a, b): int32, c: float) -> int32 {
     println("a = ", a, ", b = ", b, ", c = ", c);

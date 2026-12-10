@@ -1,6 +1,6 @@
 // Comprehensive Suite 03: Functions, Overloading, Recursion, Default Parameters, and IIFE
 import std;
-import std::fmt;
+import std::fmt::*;
 
 fn add_vals(a: int32, b: int32) -> int32 {
     return a + b;

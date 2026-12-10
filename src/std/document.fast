@@ -1,6 +1,6 @@
 // FastLang Standard Library: Unified Document Architecture
-import std::types;
-import std::time;
+import std::types::*;
+import std::time::*;
 
 using types;
 using time;

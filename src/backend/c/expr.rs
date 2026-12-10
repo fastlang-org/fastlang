@@ -41,10 +41,8 @@ impl C99Generator {
                     "*" => format!("(*{})", inner),
                     "&" => format!("(&{})", inner),
                     _ => {
-                        return Err(self.unsupported_with_context(&format!(
-                            "unary operator `{}`",
-                            operator
-                        )));
+                        return Err(self
+                            .unsupported_with_context(&format!("unary operator `{}`", operator)));
                     }
                 })
             }
@@ -80,10 +78,8 @@ impl C99Generator {
                     "<<" => "<<",
                     ">>" => ">>",
                     _ => {
-                        return Err(self.unsupported_with_context(&format!(
-                            "binary operator `{}`",
-                            operator
-                        )));
+                        return Err(self
+                            .unsupported_with_context(&format!("binary operator `{}`", operator)));
                     }
                 };
                 Ok(format!("({} {} {})", l, op, r))
@@ -133,10 +129,10 @@ impl C99Generator {
                 match operator.as_str() {
                     "++" => Ok(format!("(++{})", e)),
                     "--" => Ok(format!("(--{})", e)),
-                    _ => Err(self.unsupported_with_context(&format!(
-                        "prefix operator `{}`",
-                        operator
-                    ))),
+                    _ => {
+                        Err(self
+                            .unsupported_with_context(&format!("prefix operator `{}`", operator)))
+                    }
                 }
             }
 
@@ -145,10 +141,10 @@ impl C99Generator {
                 match operator.as_str() {
                     "++" => Ok(format!("({}++)", e)),
                     "--" => Ok(format!("({}--)", e)),
-                    _ => Err(self.unsupported_with_context(&format!(
-                        "postfix operator `{}`",
-                        operator
-                    ))),
+                    _ => {
+                        Err(self
+                            .unsupported_with_context(&format!("postfix operator `{}`", operator)))
+                    }
                 }
             }
 
@@ -233,6 +229,14 @@ impl C99Generator {
             let mut arg_codes = Vec::new();
             for a in args {
                 arg_codes.push(self.visit_expr(a)?);
+            }
+            // File-module functions are collected with bare C names (no
+            // namespace prefix); resolve by property name + arity first so
+            // qualified calls to imported modules link correctly.
+            if let Expr::Identifier(prop_name) = &**property
+                && let Some(c_name) = self.resolve_call_target(prop_name, args.len())
+            {
+                return Ok(format!("{}({})", c_name, arg_codes.join(", ")));
             }
             return Ok(format!("{}__{}({})", namespace, prop, arg_codes.join(", ")));
         }

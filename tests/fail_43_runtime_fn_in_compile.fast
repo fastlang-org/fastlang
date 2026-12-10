@@ -1,4 +1,4 @@
-import std::fmt;
+import std::fmt::*;
 fn test() -> void {
   @compile {
     println("test");

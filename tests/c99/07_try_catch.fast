@@ -1,4 +1,4 @@
-import std::fmt;
+import std::fmt::*;
 
 // EXPECT: result: 10
 // EXPECT: caught code: -1

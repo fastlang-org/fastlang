@@ -2,11 +2,11 @@
 // MANUAL_RUN
 // Run this example: cargo run -- examples/htmx_counter_server.fast
 // Then open your browser at: http://localhost:8080
-import std::net;
-import std::http;
-import std::fmt;
-import std::io;
-import std::html;
+import std::net::*;
+import std::http::*;
+import std::fmt::*;
+import std::io::*;
+import std::html::*;
 
 using http;
 using html;

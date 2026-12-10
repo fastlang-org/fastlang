@@ -1,5 +1,5 @@
 // Test 34: body-less fn prototypes, forward declarations, and 'set' as a normal identifier
-import std::fmt;
+import std::fmt::*;
 
 // Forward declaration (prototype) with named parameters
 fn add(a: int32, b: int32) -> int32;

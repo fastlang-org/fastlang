@@ -248,32 +248,6 @@ pub fn report_semantic_error(file: &str, source: Option<&str>, err_msg: &str) {
     }
 }
 
-fn module_import_deps(ast: &[Stmt]) -> Vec<(String, Option<Vec<String>>)> {
-    ast.iter()
-        .filter_map(|stmt| {
-            if let Stmt::Declaration(Decl::Import {
-                module_path,
-                imports,
-                abi,
-                ..
-            }) = stmt
-            {
-                if abi.is_some()
-                    || module_path
-                        .first()
-                        .is_some_and(|p| p.ends_with(".h") || p.ends_with(".hpp"))
-                {
-                    None
-                } else {
-                    Some((module_path.join("/"), imports.clone()))
-                }
-            } else {
-                None
-            }
-        })
-        .collect()
-}
-
 fn collect_used_clib_sources(ast_sets: &[&[Stmt]]) -> (HashSet<String>, HashSet<String>) {
     let mut used_headers = HashSet::new();
     let mut used_sources = HashSet::new();
@@ -321,6 +295,8 @@ fn inject_module_exports(
     all_fn_overloads: &HashMap<String, HashMap<String, Vec<FnSignature>>>,
     all_macro_overloads: &HashMap<String, HashMap<String, Vec<(Vec<Param>, BaseType, Vec<Stmt>)>>>,
     debug: bool,
+    flatten: bool,
+    alias: Option<&str>,
 ) -> Result<(), String> {
     let env = envs
         .get(dep_name)
@@ -330,6 +306,9 @@ fn inject_module_exports(
     let mut prefixes = vec![base_name.to_string()];
     if full_path != base_name {
         prefixes.push(full_path);
+    }
+    if let Some(alias) = alias {
+        prefixes = vec![alias.to_string()];
     }
 
     let symbols = env.borrow().symbols.clone();
@@ -343,11 +322,13 @@ fn inject_module_exports(
                 if debug {
                     println!("Module {} injected symbol: {}", dep_name, sym_name);
                 }
-                analyzer
-                    .current_env
-                    .borrow_mut()
-                    .define(sym_name.clone(), info.clone())
-                    .ok();
+                if flatten || sym_name.contains("::") {
+                    analyzer
+                        .current_env
+                        .borrow_mut()
+                        .define(sym_name.clone(), info.clone())
+                        .ok();
+                }
                 if !sym_name.contains("::") {
                     for prefix in &prefixes {
                         let qual = format!("{}::{}", prefix, sym_name);
@@ -371,11 +352,13 @@ fn inject_module_exports(
                 None => true,
             };
             if should_inject {
-                analyzer
-                    .fn_overloads
-                    .entry(fn_name.clone())
-                    .or_default()
-                    .extend(sigs.clone());
+                if flatten || fn_name.contains("::") {
+                    analyzer
+                        .fn_overloads
+                        .entry(fn_name.clone())
+                        .or_default()
+                        .extend(sigs.clone());
+                }
                 if without_dollar != fn_name {
                     analyzer
                         .fn_overloads
@@ -404,11 +387,13 @@ fn inject_module_exports(
                 None => true,
             };
             if should_inject {
-                analyzer
-                    .macro_overloads
-                    .entry(m_name.clone())
-                    .or_default()
-                    .extend(overloads.clone());
+                if flatten || m_name.contains("::") {
+                    analyzer
+                        .macro_overloads
+                        .entry(m_name.clone())
+                        .or_default()
+                        .extend(overloads.clone());
+                }
                 if without_dollar != m_name {
                     analyzer
                         .macro_overloads
@@ -471,10 +456,12 @@ fn inject_module_exports(
                 if !bp_data.generics.is_empty() {
                     cur_bp.generics = bp_data.generics.clone();
                 }
-                analyzer
-                    .current_env
-                    .borrow_mut()
-                    .define_blueprint(bp_name.clone(), cur_bp.clone());
+                if flatten || bp_name.contains("::") {
+                    analyzer
+                        .current_env
+                        .borrow_mut()
+                        .define_blueprint(bp_name.clone(), cur_bp.clone());
+                }
                 if !bp_name.contains("::") {
                     for prefix in &prefixes {
                         let qual = format!("{}::{}", prefix, bp_name);
@@ -485,10 +472,12 @@ fn inject_module_exports(
                     }
                 }
             } else {
-                analyzer
-                    .current_env
-                    .borrow_mut()
-                    .define_blueprint(bp_name.clone(), bp_data.clone());
+                if flatten || bp_name.contains("::") {
+                    analyzer
+                        .current_env
+                        .borrow_mut()
+                        .define_blueprint(bp_name.clone(), bp_data.clone());
+                }
                 if !bp_name.contains("::") {
                     for prefix in &prefixes {
                         let qual = format!("{}::{}", prefix, bp_name);
@@ -920,9 +909,7 @@ fn main() {
     let mut program = match loader.load(&path, target.as_deref()) {
         Ok(p) => p,
         Err(e) => {
-            if e.starts_with("Entry file") || e.starts_with("Target module") {
-                eprintln!("{}", e);
-            }
+            eprintln!("{}", e);
             std::process::exit(1);
         }
     };
@@ -1092,8 +1079,11 @@ fn main() {
                 continue;
             }
 
-            let deps = module_import_deps(&module.ast);
-            if !deps.iter().all(|(dep, _)| analyzed_modules.contains(dep)) {
+            let deps = loader.collect_deps_from_ast(&module.ast);
+            if !deps
+                .iter()
+                .all(|dep| analyzed_modules.contains(&dep.module))
+            {
                 continue;
             }
 
@@ -1112,6 +1102,8 @@ fn main() {
                     &all_fn_overloads,
                     &all_macro_overloads,
                     debug,
+                    true,
+                    None,
                 )
                 .ok();
             }
@@ -1124,18 +1116,23 @@ fn main() {
                     &all_fn_overloads,
                     &all_macro_overloads,
                     debug,
+                    true,
+                    None,
                 )
                 .ok();
             }
-            for (dep_name, imports) in &deps {
+            for spec in &deps {
+                let flatten = spec.glob;
                 if let Err(e) = inject_module_exports(
                     &mut analyzer,
-                    dep_name,
-                    imports,
+                    &spec.module,
+                    &spec.imports,
                     &envs,
                     &all_fn_overloads,
                     &all_macro_overloads,
                     debug,
+                    flatten,
+                    spec.alias.as_deref(),
                 ) {
                     eprintln!("{}", e);
                     std::process::exit(1);
@@ -1199,6 +1196,8 @@ fn main() {
             &all_fn_overloads,
             &all_macro_overloads,
             debug,
+            true,
+            None,
         )
         .ok();
     }
@@ -1211,20 +1210,25 @@ fn main() {
             &all_fn_overloads,
             &all_macro_overloads,
             debug,
+            true,
+            None,
         )
         .ok();
     }
 
     // Inject exported symbols from main's imports
-    for (mod_name, imports) in &program.main_deps {
+    for spec in &program.main_deps {
+        let flatten = spec.glob;
         if let Err(e) = inject_module_exports(
             &mut main_analyzer,
-            mod_name,
-            imports,
+            &spec.module,
+            &spec.imports,
             &envs,
             &all_fn_overloads,
             &all_macro_overloads,
             debug,
+            flatten,
+            spec.alias.as_deref(),
         ) {
             eprintln!("{}", e);
             std::process::exit(1);
@@ -1889,12 +1893,15 @@ fn main() {
         if !base_std_names.contains(&module.name.as_str()) {
             header_content.push_str("#include <lib/fast_std.hpp>\n");
         }
-        for (dep, _) in module_import_deps(&module.ast) {
-            let dep_safe = dep.replace('/', "_") + ".hpp";
+        for spec in loader.collect_deps_from_ast(&module.ast) {
+            let dep_safe = spec.module.replace('/', "_") + ".hpp";
             header_content.push_str(&format!("#include <lib/{}>\n", dep_safe));
         }
         header_content.push_str(&format!("namespace {} {{\n", cpp_namespace));
         header_content.push_str("using ::fastlang_as_str;\n");
+        if !base_std_names.contains(&module.name.as_str()) {
+            header_content.push_str("using namespace fast_std;\n");
+        }
         header_content.push_str(&module_cpp);
         header_content.push_str(&format!("\n}} // namespace {}\n", cpp_namespace));
 
@@ -1985,8 +1992,8 @@ fn main() {
         }
     }
 
-    for (dep_mod, _) in &program.main_deps {
-        let safe_name = dep_mod.replace('/', "_") + ".hpp";
+    for spec in &program.main_deps {
+        let safe_name = spec.module.replace('/', "_") + ".hpp";
         let inc_line = format!("#include <lib/{}>\n", safe_name);
         if !final_cpp.contains(&inc_line) {
             final_cpp.push_str(&inc_line);

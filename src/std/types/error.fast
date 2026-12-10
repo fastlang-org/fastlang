@@ -1,2 +1,2 @@
 // Error types are provided by the standard error module.
-import std::error;
+import std::error::*;

@@ -1,12 +1,12 @@
 // FastLang Standard Library: HTTP Server and Response Engine
-import std::net;
-import std::thread;
-import std::types;
-import std::document;
-import std::error;
-import std::fmt;
+import std::net::*;
+import std::thread::*;
+import std::types::*;
+import std::document::*;
+import std::error::*;
+import std::fmt::*;
 
-import std::io;
+import std::io::*;
 
 public http:: {
 public class HttpRequest -> {

@@ -1,5 +1,5 @@
 // FastLang Standard Library: Embedded SQLite Database Engine
-import std::error;
+import std::error::*;
 import @c "clib/sql.h";
 @dependency {
 [dependency]

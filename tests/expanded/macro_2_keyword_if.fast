@@ -1,5 +1,5 @@
 // Golden fixture: keyword-led _py_if_ macro expansion.
-import std::fmt;
+import std::fmt::*;
 
 macro _py_if_ &if [cond : bool]&[:][then : block]&else&[:][otherwise : block]&end -> {
     return in {

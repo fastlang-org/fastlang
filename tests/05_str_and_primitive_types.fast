@@ -1,6 +1,6 @@
 // Comprehensive Suite 05: Native 'str' Primitive Type, Char Methods, and Escape Sequences
-import std::string;
-import std::fmt;
+import std::string::*;
+import std::fmt::*;
 fn test_str_operations() -> void {
     str greeting = "Hello";
     str target = "FastLang";

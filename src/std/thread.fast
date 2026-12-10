@@ -1,5 +1,5 @@
 // FastLang Standard Library: Native Threading & Synchronization
-import std::error;
+import std::error::*;
 import @c "clib/thread.h";
 
 public thread:: {

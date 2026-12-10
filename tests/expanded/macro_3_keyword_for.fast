@@ -1,6 +1,6 @@
 // Golden fixture: keyword-led _py_for_ macro expansion.
-import std::fmt;
-import std::range;
+import std::fmt::*;
+import std::range::*;
 
 macro _py_for_ &for [var : ident]&in[iterable : expr]&[:][body : block]&end -> {
     return in { for (var in iterable) { body; } }

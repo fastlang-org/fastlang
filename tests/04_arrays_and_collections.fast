@@ -1,7 +1,7 @@
 // Comprehensive Suite 04: Arrays, Collections, Generic Array Methods, and Spread Protocol
-import std::collections;
-import std::fmt;
-import std::range;
+import std::collections::*;
+import std::fmt::*;
+import std::range::*;
 class Matrix -> {
     handle -> {
         fn index_access(r: int32, c: int32) -> int32 {

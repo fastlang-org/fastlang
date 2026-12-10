@@ -67,7 +67,7 @@ fn test_project_system_cli() {
 
     fs::write(
         app_dir.join("src/main.fast"),
-        "import std::fmt;\n#[test]\nfn run_test_entry() -> int32 { println(\"RUN_ATTRIBUTE_SELECTED\"); return 0; }\nfn main() -> int32 { println(\"MAIN_SHOULD_NOT_RUN\"); return 0; }\n",
+        "import std::fmt::*;\n#[test]\nfn run_test_entry() -> int32 { println(\"RUN_ATTRIBUTE_SELECTED\"); return 0; }\nfn main() -> int32 { println(\"MAIN_SHOULD_NOT_RUN\"); return 0; }\n",
     )
     .unwrap();
     let output_run_target = Command::new(fast_bin)
@@ -92,7 +92,7 @@ fn test_project_system_cli() {
     .unwrap();
     fs::write(
         app_dir.join("src/main.fast"),
-        "import std::fmt;\nimport entrypoints;\nfn main() -> int32 { println(\"MAIN_SHOULD_NOT_RUN\"); return 0; }\n",
+        "import std::fmt::*;\nimport entrypoints;\nfn main() -> int32 { println(\"MAIN_SHOULD_NOT_RUN\"); return 0; }\n",
     )
     .unwrap();
     let output_module_target = Command::new(fast_bin)
@@ -107,6 +107,84 @@ fn test_project_system_cli() {
         "cross-module fast run failed: stdout={}, stderr={}",
         String::from_utf8_lossy(&output_module_target.stdout),
         String::from_utf8_lossy(&output_module_target.stderr)
+    );
+
+    // Namespace-scoped imports: explicit imports expose qualified names only.
+    fs::write(
+        app_dir.join("src/probe_mod.fast"),
+        "import std::fmt::*;\npublic fn probe_value() -> int32 { println(\"PROBE_VALUE_CALLED\"); return 42; }\n",
+    )
+    .unwrap();
+    fs::write(
+        app_dir.join("src/leaf_mod.fast"),
+        "public fn leaf_value() -> int32 { return 7; }\n",
+    )
+    .unwrap();
+    fs::write(
+        app_dir.join("src/mid_mod.fast"),
+        "public import leaf_mod;\npublic fn mid_value() -> int32 { return leaf_mod::leaf_value(); }\n",
+    )
+    .unwrap();
+    let run_main = |main_src: &str| {
+        fs::write(app_dir.join("src/main.fast"), main_src).unwrap();
+        Command::new(fast_bin)
+            .current_dir(&app_dir)
+            .arg("run")
+            .output()
+            .expect("failed to run scoped import variant")
+    };
+    // Qualified access works without `using`.
+    let out = run_main(
+        "import std::fmt::*;\nimport probe_mod;\nfn main() -> int32 { println(probe_mod::probe_value()); return 0; }\n",
+    );
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("42"),
+        "qualified import call failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // Unqualified access without `using` must fail.
+    let out = run_main(
+        "import std::fmt::*;\nimport probe_mod;\nfn main() -> int32 { println(probe_value()); return 0; }\n",
+    );
+    assert!(
+        !out.status.success(),
+        "unqualified import call unexpectedly succeeded"
+    );
+    // `using probe_mod;` unlocks unqualified access.
+    let out = run_main(
+        "import std::fmt::*;\nimport probe_mod;\nusing probe_mod;\nfn main() -> int32 { println(probe_value()); return 0; }\n",
+    );
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("42"),
+        "using-unlocked call failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // Glob import brings symbols into scope.
+    let out = run_main(
+        "import std::fmt::*;\nimport probe_mod::*;\nfn main() -> int32 { println(probe_value()); return 0; }\n",
+    );
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("42"),
+        "glob import call failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // Alias import binds under the alias.
+    let out = run_main(
+        "import std::fmt::*;\nimport probe_mod as pm;\nfn main() -> int32 { println(pm::probe_value()); return 0; }\n",
+    );
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("42"),
+        "alias import call failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // `public import` re-exports through an intermediate module.
+    let out = run_main(
+        "import std::fmt::*;\nimport mid_mod;\nfn main() -> int32 { println(leaf_mod::leaf_value()); println(mid_mod::mid_value()); return 0; }\n",
+    );
+    assert!(
+        out.status.success() && String::from_utf8_lossy(&out.stdout).contains("7"),
+        "public import re-export failed: {}",
+        String::from_utf8_lossy(&out.stderr)
     );
 
     // Verify on-demand std: only types, error, and imported fmt are generated
@@ -788,7 +866,7 @@ fn run_expanded_golden_tests() {
     let src_dir = app_dir.join("src");
     fs::write(
         src_dir.join("main.fast"),
-        "import std::fmt;\nlibprobe :: {\n    macro probe_log[msg: str] -> { return in { println(msg); } }\n    public fn probe_value() -> int32 { probe_log \"from module macro\"; return 7; }\n}\nfn main() -> int32 { println(libprobe::probe_value()); return 0; }\n",
+        "import std::fmt::*;\nlibprobe :: {\n    macro probe_log[msg: str] -> { return in { println(msg); } }\n    public fn probe_value() -> int32 { probe_log \"from module macro\"; return 7; }\n}\nfn main() -> int32 { println(libprobe::probe_value()); return 0; }\n",
     )
     .unwrap();
     let output = Command::new(fast_bin)

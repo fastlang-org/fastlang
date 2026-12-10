@@ -1,5 +1,5 @@
 // Test 19: Mixed branches splitting, compile validation, and compile members
-import std::fmt;
+import std::fmt::*;
 
 fn i_print_if_printable_only<T>(val: T) -> void {
     if (typeof(val).printable()) {

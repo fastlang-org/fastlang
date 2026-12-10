@@ -1,0 +1,7 @@
+// Fail Test: cyclic imports must emit a clear cycle diagnostic at load time.
+// EXPECT_ERROR: Cyclic import detected
+import "tests/cycle_fixture/cycle_b";
+
+fn main() -> int32 {
+    return 0;
+}

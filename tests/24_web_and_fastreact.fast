@@ -36,14 +36,14 @@
 // EXPECT: --- Testing Form Input Tag ---
 // EXPECT: Input Rendered: <input type="email" name="user_email" placeholder="you@domain.com" />
 // EXPECT: ALL 24_WEB_AND_FASTREACT TESTS PASSED
-import std::fmt;
-import std::types;
-import std::document;
-import std::io;
-import std::net;
-import std::http;
-import std::thread;
-import std::html;
+import std::fmt::*;
+import std::types::*;
+import std::document::*;
+import std::io::*;
+import std::net::*;
+import std::http::*;
+import std::thread::*;
+import std::html::*;
 
 using http;
 using thread;

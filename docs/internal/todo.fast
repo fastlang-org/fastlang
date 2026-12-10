@@ -3717,3 +3717,9 @@ macro _self_replace_ &[^][&[.][feild : ident]<...T>(args : ...T)? | &[.]?{bd : b
         ctxt: SyntaxContext::ROOT,
     };
 */
+
+fn divide(x : int , y:int) -> (res : int , ok : bool) {
+    if(y == 0) return (0,false);
+    return (x/y , true)
+}   
+Cat kafka = Cat{...cat};

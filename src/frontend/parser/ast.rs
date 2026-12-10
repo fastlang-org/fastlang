@@ -2147,6 +2147,8 @@ pub enum Decl {
         imports: Option<Vec<String>>,
         abi: Option<String>,
         alias: Option<String>,
+        is_public: bool,
+        glob: bool,
     },
 
     /// `machine Name -> { @label -> { ... } ... handle -> { fn call() ... fn leave() ... } }`

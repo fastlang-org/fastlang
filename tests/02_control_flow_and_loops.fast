@@ -1,5 +1,5 @@
 // Comprehensive Suite 02: Control Flow, Conditions, While, Do-While, For-In, and Custom Iterators
-import std::fmt;
+import std::fmt::*;
 
 blueprint NumberListIter -> {
     int32 items[];

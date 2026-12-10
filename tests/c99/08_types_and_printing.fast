@@ -1,4 +1,4 @@
-import std::fmt;
+import std::fmt::*;
 
 // EXPECT: int: 42
 // EXPECT: float: 3.14

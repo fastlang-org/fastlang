@@ -666,7 +666,18 @@ impl CodeGenerator {
             }
             Stmt::UsingStmt(name) => {
                 self.used_enums.insert(name.clone());
-                if self.is_known_namespace(name) {
+                let path = name.strip_suffix("::*").unwrap_or(name.as_str());
+                if path.contains("::") {
+                    let segments: Vec<&str> = path.split("::").collect();
+                    let last = segments.last().copied().unwrap_or(path);
+                    if segments.first() == Some(&"std") {
+                        self.emit("using namespace fast_std;");
+                    } else if self.is_known_namespace(last) || self.is_known_namespace(path) {
+                        self.emit(&format!("using namespace {};", last));
+                    } else {
+                        self.emit(&format!("using {};", path));
+                    }
+                } else if self.is_known_namespace(name) {
                     self.emit(&format!("using namespace {};", name));
                 }
             }

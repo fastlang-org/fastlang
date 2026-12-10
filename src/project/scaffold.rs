@@ -74,7 +74,7 @@ pub fn init_project_in_dir(
             if !main_path.exists() {
                 let main_code = format!(
                     r#"// {} - FastLang Application
-import std::fmt;
+import std::fmt::*;
 
 fn main() -> int32 {{
     println("Hello from {}!");
@@ -91,7 +91,7 @@ fn main() -> int32 {{
             if !lib_path.exists() {
                 let lib_code = format!(
                     r#"// {} - FastLang Module/Library
-import std::fmt;
+import std::fmt::*;
 
 public fn info() -> str {{
     return "{} library loaded successfully";
@@ -117,7 +117,7 @@ public fn add(a: int32, b: int32) -> int32 {{
             if !sample_test.exists() {
                 let test_code = format!(
                     r#"// Test suite for {} library
-import std::fmt;
+import std::fmt::*;
 
 fn main() -> int32 {{
     println("Testing {} library... PASSED");

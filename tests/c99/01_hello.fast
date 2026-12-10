@@ -1,4 +1,4 @@
-import std::fmt;
+import std::fmt::*;
 
 // EXPECT: Hello, C99!
 

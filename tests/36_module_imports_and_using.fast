@@ -1,0 +1,28 @@
+// Test 36: Namespace-scoped using directives (inline namespaces).
+import std::fmt::*;
+
+probe_mod :: {
+    public fn value() -> int32 {
+        return 42;
+    }
+    public fn other() -> int32 {
+        return 1;
+    }
+}
+
+using probe_mod;
+
+fn main() -> int32 {
+    if (value() != 42) {
+        return 1;
+    }
+    using probe_mod::other;
+    if (other() != 1) {
+        return 2;
+    }
+    if (probe_mod::value() != 42) {
+        return 3;
+    }
+    println("module using ok"); // EXPECT: module using ok
+    return 0;
+}

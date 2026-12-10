@@ -1,5 +1,5 @@
 // Golden fixture: #{...} balanced token capture macro.
-import std::fmt;
+import std::fmt::*;
 
 macro @dependency #{ffi : str} -> {
     println("Macro dependency invoked: ", ffi);

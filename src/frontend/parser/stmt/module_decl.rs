@@ -50,17 +50,25 @@ impl Parser {
                 imports: None,
                 abi,
                 alias,
+                is_public: false,
+                glob: false,
             });
         }
 
         let mut module_path: Vec<String> = Vec::new();
         let mut imports: Option<Vec<String>> = None;
+        let mut glob = false;
 
         module_path.push(self.get_identifier("Expected module name after 'import'")?);
 
         while self.peek().kind == TokenKind::DoubleColon {
             self.advance();
 
+            if self.peek().kind == TokenKind::Multiply {
+                self.advance();
+                glob = true;
+                break;
+            }
             if self.peek().kind == TokenKind::LBrace {
                 self.advance();
                 let mut selected: Vec<String> = Vec::new();
@@ -100,6 +108,8 @@ impl Parser {
             imports,
             abi,
             alias,
+            is_public: false,
+            glob,
         })
     }
 
@@ -400,9 +410,20 @@ impl Parser {
 
     pub(crate) fn parse_using_stmt(&mut self) -> Result<Stmt, String> {
         self.consume(TokenKind::Using, "Expected 'using'")?;
-        let name = self.get_identifier("Expected identifier after 'using'")?;
+        let mut path = self.get_identifier("Expected identifier after 'using'")?;
+        while self.peek().kind == TokenKind::DoubleColon {
+            self.advance();
+            if self.peek().kind == TokenKind::Multiply {
+                self.advance();
+                path.push_str("::*");
+                break;
+            }
+            let segment = self.get_identifier("Expected identifier after '::' in using path")?;
+            path.push_str("::");
+            path.push_str(&segment);
+        }
         self.consume(TokenKind::SemiColon, "Expected ';' after using statement")?;
-        Ok(Stmt::UsingStmt(name))
+        Ok(Stmt::UsingStmt(path))
     }
 
     pub(crate) fn parse_define_stmt(&mut self, is_public: bool) -> Result<Decl, String> {
@@ -533,6 +554,13 @@ impl Parser {
             false
         };
         let mut stmt = match &self.peek().kind {
+            TokenKind::Import => {
+                let mut decl = self.parse_import_stmt()?;
+                if let Decl::Import { is_public, .. } = &mut decl {
+                    *is_public = true;
+                }
+                decl
+            }
             TokenKind::Fn => self.parse_fn_decl()?,
             TokenKind::TypeClass => self.parse_class_decl()?,
             TokenKind::TypeStruct => self.parse_struct_decl()?,

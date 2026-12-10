@@ -1,5 +1,5 @@
 // Test 28: Module declarations require '::' (name :: { })
-import std::fmt;
+import std::fmt::*;
 
 math_utils :: {
     fn add(a: int32, b: int32) -> int32 {

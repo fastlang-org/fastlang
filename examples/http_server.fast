@@ -2,10 +2,10 @@
 // MANUAL_RUN
 // Run this example: cargo run -- examples/http_server.fast
 // Then open your browser at: http://localhost:8080
-import std::net;
-import std::http;
-import std::fmt;
-import std::io;
+import std::net::*;
+import std::http::*;
+import std::fmt::*;
+import std::io::*;
 
 using http;
 

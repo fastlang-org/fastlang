@@ -1,0 +1,6 @@
+// Cycle fixture B: imports C, which imports B again (cycle).
+import "tests/cycle_fixture/cycle_c";
+
+public fn cycle_b() -> int32 {
+    return 1;
+}

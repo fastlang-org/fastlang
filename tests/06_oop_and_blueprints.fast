@@ -1,6 +1,6 @@
 // Comprehensive Suite 06: OOP, Blueprints, Defaults, Inheritance, and Operator Overloading
-import std::fmt;
-import std::time;
+import std::fmt::*;
+import std::time::*;
 
 using time;
 

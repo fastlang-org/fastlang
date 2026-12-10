@@ -1,7 +1,7 @@
 // FastLang Standard Library: HTML Parser & Document Object Model (DOM)
-import std::types;
-import std::document;
-import std::time;
+import std::types::*;
+import std::document::*;
+import std::time::*;
 
 using types;
 using document;

@@ -30,7 +30,17 @@ pub struct Program {
     pub main_ast: Vec<Stmt>,
     pub modules: Vec<LoadedModule>,
     pub global_metadata: HashMap<String, TypeMetadata>,
-    pub main_deps: Vec<(String, Option<Vec<String>>)>,
+    pub main_deps: Vec<ImportSpec>,
+}
+
+/// One resolved `import` edge: target module plus how its symbols are exposed.
+#[derive(Debug, Clone)]
+pub struct ImportSpec {
+    pub module: String,
+    pub imports: Option<Vec<String>>,
+    pub alias: Option<String>,
+    pub glob: bool,
+    pub is_public: bool,
 }
 
 pub struct ProjectLoader {
@@ -126,15 +136,14 @@ impl ProjectLoader {
             .unwrap_or_else(|| project_root.join("packages"));
         loader.packages_dir = Some(pkg_dir);
 
-        if let Some(ref m) = manifest {
-            if let Some(ref paths) = m.paths {
-                if let Some(ref libs) = paths.libraries {
-                    for lib in libs {
-                        let p = PathBuf::from(lib);
-                        if p.exists() {
-                            loader.global_libs.push(p);
-                        }
-                    }
+        if let Some(ref m) = manifest
+            && let Some(ref paths) = m.paths
+            && let Some(ref libs) = paths.libraries
+        {
+            for lib in libs {
+                let p = PathBuf::from(lib);
+                if p.exists() {
+                    loader.global_libs.push(p);
                 }
             }
         }
@@ -174,12 +183,8 @@ impl ProjectLoader {
         let std_dirs = get_std_dirs();
         for ext in &extensions {
             if let Some(sub) = mod_name.strip_prefix("std/") {
-                for s_dir in &std_dirs {
-                    let test = s_dir.join(format!("{}{}", sub, ext));
-                    if test.exists() {
-                        return Some(test.to_string_lossy().to_string());
-                    }
-                }
+                // Directory-entry modules win over legacy single files:
+                // std/types/types.fast beats std/types.fast.
                 for s_dir in &std_dirs {
                     let directory = s_dir.join(sub);
                     if let Some(name) = Path::new(sub).file_name() {
@@ -187,6 +192,12 @@ impl ProjectLoader {
                         if entry.exists() {
                             return Some(entry.to_string_lossy().to_string());
                         }
+                    }
+                }
+                for s_dir in &std_dirs {
+                    let test = s_dir.join(format!("{}{}", sub, ext));
+                    if test.exists() {
+                        return Some(test.to_string_lossy().to_string());
                     }
                 }
                 let test = format!("src/{}{}", mod_name, ext);
@@ -265,16 +276,17 @@ impl ProjectLoader {
         // 5. Project root and include paths
         for ext in &extensions {
             for path in &self.include_paths {
-                let test = format!("{}{}{}", path, mod_name, ext);
-                if Path::new(&test).exists() {
-                    return Some(test);
-                }
+                // Directory-entry modules win over single files (see std above).
                 let module_path = Path::new(path).join(mod_name);
                 if let Some(name) = Path::new(mod_name).file_name() {
                     let entry = module_path.join(format!("{}{}", name.to_string_lossy(), ext));
                     if entry.exists() {
                         return Some(entry.to_string_lossy().to_string());
                     }
+                }
+                let test = format!("{}{}{}", path, mod_name, ext);
+                if Path::new(&test).exists() {
+                    return Some(test);
                 }
             }
 
@@ -286,14 +298,16 @@ impl ProjectLoader {
         None
     }
 
-    fn collect_deps_from_ast(ast: &[Stmt]) -> Vec<(String, Option<Vec<String>>)> {
+    pub fn collect_deps_from_ast(&self, ast: &[Stmt]) -> Vec<ImportSpec> {
         let mut deps = Vec::new();
         for stmt in ast {
             if let Stmt::Declaration(Decl::Import {
                 module_path,
                 imports,
                 abi,
-                ..
+                alias,
+                is_public,
+                glob,
             }) = stmt
             {
                 if abi.is_some()
@@ -305,117 +319,41 @@ impl ProjectLoader {
                 }
                 let mut path_clone = module_path.clone();
                 let mod_name = path_clone.join("/");
+                let spec = |module: String, imports: Option<Vec<String>>| ImportSpec {
+                    module,
+                    imports,
+                    alias: alias.clone(),
+                    glob: *glob,
+                    is_public: *is_public,
+                };
 
                 if let Some(selected) = imports {
                     let mut found_submodule = false;
                     for sym in selected {
                         let sub_mod = format!("{}/{}", mod_name, sym);
-                        if ProjectLoader::resolve_path_static(&sub_mod).is_some() {
-                            deps.push((sub_mod, Some(vec![sym.clone()])));
+                        if self.resolve_path(&sub_mod).is_some() {
+                            deps.push(spec(sub_mod, Some(vec![sym.clone()])));
                             found_submodule = true;
                         }
                     }
 
                     if !found_submodule {
-                        if ProjectLoader::resolve_path_static(&mod_name).is_some() {
-                            deps.push((mod_name, Some(selected.clone())));
+                        if self.resolve_path(&mod_name).is_some() {
+                            deps.push(spec(mod_name, Some(selected.clone())));
                         } else if path_clone.len() > 1 {
                             let last = path_clone.pop().unwrap();
                             let parent_mod = path_clone.join("/");
-                            if ProjectLoader::resolve_path_static(&parent_mod).is_some() {
-                                deps.push((parent_mod, Some(vec![last])));
+                            if self.resolve_path(&parent_mod).is_some() {
+                                deps.push(spec(parent_mod, Some(vec![last])));
                             }
                         }
                     }
-                } else if ProjectLoader::resolve_path_static(&mod_name).is_some() {
-                    deps.push((mod_name, None));
+                } else if self.resolve_path(&mod_name).is_some() {
+                    deps.push(spec(mod_name, None));
                 }
             }
         }
         deps
-    }
-
-    fn resolve_path_static(mod_name: &str) -> Option<String> {
-        let extensions = [".fast", ".fs"];
-        let std_dirs = get_std_dirs();
-        for ext in &extensions {
-            if let Some(sub) = mod_name.strip_prefix("std/") {
-                for s_dir in &std_dirs {
-                    let test = s_dir.join(format!("{}{}", sub, ext));
-                    if test.exists() {
-                        return Some(test.to_string_lossy().to_string());
-                    }
-                }
-                for s_dir in &std_dirs {
-                    let directory = s_dir.join(sub);
-                    if let Some(name) = Path::new(sub).file_name() {
-                        let entry = directory.join(format!("{}{}", name.to_string_lossy(), ext));
-                        if entry.exists() {
-                            return Some(entry.to_string_lossy().to_string());
-                        }
-                    }
-                }
-                let test = format!("src/{}{}", mod_name, ext);
-                if Path::new(&test).exists() {
-                    return Some(test);
-                }
-            } else if mod_name == "std" {
-                for s_dir in &std_dirs {
-                    let test = s_dir.join(format!("std{}", ext));
-                    if test.exists() {
-                        return Some(test.to_string_lossy().to_string());
-                    }
-                }
-                let test = format!("src/std/std{}", ext);
-                if Path::new(&test).exists() {
-                    return Some(test);
-                }
-            }
-
-            if let Ok(curr) = std::env::current_dir() {
-                let pkg_dir = curr.join("packages");
-                if pkg_dir.exists() {
-                    let candidates = [
-                        pkg_dir
-                            .join(mod_name)
-                            .join("src")
-                            .join(format!("lib{}", ext)),
-                        pkg_dir
-                            .join(mod_name)
-                            .join("src")
-                            .join(format!("main{}", ext)),
-                        pkg_dir.join(mod_name).join(format!("lib{}", ext)),
-                        pkg_dir.join(mod_name).join(format!("{}{}", mod_name, ext)),
-                        pkg_dir.join(format!("{}{}", mod_name, ext)),
-                    ];
-                    for c in &candidates {
-                        if c.exists() {
-                            return Some(c.to_string_lossy().to_string());
-                        }
-                    }
-                }
-            }
-
-            for path in &["src/", "src/examples/", "src/std/"] {
-                let test = format!("{}{}{}", path, mod_name, ext);
-                if Path::new(&test).exists() {
-                    return Some(test);
-                }
-                let module_path = Path::new(path).join(mod_name);
-                if let Some(name) = Path::new(mod_name).file_name() {
-                    let entry = module_path.join(format!("{}{}", name.to_string_lossy(), ext));
-                    if entry.exists() {
-                        return Some(entry.to_string_lossy().to_string());
-                    }
-                }
-            }
-
-            let local_test = format!("{}{}", mod_name, ext);
-            if Path::new(&local_test).exists() {
-                return Some(local_test);
-            }
-        }
-        None
     }
 
     pub fn process_file_dependencies(&mut self, content: &str) {
@@ -540,13 +478,20 @@ impl ProjectLoader {
 
     fn resolve_import_deps(
         &mut self,
-        deps: &[(String, Option<Vec<String>>)],
+        deps: &[ImportSpec],
         loaded_names: &mut HashSet<String>,
         loaded_paths: &mut HashSet<PathBuf>,
         loaded_modules: &mut Vec<LoadedModule>,
         global_metadata: &mut HashMap<String, TypeMetadata>,
+        visiting: &mut Vec<String>,
     ) -> Result<(), String> {
-        for (mod_name, _imports) in deps {
+        for spec in deps {
+            let mod_name = &spec.module;
+            if visiting.contains(mod_name) {
+                let mut cycle = visiting.clone();
+                cycle.push(mod_name.clone());
+                return Err(format!("Cyclic import detected: {}", cycle.join(" -> ")));
+            }
             if loaded_names.contains(mod_name) {
                 continue;
             }
@@ -572,15 +517,19 @@ impl ProjectLoader {
 
             loaded_names.insert(mod_name.clone());
             loaded_paths.insert(canonical_path);
+            visiting.push(mod_name.clone());
 
-            let nested_deps = Self::collect_deps_from_ast(&mod_ast.0);
-            self.resolve_import_deps(
+            let nested_deps = self.collect_deps_from_ast(&mod_ast.0);
+            let result = self.resolve_import_deps(
                 &nested_deps,
                 loaded_names,
                 loaded_paths,
                 loaded_modules,
                 global_metadata,
-            )?;
+                visiting,
+            );
+            visiting.pop();
+            result?;
 
             loaded_modules.push(LoadedModule {
                 name: mod_name.clone(),
@@ -821,7 +770,7 @@ impl ProjectLoader {
             Err(e) => return Err(e),
         };
 
-        let deps = Self::collect_deps_from_ast(&main_ast);
+        let deps = self.collect_deps_from_ast(&main_ast);
 
         let canonical_entry = Path::new(&entry_path)
             .canonicalize()
@@ -843,13 +792,14 @@ impl ProjectLoader {
                 loaded_names.insert("std".to_string());
                 loaded_paths.insert(canonical_std);
 
-                let nested_deps = Self::collect_deps_from_ast(&std_ast.0);
+                let nested_deps = self.collect_deps_from_ast(&std_ast.0);
                 self.resolve_import_deps(
                     &nested_deps,
                     &mut loaded_names,
                     &mut loaded_paths,
                     &mut loaded_modules,
                     &mut global_metadata,
+                    &mut Vec::new(),
                 )?;
                 loaded_modules.push(LoadedModule {
                     name: "std".to_string(),
@@ -865,6 +815,7 @@ impl ProjectLoader {
             &mut loaded_paths,
             &mut loaded_modules,
             &mut global_metadata,
+            &mut Vec::new(),
         )?;
 
         Ok(Program {

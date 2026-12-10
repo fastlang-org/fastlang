@@ -1,0 +1,9 @@
+// Fail Test: explicit `import std::fmt;` is namespace-scoped; unqualified
+// `println` must not resolve without `using fmt;` or `import std::fmt::*;`.
+// EXPECT_ERROR: 'println' is not defined
+import std::fmt;
+
+fn main() -> int32 {
+    println("hi");
+    return 0;
+}

@@ -614,6 +614,26 @@ impl CodeGenerator {
                             .extend(methods.clone());
                     }
                 }
+            } else if let Stmt::Declaration(Decl::Import {
+                module_path,
+                abi,
+                alias,
+                ..
+            }) = stmt
+            {
+                // Register file-module names as namespaces so qualified
+                // calls (`mod::fn()`) and `using mod;` keep their namespace
+                // (mirrors inline `mod :: {}` registration above).
+                if abi.is_none() && module_path.first().is_some_and(|first| first != "std") {
+                    if let Some(last) = module_path.last() {
+                        self.namespaces.insert(last.clone());
+                    }
+                    self.namespaces.insert(module_path.join("_"));
+                    self.namespaces.insert(module_path.join("::"));
+                    if let Some(alias) = alias {
+                        self.namespaces.insert(alias.clone());
+                    }
+                }
             } else if let Stmt::Declaration(Decl::NamespaceDecl { name, decls, .. }) = stmt {
                 self.namespaces.insert(name.clone());
                 fn collect_inner_namespaces(
@@ -839,13 +859,9 @@ impl CodeGenerator {
             }
         }
 
-        for stmt in &flat_ast {
-            if let Stmt::UsingStmt(name) = stmt {
-                if self.is_known_namespace(name) {
-                    self.emit(&format!("using namespace {};", name));
-                }
-            }
-        }
+        // Top-level `using` directives are emitted in statement order by
+        // visit_statement (stmt/control.rs); emitting them here would place
+        // `using namespace X;` before X's declaration.
 
         for stmt in &flat_ast {
             match stmt {
@@ -1506,6 +1522,7 @@ impl CodeGenerator {
                     imports,
                     abi,
                     alias,
+                    ..
                 }) => {
                     if abi.is_some() {
                         self.visit_statement(stmt);

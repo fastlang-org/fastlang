@@ -1,5 +1,5 @@
 // Test 26: Two-Pass Semantic Analysis (Forward Referencing) and Namespace Directives
-import std::fmt;
+import std::fmt::*;
 
 fn test_forward_calls() -> void {
     println("--- Testing Forward Function Calls ---");

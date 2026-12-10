@@ -3,9 +3,9 @@
 // EXPECT: Alloc and Free OK
 // EXPECT: Direct @sys::write to stdout OK
 // EXPECT: ALL 23_NATIVE_SYSCALLS TESTS PASSED
-import std::fmt;
-import std::mem;
-import std::io;
+import std::fmt::*;
+import std::mem::*;
+import std::io::*;
 
 fn main() -> int32 {
     println("Testing Native Syscalls...");

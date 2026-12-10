@@ -1,6 +1,6 @@
 // Comprehensive Suite 09: Scopes, State Machines, Labels, Goto, and Lifecycle Handles
-import std::fmt;
-import std::error;
+import std::fmt::*;
+import std::error::*;
 
 machine CounterMachine -> {
     @init -> {

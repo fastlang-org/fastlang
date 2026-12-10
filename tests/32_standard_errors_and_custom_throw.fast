@@ -1,6 +1,6 @@
 ﻿// Test Suite 32: Standard Error Subclasses, Multi-Catch & Typed Catch
 import std;
-import std::fmt;
+import std::fmt::*;
 
 class CustomMyError -> {
     public -> {

@@ -1,5 +1,5 @@
 // FastLang Standard Library: Low-level Network Sockets
-import std::error;
+import std::error::*;
 import @c "clib/net.h";
 
 public net:: {

@@ -1,5 +1,5 @@
 // Test 33: `this` scoping — associated functions (no `this`) vs instance methods (uses `this`)
-import std::fmt;
+import std::fmt::*;
 
 blueprint Point -> {
     int32 x;

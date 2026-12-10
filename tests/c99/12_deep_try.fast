@@ -1,5 +1,5 @@
-import std::fmt;
-import std::error;
+import std::fmt::*;
+import std::error::*;
 
 // EXPECT: depth: 33
 // EXPECT: caught: 33
