@@ -357,11 +357,37 @@ Stdout: {}
                         ));
                         is_success = false;
                     } else {
-                        local_log.push_str(&format!(
-                            " PASSED (Expected Failure): {}
+                        let content = fs::read_to_string(&path).unwrap();
+                        let combined_err = format!(
+                            "{}\n{}",
+                            String::from_utf8_lossy(&output.stdout),
+                            String::from_utf8_lossy(&output.stderr)
+                        );
+                        let mut missing_err = None;
+                        for line in content.lines() {
+                            if let Some(idx) = line.find("// EXPECT_ERROR:") {
+                                let expected_err = line[idx + 16..].trim();
+                                if !combined_err.contains(expected_err) {
+                                    missing_err = Some(expected_err.to_string());
+                                    break;
+                                }
+                            }
+                        }
+                        if let Some(expected_err) = missing_err {
+                            local_log.push_str(&format!(
+                                "\n FAILED (Missing Expected Error '{}'): {}\nStderr:\n{}\n",
+                                expected_err,
+                                filename,
+                                String::from_utf8_lossy(&output.stderr).trim()
+                            ));
+                            is_success = false;
+                        } else {
+                            local_log.push_str(&format!(
+                                " PASSED (Expected Failure): {}
 ",
-                            filename
-                        ));
+                                filename
+                            ));
+                        }
                     }
                 } else {
                     if !output.status.success() {
@@ -681,4 +707,104 @@ fn run_all_c99_tests() {
         passed, failed
     );
     assert_eq!(failed, 0, "{} c99 tests failed", failed);
+}
+
+#[test]
+fn run_expanded_golden_tests() {
+    let fast_bin = env!("CARGO_BIN_EXE_fast_lang");
+    let fixtures = [
+        "macro_1_bracket",
+        "macro_2_keyword_if",
+        "macro_3_keyword_for",
+        "macro_4_hash_capture",
+        "macro_5_nested",
+        "attr_1_layout",
+        "attr_2_enum",
+        "attr_3_alias",
+    ];
+    let out_dir = Path::new("target/expanded_test");
+    fs::create_dir_all(out_dir).unwrap();
+    for name in fixtures {
+        let src = Path::new("tests/expanded").join(format!("{}.fast", name));
+        let golden = Path::new("tests/expanded").join(format!("{}.json", name));
+        let out = out_dir.join(format!("{}.json", name));
+        let output = Command::new(fast_bin)
+            .arg(&src)
+            .arg("--emit-expanded")
+            .arg(&out)
+            .output()
+            .expect("failed to run --emit-expanded");
+        assert!(
+            output.status.success(),
+            "--emit-expanded failed for {}: {}",
+            name,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let actual = fs::read_to_string(&out).unwrap().replace("\r\n", "\n");
+        let expected = fs::read_to_string(&golden).unwrap().replace("\r\n", "\n");
+        assert_eq!(
+            actual.trim(),
+            expected.trim(),
+            "expanded AST golden mismatch for {}",
+            name
+        );
+    }
+
+    // A compile-time node that survives expansion must trip the verifier.
+    let output = Command::new(fast_bin)
+        .arg("tests/expanded/verifier_fire.fast")
+        .output()
+        .expect("failed to run verifier fixture");
+    assert!(
+        !output.status.success(),
+        "verifier fixture unexpectedly compiled successfully"
+    );
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        combined.contains("Internal Error") && combined.contains("@compile::sizeof"),
+        "verifier did not report the unresolved @compile intrinsic: {}",
+        combined
+    );
+
+    // Dropping MacroDecl nodes from a module AST must not break importers:
+    // the module defines and uses a macro internally; the main file imports
+    // the module and must still compile and run with the expansion applied.
+    let proj = out_dir.join("module_project");
+    let _ = fs::remove_dir_all(&proj);
+    fs::create_dir_all(&proj).unwrap();
+    let status_new = Command::new(fast_bin)
+        .current_dir(&proj)
+        .arg("new")
+        .arg("module_probe")
+        .arg("-y")
+        .status()
+        .expect("failed to create module probe project");
+    assert!(status_new.success(), "fast new failed for module probe");
+    let app_dir = proj.join("module_probe");
+    let src_dir = app_dir.join("src");
+    fs::write(
+        src_dir.join("main.fast"),
+        "import std::fmt;\nlibprobe :: {\n    macro probe_log[msg: str] -> { return in { println(msg); } }\n    public fn probe_value() -> int32 { probe_log \"from module macro\"; return 7; }\n}\nfn main() -> int32 { println(libprobe::probe_value()); return 0; }\n",
+    )
+    .unwrap();
+    let output = Command::new(fast_bin)
+        .current_dir(&app_dir)
+        .arg("run")
+        .output()
+        .expect("failed to run module project");
+    assert!(
+        output.status.success(),
+        "module project failed to run: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("from module macro"),
+        "module macro expansion missing from program output: {}",
+        stdout
+    );
 }

@@ -47,6 +47,7 @@ impl Parser {
                             name: String::new(),
                             type_alias: None,
                             value: Some(expr),
+                            attribute_alias: Vec::new(),
                         });
                     }
                     _ => {}

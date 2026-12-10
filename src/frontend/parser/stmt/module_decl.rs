@@ -176,6 +176,7 @@ impl Parser {
                         name: t_name,
                         type_alias,
                         value: None,
+                        attribute_alias: Vec::new(),
                     };
                     decls.push(decl);
                 } else {
@@ -439,7 +440,6 @@ impl Parser {
                 );
             }
             self.consume(TokenKind::SemiColon, "Expected ';' after attribute alias")?;
-            self.attribute_aliases.insert(name.clone(), bundled);
             return Ok(Decl::DefineDecl {
                 attributes: Vec::new(),
                 visibility: if is_public {
@@ -450,6 +450,7 @@ impl Parser {
                 name,
                 type_alias: None,
                 value: None,
+                attribute_alias: bundled,
             });
         }
 
@@ -498,6 +499,7 @@ impl Parser {
                 name,
                 type_alias: Some(t),
                 value: None,
+                attribute_alias: Vec::new(),
             })
         } else {
             let val = self.parse_expression()?;
@@ -508,6 +510,7 @@ impl Parser {
                 name,
                 type_alias: None,
                 value: Some(val),
+                attribute_alias: Vec::new(),
             })
         }
     }

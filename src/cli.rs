@@ -43,6 +43,7 @@ OPTIONS:
     --ast, --emit-ast [FILE]       Dump parsed AST as formatted JSON (to stdout or FILE)
     --ast-out, --ast-file, --json-ast <FILE>
                                    Export parsed AST as formatted JSON directly to FILE
+    --emit-expanded [FILE]         Dump fully expanded AST as formatted JSON (to stdout or FILE)
     --emit-cpp, --cpp-only         Generate and emit C++ source file without compiling binary
     --emit-ir, --print-ir          Print intermediate representation (IR) output
     --ir-out, --ir-file <FILE>     Write IR output directly to specified file
@@ -652,6 +653,8 @@ pub struct CliOptions {
     pub custom_output: Option<String>,
     pub ast_output_file: Option<String>,
     pub emit_ast: bool,
+    pub expanded_output_file: Option<String>,
+    pub emit_expanded: bool,
     pub clean_artifacts: bool,
     pub debug_errors: bool,
     pub run_after_compile: bool,
@@ -687,6 +690,8 @@ pub fn parse_cli(args: &[String]) -> CliOptions {
     let mut custom_output: Option<String> = None;
     let mut ast_output_file: Option<String> = None;
     let mut emit_ast = false;
+    let mut expanded_output_file: Option<String> = None;
+    let mut emit_expanded = false;
     let mut clean_artifacts = false;
     let mut debug_errors = false;
     let mut run_args = Vec::new();
@@ -747,6 +752,19 @@ pub fn parse_cli(args: &[String]) -> CliOptions {
                     || args[i + 1].ends_with(".ast"))
             {
                 ast_output_file = Some(args[i + 1].clone());
+                i += 2;
+            } else {
+                i += 1;
+            }
+        } else if args[i] == "--emit-expanded" || args[i] == "--expanded" {
+            emit_expanded = true;
+            if i + 1 < args.len()
+                && !args[i + 1].starts_with('-')
+                && (args[i + 1].ends_with(".json")
+                    || args[i + 1].ends_with(".txt")
+                    || args[i + 1].ends_with(".ast"))
+            {
+                expanded_output_file = Some(args[i + 1].clone());
                 i += 2;
             } else {
                 i += 1;
@@ -860,6 +878,8 @@ pub fn parse_cli(args: &[String]) -> CliOptions {
         custom_output,
         ast_output_file,
         emit_ast,
+        expanded_output_file,
+        emit_expanded,
         clean_artifacts,
         debug_errors,
         run_after_compile,

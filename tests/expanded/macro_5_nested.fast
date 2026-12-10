@@ -1,0 +1,19 @@
+// Golden fixture: macro emitting another macro call.
+import std::fmt;
+
+macro inner_log[msg: str] -> {
+    return in {
+        println(msg);
+    }
+}
+
+macro outer_log[msg: str] -> {
+    return in {
+        inner_log msg;
+    }
+}
+
+fn main() -> int32 {
+    outer_log "nested expansion";
+    return 0;
+}

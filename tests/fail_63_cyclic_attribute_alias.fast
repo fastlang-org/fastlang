@@ -1,0 +1,13 @@
+define AttrA = #[AttrB];
+define AttrB = #[AttrA];
+
+#[AttrA]
+fn should_fail() -> int32 {
+    return 0;
+}
+
+fn main() -> int32 {
+    return 0;
+}
+
+// EXPECT_ERROR: cyclic attribute alias 'AttrA' (span 40..41)

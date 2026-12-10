@@ -1,0 +1,16 @@
+// Golden fixture: #{...} balanced token capture macro.
+import std::fmt;
+
+macro @dependency #{ffi : str} -> {
+    println("Macro dependency invoked: ", ffi);
+}
+
+@dependency {
+[dependency]
+sqlite3 = "3.36.0"
+}
+
+fn main() -> int32 {
+    println("hash capture done");
+    return 0;
+}

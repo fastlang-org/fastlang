@@ -285,6 +285,20 @@ impl AttributeRegistry {
 
 /// Resolve declaration attributes after parsing and before semantic analysis.
 pub fn evaluate_attributes(ast: &mut [Stmt]) -> Result<(), String> {
+    let mut aliases = std::collections::HashMap::new();
+    for stmt in ast.iter() {
+        if let Stmt::Declaration(decl) = stmt {
+            collect_attribute_aliases(decl, &mut aliases);
+        }
+    }
+    if !aliases.is_empty() {
+        for stmt in ast.iter_mut() {
+            if let Stmt::Declaration(decl) = stmt {
+                expand_decl_aliases(decl, &aliases)?;
+            }
+        }
+    }
+
     let mut sealed_macros = std::collections::HashMap::new();
     for stmt in ast.iter() {
         if let Stmt::Declaration(Decl::MacroDecl {
@@ -314,6 +328,106 @@ pub fn evaluate_attributes(ast: &mut [Stmt]) -> Result<(), String> {
         if let Stmt::Declaration(decl) = stmt {
             evaluate_decl(decl, false)?;
         }
+    }
+    Ok(())
+}
+
+fn collect_attribute_aliases(
+    decl: &Decl,
+    aliases: &mut std::collections::HashMap<String, Vec<Attribute>>,
+) {
+    match decl {
+        Decl::DefineDecl {
+            name,
+            attribute_alias,
+            ..
+        } if !attribute_alias.is_empty() => {
+            aliases.insert(name.clone(), attribute_alias.clone());
+        }
+        Decl::NamespaceDecl { decls, .. } | Decl::CompileDecl { decls, .. } => {
+            for item in decls {
+                collect_attribute_aliases(item, aliases);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn expand_attribute_list(
+    attributes: &mut Vec<Attribute>,
+    aliases: &std::collections::HashMap<String, Vec<Attribute>>,
+    visiting: &mut std::collections::HashSet<String>,
+) -> Result<(), String> {
+    let original = std::mem::take(attributes);
+    for attr in original {
+        if attr.args.is_empty()
+            && let Some(expanded) = aliases.get(&attr.name)
+        {
+            if !visiting.insert(attr.name.clone()) {
+                return Err(format!(
+                    "Semantic Error: cyclic attribute alias '{}' (span {}..{})",
+                    attr.name, attr.span.lo, attr.span.hi
+                ));
+            }
+            let mut nested = expanded.clone();
+            expand_attribute_list(&mut nested, aliases, visiting)?;
+            visiting.remove(&attr.name);
+            attributes.extend(nested);
+            continue;
+        }
+        attributes.push(attr);
+    }
+    Ok(())
+}
+
+fn expand_decl_aliases(
+    decl: &mut Decl,
+    aliases: &std::collections::HashMap<String, Vec<Attribute>>,
+) -> Result<(), String> {
+    let mut visiting = std::collections::HashSet::new();
+    match decl {
+        Decl::StructDecl {
+            attributes,
+            public_block,
+            private_block,
+            handle_block,
+            static_block,
+            ..
+        } => {
+            expand_attribute_list(attributes, aliases, &mut visiting)?;
+            for member in public_block
+                .iter_mut()
+                .chain(private_block)
+                .chain(handle_block)
+                .chain(static_block)
+            {
+                expand_decl_aliases(member, aliases)?;
+            }
+        }
+        Decl::ImplDecl {
+            attributes,
+            methods,
+            handle_block,
+            static_block,
+            ..
+        } => {
+            expand_attribute_list(attributes, aliases, &mut visiting)?;
+            for member in methods.iter_mut().chain(handle_block).chain(static_block) {
+                expand_decl_aliases(member, aliases)?;
+            }
+        }
+        Decl::FnDecl { attributes, .. }
+        | Decl::EnumDecl { attributes, .. }
+        | Decl::MacroDecl { attributes, .. }
+        | Decl::DefineDecl { attributes, .. } => {
+            expand_attribute_list(attributes, aliases, &mut visiting)?;
+        }
+        Decl::NamespaceDecl { decls, .. } | Decl::CompileDecl { decls, .. } => {
+            for item in decls {
+                expand_decl_aliases(item, aliases)?;
+            }
+        }
+        _ => {}
     }
     Ok(())
 }

@@ -1,7 +1,19 @@
 use crate::frontend::parser::ast::*;
 use serde_json::{Value, json};
 
+/// Options controlling JSON AST serialization.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct JsonOptions {
+    /// not emit span or ctxt fields for any node    /// Strip span/ctxt fields from the output. The current serializer does kind, so this is currently a
+    /// no-op kept so callers can request span-free output explicitly.
+    pub strip_spans_ctxt: bool,
+}
+
 pub fn ast_to_json_string(ast: &[Stmt]) -> String {
+    ast_to_json_string_with_options(ast, &JsonOptions::default())
+}
+
+pub fn ast_to_json_string_with_options(ast: &[Stmt], _options: &JsonOptions) -> String {
     let val = stmts_to_json(ast);
     serde_json::to_string_pretty(&val).unwrap_or_else(|_| "[]".to_string())
 }

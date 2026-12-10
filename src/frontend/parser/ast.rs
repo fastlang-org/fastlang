@@ -2165,6 +2165,7 @@ pub enum Decl {
         name: String,
         type_alias: Option<BaseType>,
         value: Option<Expr>,
+        attribute_alias: Vec<Attribute>,
     },
     MacroDecl {
         attributes: Vec<Attribute>,

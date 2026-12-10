@@ -1,0 +1,11 @@
+// Verifier fixture: an @compile intrinsic in a blueprint field default.
+// evaluate_decl does not recurse into BlueprintDecl field defaults, so the
+// @compile::sizeof call is never folded at compile time and the
+// backend-readiness verifier must reject it as unresolved.
+blueprint ProbeBp = {
+    int32 size = @compile::sizeof(int32);
+}
+
+fn main() -> int32 {
+    return 0;
+}

@@ -1,0 +1,25 @@
+// Golden fixture: keyword-led _py_if_ macro expansion.
+import std::fmt;
+
+macro _py_if_ &if [cond : bool]&[:][then : block]&else&[:][otherwise : block]&end -> {
+    return in {
+        if (cond) {
+            then
+        } else {
+            otherwise
+        }
+    }
+}
+
+fn py_if_runtime_test(py_val: int32) -> void {
+    if py_val > 5 :
+        println("py_if runtime then");
+    else :
+        println("py_if runtime else");
+    end
+}
+
+fn main() -> int32 {
+    py_if_runtime_test(10);
+    return 0;
+}

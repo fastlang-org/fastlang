@@ -41,12 +41,6 @@ impl Parser {
                 self.consume(TokenKind::RParen, "Expected ')' after attribute arguments")?;
             }
             self.consume(TokenKind::RBracket, "Expected ']' after attribute")?;
-            if args.is_empty() {
-                if let Some(expanded) = self.attribute_aliases.get(&name) {
-                    attributes.extend(expanded.iter().cloned());
-                    continue;
-                }
-            }
             attributes.push(Attribute { name, args, span });
         }
         Ok(attributes)

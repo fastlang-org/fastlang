@@ -7,7 +7,9 @@ use crate::backend::cpp::runtime::generate_runtime_header;
 use crate::backend::cranelift::aot::CraneliftAotBackend;
 use crate::backend::*;
 use crate::frontend::parser::ast::*;
-use crate::frontend::parser::ast_json::ast_to_json_string;
+use crate::frontend::parser::ast_json::{
+    JsonOptions, ast_to_json_string, ast_to_json_string_with_options,
+};
 use crate::middle_end::interpreter::eval::Interpreter;
 use crate::middle_end::semantic::analyzer::SemanticAnalyzer;
 use crate::middle_end::semantic::analyzer::decl::make_sig_key;
@@ -892,6 +894,8 @@ fn main() {
         custom_output,
         ast_output_file,
         emit_ast,
+        expanded_output_file,
+        emit_expanded,
         clean_artifacts,
         debug_errors,
         run_after_compile,
@@ -1299,6 +1303,34 @@ fn main() {
         }
     }
     if let Err(e) = interp.evaluate_ast(&mut program.main_ast) {
+        eprintln!("{}", e);
+        std::process::exit(1);
+    }
+
+    // Post-expansion sweep: drop compile-time-only declarations and clear raw
+    // attributes (already lowered into AST flags) before any backend runs.
+    for module in &mut program.modules {
+        crate::middle_end::interpreter::backend_ready::sweep_compile_time_nodes(&mut module.ast);
+    }
+    crate::middle_end::interpreter::backend_ready::sweep_compile_time_nodes(&mut program.main_ast);
+
+    if emit_expanded {
+        let json_str = ast_to_json_string_with_options(
+            &program.main_ast,
+            &JsonOptions {
+                strip_spans_ctxt: true,
+            },
+        );
+        if let Some(out_f) = expanded_output_file {
+            std::fs::write(&out_f, &json_str).expect("Failed to write expanded AST JSON file");
+            println!("Expanded AST exported successfully to {}", out_f);
+        } else {
+            println!("{}", json_str);
+        }
+        return;
+    }
+
+    if let Err(e) = crate::middle_end::interpreter::backend_ready::assert_backend_ready(&program) {
         eprintln!("{}", e);
         std::process::exit(1);
     }

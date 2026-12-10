@@ -1,0 +1,13 @@
+// Golden fixture: bracket-parameter macro expansion.
+import std::fmt;
+
+macro greet[name: str] -> {
+    return in {
+        println("hello ", name);
+    }
+}
+
+fn main() -> int32 {
+    greet "world";
+    return 0;
+}

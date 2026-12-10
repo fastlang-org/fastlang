@@ -1,0 +1,16 @@
+// Golden fixture: attribute alias via define + #[test] registration.
+define FastInline = #[inline];
+
+#[FastInline]
+fn aliased_value() -> int32 {
+    return 17;
+}
+
+#[test]
+fn aliased_test_entry() -> int32 {
+    return 0;
+}
+
+fn main() -> int32 {
+    return aliased_value();
+}

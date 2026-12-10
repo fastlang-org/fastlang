@@ -1,0 +1,16 @@
+// Golden fixture: #[auto_key] / #[default_type] enum lowering.
+#[auto_key(lower)]
+enum Verb: str {
+    GET;
+    POST;
+}
+
+#[default_type(int32)]
+enum Payload {
+    Alpha;
+    Beta(int32);
+}
+
+fn main() -> int32 {
+    return 0;
+}

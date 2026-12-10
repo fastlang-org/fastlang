@@ -1,0 +1,17 @@
+// Golden fixture: #[repr(C)] / #[packed] / #[extern_name] lowering.
+#[repr(C)]
+#[packed]
+struct LayoutProbe -> {
+    public -> {
+        int32 value = 5;
+    }
+}
+
+#[extern_name("layout_probe_symbol")]
+fn layout_probe() -> int32 {
+    return 5;
+}
+
+fn main() -> int32 {
+    return layout_probe();
+}
