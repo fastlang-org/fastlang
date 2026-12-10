@@ -10,8 +10,9 @@ impl Parser {
         let name = self.get_identifier("Expected blueprint name")?;
 
         let mut generics = Vec::new();
+        let mut generic_defaults: Vec<(String, BaseType)> = Vec::new();
         if self.peek().kind == TokenKind::Less {
-            self.parse_generics(&mut generics)?;
+            self.parse_generics(&mut generics, &mut generic_defaults)?;
         }
         for g in &generics {
             let gen_name = g.as_str();
@@ -167,6 +168,7 @@ impl Parser {
             visibility: Visibility::Private,
             name,
             generics,
+            generic_defaults,
             definition,
             share_directive,
         })
@@ -278,7 +280,7 @@ impl Parser {
         let target = self.parse_impl_target_name()?;
         let mut target_generics = Vec::new();
         if self.peek().kind == TokenKind::Less {
-            self.parse_generics(&mut target_generics)?;
+            self.parse_generics(&mut target_generics, &mut Vec::new())?;
             for g in &target_generics {
                 let gen_name = match g {
                     BaseType::GenericParam(n) => n.clone(),

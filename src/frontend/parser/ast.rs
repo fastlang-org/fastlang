@@ -6,6 +6,7 @@ use crate::frontend::lexer::token::TokenKind::{self};
 pub enum Visibility {
     Public,
     Private,
+    Protected,
     Static,
 }
 
@@ -269,6 +270,43 @@ impl BaseType {
             }
             _ => None,
         }
+    }
+
+    /// Generic parameter names referenced by a tuple type's fields, in
+    /// order of first appearance (for templated tuple struct emission).
+    pub fn tuple_template_params(&self) -> Vec<String> {
+        fn collect(ty: &BaseType, out: &mut Vec<String>) {
+            match ty {
+                BaseType::GenericParam(name) => {
+                    let clean = name.trim_start_matches('.').to_string();
+                    if !out.contains(&clean) {
+                        out.push(clean);
+                    }
+                }
+                BaseType::Tuple(fields) => {
+                    for (_, elem) in fields {
+                        collect(elem, out);
+                    }
+                }
+                BaseType::Array { base_type, .. } => collect(base_type, out),
+                BaseType::RawPointer(t) | BaseType::Address(t) | BaseType::Type(t) => {
+                    collect(t, out)
+                }
+                BaseType::Generic(ts) => {
+                    for t in ts {
+                        collect(t, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        if let BaseType::Tuple(fields) = self {
+            for (_, elem) in fields {
+                collect(elem, &mut out);
+            }
+        }
+        out
     }
 
     pub fn type_name(&self) -> Option<&str> {
@@ -1366,6 +1404,7 @@ pub enum ScopeSection {
     Constructor,
     Public,
     Private,
+    Protected,
     Static,
     Extends,
     Handle,
@@ -1382,6 +1421,7 @@ impl ScopeSection {
         match s {
             "constructor" | "init" => ScopeSection::Constructor,
             "private" => ScopeSection::Private,
+            "protected" => ScopeSection::Protected,
             "public" => ScopeSection::Public,
             "static" => ScopeSection::Static,
             "extends" => ScopeSection::Extends,
@@ -1396,6 +1436,7 @@ impl ScopeSection {
         match self {
             ScopeSection::Constructor => "constructor".to_string(),
             ScopeSection::Private => "private".to_string(),
+            ScopeSection::Protected => "protected".to_string(),
             ScopeSection::Public => "public".to_string(),
             ScopeSection::Static => "static".to_string(),
             ScopeSection::Extends => "extends".to_string(),
@@ -2166,8 +2207,10 @@ pub enum Decl {
         handles: Vec<HandleMethods>,
         public_block: Vec<Decl>,
         private_block: Vec<Decl>,
+        protected_block: Vec<Decl>,
         static_block: Vec<Decl>,
         generics: Vec<BaseType>,
+        generic_defaults: Vec<(String, BaseType)>,
         handle_block: Vec<Decl>,
         constructor: Option<Vec<ConstructorDecl>>,
     },
@@ -2175,6 +2218,7 @@ pub enum Decl {
         visibility: Visibility,
         name: String,
         generics: Vec<BaseType>,
+        generic_defaults: Vec<(String, BaseType)>,
         definition: BlueprintDef,
         share_directive: Option<BlueprintShareDirective>,
     },
@@ -2199,6 +2243,7 @@ pub enum Decl {
         handles: Vec<HandleMethods>,
         public_block: Vec<Decl>,
         private_block: Vec<Decl>,
+        protected_block: Vec<Decl>,
         handle_block: Vec<Decl>,
         static_block: Vec<Decl>,
         constructor: Option<Vec<ConstructorDecl>>,
@@ -2211,6 +2256,7 @@ pub enum Decl {
         name: String,
         underlying_type: Option<BaseType>,
         generics: Vec<BaseType>,
+        generic_defaults: Vec<(String, BaseType)>,
         handles: Vec<HandleMethods>,
         handle_block: Vec<Decl>,
         variants: Vec<EnumVariant>,
@@ -2230,6 +2276,7 @@ pub enum Decl {
         is_prototype: bool,
         name: String,
         generics: Vec<BaseType>,
+        generic_defaults: Vec<(String, BaseType)>,
         params: Vec<Param>,
         return_type: BaseType,
         body: Vec<Stmt>,

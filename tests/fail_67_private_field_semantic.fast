@@ -1,0 +1,16 @@
+// Fail Test: private field access outside the owning impl must be rejected
+// semantically.
+// EXPECT_ERROR: Cannot access private member 'secret'
+import std::fmt::*;
+
+struct Vault -> {
+    private -> {
+        int32 secret = 0;
+    }
+}
+
+fn main() -> int32 {
+    Vault v;
+    println(v.secret);
+    return 0;
+}

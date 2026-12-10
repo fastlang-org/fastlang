@@ -292,12 +292,13 @@ pub enum TokenKind {
     TypeUnknown,  // unknown
     TypeAuto,     // auto
     //scopes fields
-    Init,    // init for getting constructor   //* with  oop scopes and custom
-    Static,  // static    //* with  oop scopes and custom
-    Public,  // public    //* with  class and struct and  custom and scope
-    Private, // private   //* with  class and struct and  custom and scope
-    Handle,  // handle    //* with all meta-block: handle.<flag> -> { ... }
-    Share,   // share
+    Init,      // init for getting constructor   //* with  oop scopes and custom
+    Static,    // static    //* with  oop scopes and custom
+    Public,    // public    //* with  class and struct and  custom and scope
+    Private,   // private   //* with  class and struct and  custom and scope
+    Protected, // protected //* with  class and struct and  custom and scope
+    Handle,    // handle    //* with all meta-block: handle.<flag> -> { ... }
+    Share,     // share
 
     // 4. Operators / punctuation
     Assign,   // =
@@ -422,6 +423,7 @@ impl TokenKind {
             TokenKind::Handle => "handle",
             TokenKind::Share => "share",
             TokenKind::Private => "private",
+            TokenKind::Protected => "protected",
             TokenKind::Public => "public",
             TokenKind::Static => "static",
             TokenKind::Init => "init",

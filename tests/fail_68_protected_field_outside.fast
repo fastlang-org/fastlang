@@ -1,0 +1,16 @@
+// Fail Test: protected field access from unrelated code must be rejected
+// semantically.
+// EXPECT_ERROR: Cannot access protected member 'internal_id'
+import std::fmt::*;
+
+struct Vault -> {
+    protected -> {
+        int32 internal_id = 0;
+    }
+}
+
+fn main() -> int32 {
+    Vault v;
+    println(v.internal_id);
+    return 0;
+}

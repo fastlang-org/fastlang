@@ -44,8 +44,9 @@ impl Parser {
             });
         }
         let mut generics: Vec<BaseType> = Vec::new();
+        let mut generic_defaults: Vec<(String, BaseType)> = Vec::new();
         if self.peek().kind == TokenKind::Less {
-            self.parse_generics(&mut generics)?;
+            self.parse_generics(&mut generics, &mut generic_defaults)?;
             for g in &generics {
                 if let BaseType::GenericParam(gen_name) = g {
                     self.current_generics.insert(gen_name.clone());
@@ -174,6 +175,7 @@ impl Parser {
             is_prototype,
             name,
             generics,
+            generic_defaults,
             params,
             return_type,
             body: statement_block,

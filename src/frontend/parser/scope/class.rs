@@ -13,8 +13,10 @@ impl Parser {
         let mut handle_block: Vec<Decl> = Vec::new();
         let mut public_block: Vec<Decl> = Vec::new();
         let mut private_block: Vec<Decl> = Vec::new();
+        let mut protected_block: Vec<Decl> = Vec::new();
         let mut static_block: Vec<Decl> = Vec::new();
         let mut generics: Vec<BaseType> = Vec::new();
+        let mut generic_defaults: Vec<(String, BaseType)> = Vec::new();
 
         //we need to ensure no duplicated extends
         let mut extends = None;
@@ -25,7 +27,7 @@ impl Parser {
         // generic <> :  class name<...> extends <name> -> { ... }
         //====================================================================
         if self.peek().kind == TokenKind::Less {
-            self.parse_generics(&mut generics)?;
+            self.parse_generics(&mut generics, &mut generic_defaults)?;
             for g in &generics {
                 if let BaseType::GenericParam(gen_name) = g {
                     self.current_generics.insert(gen_name.clone());
@@ -52,6 +54,7 @@ impl Parser {
         //adding the default settings to the class scope
         enabled_settings.push(Setting::Private);
         enabled_settings.push(Setting::Public);
+        enabled_settings.push(Setting::Protected);
         enabled_settings.push(Setting::Static);
         enabled_settings.push(Setting::Extends);
         // adding allowed handles
@@ -71,6 +74,36 @@ impl Parser {
         while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
             // we need to check if the token is valid for the setting
             let t = self.peek().kind.clone();
+            // Inline visibility modifier on a single member (see struct parser).
+            if matches!(
+                t,
+                TokenKind::Public | TokenKind::Private | TokenKind::Protected
+            ) && self.peek_ahead(1).map(|tok| &tok.kind) != Some(&TokenKind::Arrow)
+                && self.peek_ahead(1).map(|tok| &tok.kind) != Some(&TokenKind::LBrace)
+            {
+                let vis = match t {
+                    TokenKind::Public => Visibility::Public,
+                    TokenKind::Private => Visibility::Private,
+                    _ => Visibility::Protected,
+                };
+                self.advance();
+                let stmt = self.parse_statement(ScopeType::Block)?;
+                if let Some(Stmt::Declaration(mut decl)) = stmt {
+                    super::set_decl_visibility(&mut decl, vis.clone());
+                    match vis {
+                        Visibility::Public => public_block.push(decl),
+                        Visibility::Private => private_block.push(decl),
+                        Visibility::Protected => protected_block.push(decl),
+                        Visibility::Static => static_block.push(decl),
+                    }
+                    continue;
+                }
+                return Err(format!(
+                    "Syntax Error: Expected member declaration after visibility modifier at line {}, column {}",
+                    self.peek().line,
+                    self.peek().column
+                ));
+            }
             if self.is_valid_setting(t.clone()) {
                 // now need to know what is this section
                 //====================================================================
@@ -105,7 +138,7 @@ impl Parser {
                 if self.peek().kind == TokenKind::Public
                     && !used_settings.contains(&Setting::Public)
                 {
-                    public_block = self.parse_field_block(&mut meta, Visibility::Public)?;
+                    public_block.extend(self.parse_field_block(&mut meta, Visibility::Public)?);
                     used_settings.push(Setting::Public);
                     continue;
                 }
@@ -113,15 +146,24 @@ impl Parser {
                 // private -> { ... }
                 //====================================================================
                 if t == TokenKind::Private && !used_settings.contains(&Setting::Private) {
-                    private_block = self.parse_field_block(&mut meta, Visibility::Private)?;
+                    private_block.extend(self.parse_field_block(&mut meta, Visibility::Private)?);
                     used_settings.push(Setting::Private);
+                    continue;
+                }
+                //====================================================================
+                // protected -> { ... }
+                //====================================================================
+                if t == TokenKind::Protected && !used_settings.contains(&Setting::Protected) {
+                    protected_block
+                        .extend(self.parse_field_block(&mut meta, Visibility::Protected)?);
+                    used_settings.push(Setting::Protected);
                     continue;
                 }
                 //====================================================================
                 // static -> { ... }
                 //====================================================================
                 if t == TokenKind::Static && !used_settings.contains(&Setting::Static) {
-                    static_block = self.parse_field_block(&mut meta, Visibility::Static)?;
+                    static_block.extend(self.parse_field_block(&mut meta, Visibility::Static)?);
                     used_settings.push(Setting::Static);
                     continue;
                 }
@@ -175,6 +217,7 @@ impl Parser {
         for decl in public_block
             .iter()
             .chain(private_block.iter())
+            .chain(protected_block.iter())
             .chain(static_block.iter())
         {
             match decl {
@@ -247,8 +290,10 @@ impl Parser {
             handles: used_handles,
             public_block,
             private_block,
+            protected_block,
             static_block,
             generics,
+            generic_defaults,
             handle_block,
             constructor,
         })

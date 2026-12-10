@@ -3733,3 +3733,12 @@ int32 j, (float k , bool l) = 10,(3.12 , false);
 int ((ele1, ele2), (ele3, ele4), (ele5, ele6)) = (1, 2), (3, 4), 5;
 // multy-typed
 ((char[] ele1, Cat ele2), (char ele3, bool ele4), int (ele5, ele6)) = ("cat", Cat { age = 10 , name = "kafka" }), ('c', true), 5;
+// default generic :
+enum Result<T,E = char[]> {
+    Ok(T),
+    Err(E),
+}
+#[generic(void*)]
+fn add<T>(a : T , b : T) -> T {return a +b;}
+#[generic(T : void*)]
+fn add<V>(a : V , b : T) -> T {return a +b;}

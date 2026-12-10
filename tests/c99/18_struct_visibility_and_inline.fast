@@ -1,0 +1,59 @@
+// Test 18 (C99): Block + inline struct visibility (public/private/protected).
+import std::fmt::*;
+
+struct Vault -> {
+    public int32 code = 0;
+    private int32 secret = 0;
+    protected int32 internal_id = 0;
+    public -> {
+        int32 shown = 0;
+    }
+    private -> {
+        int32 hidden = 0;
+    }
+    protected -> {
+        int32 sub_code = 0;
+    }
+}
+
+impl Vault -> {
+    fn setup() -> void {
+        this.code = 10;
+        this.secret = 20;
+        this.internal_id = 30;
+        this.shown = 40;
+        this.hidden = 50;
+        this.sub_code = 60;
+    }
+    fn total() -> int32 {
+        return this.code + this.secret + this.internal_id + this.shown + this.hidden + this.sub_code;
+    }
+}
+
+#[extend(Vault)]
+struct SubVault -> {
+    protected int32 sub_only = 0;
+    public -> {
+        int32 extra = 0;
+    }
+}
+
+impl SubVault -> {
+    fn bump() -> void {
+        this.sub_only = 1;
+    }
+    fn get_sub_only() -> int32 {
+        return this.sub_only;
+    }
+}
+
+fn main() -> int32 {
+    Vault v;
+    v.setup();
+    println("total: ", v.total()); // EXPECT: total: 210
+    println("code: ", v.code); // EXPECT: code: 10
+    SubVault s;
+    s.bump();
+    println("sub_only: ", s.get_sub_only()); // EXPECT: sub_only: 1
+    return 0;
+}

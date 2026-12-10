@@ -11,11 +11,14 @@ impl SemanticAnalyzer {
         handles: &[HandleMethods],
         public_block: &[Decl],
         private_block: &[Decl],
+        protected_block: &[Decl],
         static_block: &[Decl],
         generics: &[BaseType],
+        generic_defaults: &[(String, BaseType)],
         handle_block: &[Decl],
         constructor: &Option<Vec<ConstructorDecl>>,
     ) -> Result<(), String> {
+        let parents: Vec<String> = extends.map(|e| vec![e.to_string()]).unwrap_or_default();
         self.analyze_class_or_struct_decl(
             visibility.clone(),
             name,
@@ -24,10 +27,13 @@ impl SemanticAnalyzer {
             handles,
             public_block,
             private_block,
+            protected_block,
             static_block,
             generics,
             handle_block,
             constructor,
+            &parents,
+            generic_defaults,
         )
     }
 
@@ -39,11 +45,28 @@ impl SemanticAnalyzer {
         handles: &[HandleMethods],
         public_block: &[Decl],
         private_block: &[Decl],
+        protected_block: &[Decl],
         static_block: &[Decl],
         generics: &[BaseType],
         handle_block: &[Decl],
         constructor: &Option<Vec<ConstructorDecl>>,
+        attributes: &[Attribute],
     ) -> Result<(), String> {
+        // Record `#[extend(Base)]` parents for protected-access checks
+        // (full extend lowering lands with the OOP batch).
+        let parents: Vec<String> = attributes
+            .iter()
+            .filter(|a| {
+                crate::middle_end::interpreter::attributes::AttributeRegistry::resolve(&a.name)
+                    == Some(crate::middle_end::interpreter::attributes::AttributeKind::Extend)
+            })
+            .flat_map(|a| {
+                a.args.iter().filter_map(|arg| match arg {
+                    Expr::Identifier(n) => Some(n.clone()),
+                    _ => None,
+                })
+            })
+            .collect();
         self.analyze_class_or_struct_decl(
             visibility.clone(),
             name,
@@ -52,10 +75,13 @@ impl SemanticAnalyzer {
             handles,
             public_block,
             private_block,
+            protected_block,
             static_block,
             generics,
             handle_block,
             constructor,
+            &parents,
+            &[],
         )
     }
 
@@ -440,11 +466,18 @@ impl SemanticAnalyzer {
         handles: &[HandleMethods],
         public_block: &[Decl],
         private_block: &[Decl],
+        protected_block: &[Decl],
         static_block: &[Decl],
         generics: &[BaseType],
         handle_block: &[Decl],
         constructor: &Option<Vec<ConstructorDecl>>,
+        parents: &[String],
+        generic_defaults: &[(String, BaseType)],
     ) -> Result<(), String> {
+        if !generic_defaults.is_empty() {
+            self.type_generic_defaults
+                .insert(name.to_string(), generic_defaults.iter().cloned().collect());
+        }
         let prev_context = self.scope.current_context.clone();
         self.scope.current_context = Some(name.to_string());
         if let Some(parent) = extends {
@@ -456,6 +489,7 @@ impl SemanticAnalyzer {
             for d in private_block
                 .iter()
                 .chain(public_block)
+                .chain(protected_block)
                 .chain(static_block)
                 .chain(handle_block)
             {
@@ -470,7 +504,12 @@ impl SemanticAnalyzer {
                 }
             }
         }
-        for d in private_block.iter().chain(public_block).chain(static_block) {
+        for d in private_block
+            .iter()
+            .chain(public_block)
+            .chain(protected_block)
+            .chain(static_block)
+        {
             if let Decl::VarDecl { type_node, .. } = d {
                 self.record_type_dependencies(type_node);
             } else if let Decl::FnDecl {
@@ -589,7 +628,12 @@ impl SemanticAnalyzer {
                 }
             }
         }
-        for d in private_block.iter().chain(public_block).chain(static_block) {
+        for d in private_block
+            .iter()
+            .chain(public_block)
+            .chain(protected_block)
+            .chain(static_block)
+        {
             if let Decl::VarDecl {
                 name: f_name,
                 type_node,
@@ -606,7 +650,20 @@ impl SemanticAnalyzer {
                 bp.private_methods.insert(fn_name.clone());
             }
         }
-        for d in private_block.iter().chain(public_block).chain(static_block) {
+        for d in protected_block {
+            if let Decl::VarDecl { name: f_name, .. } = d {
+                bp.protected_fields.insert(f_name.clone());
+            } else if let Decl::FnDecl { name: fn_name, .. } = d {
+                bp.protected_methods.insert(fn_name.clone());
+            }
+        }
+        bp.parents = parents.to_vec();
+        for d in private_block
+            .iter()
+            .chain(public_block)
+            .chain(protected_block)
+            .chain(static_block)
+        {
             if let Decl::FnDecl {
                 name: fn_name,
                 params,
@@ -675,6 +732,7 @@ impl SemanticAnalyzer {
         for d in private_block
             .iter()
             .chain(public_block)
+            .chain(protected_block)
             .chain(static_block)
             .chain(handle_block)
         {

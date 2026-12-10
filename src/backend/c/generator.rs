@@ -926,10 +926,15 @@ impl C99Generator {
             Decl::ClassDecl {
                 public_block,
                 private_block,
+                protected_block,
                 handle_block,
                 ..
             } => {
-                for b in public_block.iter().chain(private_block.iter()) {
+                for b in public_block
+                    .iter()
+                    .chain(private_block.iter())
+                    .chain(protected_block.iter())
+                {
                     self.collect_decl_bodies(b, out);
                 }
                 for m in handle_block {
@@ -1241,11 +1246,16 @@ impl C99Generator {
                 name,
                 public_block,
                 private_block,
+                protected_block,
                 handle_block,
                 ..
             } => {
                 // Lower `class` as `struct`: emit methods from all blocks.
-                for b in public_block.iter().chain(private_block.iter()) {
+                for b in public_block
+                    .iter()
+                    .chain(private_block.iter())
+                    .chain(protected_block.iter())
+                {
                     self.emit_methods(name, std::slice::from_ref(b))?;
                 }
                 self.emit_methods(name, handle_block)

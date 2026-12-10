@@ -366,7 +366,7 @@ impl Parser {
         let name = self.get_identifier("Expected function name in extern declaration")?;
         let mut generics: Vec<BaseType> = Vec::new();
         if self.peek().kind == TokenKind::Less {
-            self.parse_generics(&mut generics)?;
+            self.parse_generics(&mut generics, &mut Vec::new())?;
         }
         self.consume(TokenKind::LParen, "Expected '(' after function name")?;
         let mut params = Vec::new();

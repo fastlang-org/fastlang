@@ -94,8 +94,14 @@ impl Parser {
         Ok(block)
     }
     // <T, U, V, W, X, Y, Z>
-    pub(crate) fn parse_generics(&mut self, generics: &mut Vec<BaseType>) -> Result<(), String> {
+    pub(crate) fn parse_generics(
+        &mut self,
+        generics: &mut Vec<BaseType>,
+        defaults: &mut Vec<(String, BaseType)>,
+    ) -> Result<(), String> {
         generics.clear();
+        defaults.clear();
+        let mut seen_default = false;
 
         self.advance(); // '<'
         while !self.is_at_end() && self.peek().kind != TokenKind::Greater {
@@ -143,6 +149,27 @@ impl Parser {
                         self.advance();
                         base_ty = BaseType::Address(Box::new(base_ty));
                     }
+                }
+                // Optional default type argument: `E = char[]`.
+                let param_name = match &base_ty {
+                    BaseType::GenericParam(n) => Some(n.clone()),
+                    BaseType::Blueprint { name, .. } => Some(name.clone()),
+                    _ => None,
+                };
+                if self.peek().kind == TokenKind::Assign {
+                    self.advance();
+                    let def_ty = self.parse_type()?;
+                    if let Some(pname) = param_name {
+                        defaults.push((pname, def_ty));
+                    }
+                    seen_default = true;
+                } else if seen_default {
+                    return Err(format!(
+                        "Syntax Error: Required generic parameter '{}' cannot follow a parameter with a default type at line {}, column {}",
+                        param_name.unwrap_or_else(|| base_ty.as_str()),
+                        self.peek().line,
+                        self.peek().column
+                    ));
                 }
                 generics.push(base_ty);
                 continue;
@@ -347,7 +374,7 @@ impl Parser {
                             self.peek().column
                         ));
                     }
-                    self.parse_generics(&mut generics)?;
+                    self.parse_generics(&mut generics, &mut Vec::new())?;
                     for g in &generics {
                         if let BaseType::GenericParam(gen_name) = g {
                             self.current_generics.insert(gen_name.clone());
@@ -439,6 +466,7 @@ impl Parser {
                     is_prototype: false,
                     name: method_name,
                     generics,
+                    generic_defaults: Vec::new(),
                     params: method_params,
                     return_type,
                     body,

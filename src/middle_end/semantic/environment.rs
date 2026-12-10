@@ -31,6 +31,10 @@ pub struct BlueprintData {
     pub is_class: bool,
     pub private_fields: HashSet<String>,
     pub private_methods: HashSet<String>,
+    pub protected_fields: HashSet<String>,
+    pub protected_methods: HashSet<String>,
+    /// Parent type names from `extends` / `#[extend(...)]` (for protected access).
+    pub parents: Vec<String>,
 }
 
 impl BlueprintData {
@@ -48,6 +52,9 @@ impl BlueprintData {
             is_class: false,
             private_fields: HashSet::new(),
             private_methods: HashSet::new(),
+            protected_fields: HashSet::new(),
+            protected_methods: HashSet::new(),
+            parents: Vec::new(),
         }
     }
 
@@ -203,6 +210,9 @@ impl BlueprintData {
             is_class: self.is_class,
             private_fields: self.private_fields.clone(),
             private_methods: self.private_methods.clone(),
+            protected_fields: self.protected_fields.clone(),
+            protected_methods: self.protected_methods.clone(),
+            parents: self.parents.clone(),
         }
     }
 }

@@ -137,7 +137,7 @@ fn test_generics() -> void {
     println("identity str: ", s); // EXPECT: identity str: hello FastLang
     str res = i_have_generic_in_my_call<char>("hello", "FastLang");
     println("i_have_generic_in_my_call: ", res); // EXPECT: i_have_generic_in_my_call: hello
-    
+
     int32 sum = add_generic(25, 75);
     println("add_generic int: ", sum); // EXPECT: add_generic int: 100
 
@@ -185,15 +185,15 @@ fn try_send(b : bool) -> Result<int32> {
 }
 fn test_result() -> void {
     Result<int32> res = try_send(true);
-    println("result: ", res.get()); // EXPECT: result: 10
+    (v, ok) := res.get();
+    println("result: ", v); // EXPECT: result: 10
 
     res = try_send(false);
     println("result is_Err: ", res.is_Err()); // EXPECT: result is_Err: true
-    try {
-        println("result get: ", res.get()); 
-    }catch(e) -> {
-        println("result get: ", e.message); // EXPECT: result get: error
-    }
+    (v2, ok2) := res.get();
+    println("result get ok: ", ok2); // EXPECT: result get ok: false
+    (e, eok) := res.get_err();
+    println("result get: ", e); // EXPECT: result get: error
     println("result get_or: ", res.get_or(100)); // EXPECT: result get_or: 100
 }
 fn add_implicit(a: int32, b: int32) -> int32 {
@@ -213,7 +213,8 @@ fn test_implicit_returns() -> void {
     println("implicit sum: ", sum); // EXPECT: implicit sum: 42
 
     Result<int32> ok_res = choose_implicit(true);
-    println("implicit ok: ", ok_res.get()); // EXPECT: implicit ok: 42
+    (iv, iok) := ok_res.get();
+    println("implicit ok: ", iv); // EXPECT: implicit ok: 42
 
     Result<int32> err_res = choose_implicit(false);
     println("implicit err: ", err_res.is_Err()); // EXPECT: implicit err: true
@@ -244,8 +245,8 @@ fn test_function_aliasing() -> void {
     println("alias_calc: ", num); // EXPECT: alias_calc: 40
 }
 
-struct UfcsPoint { 
-    int x; 
+struct UfcsPoint {
+    int x;
     int y;
 }
 fn sum_coords(p: UfcsPoint) -> int32 {
@@ -291,4 +292,3 @@ fn main() -> int32 {
     println("ALL 03_FUNCTIONS TESTS PASSED"); // EXPECT: ALL 03_FUNCTIONS TESTS PASSED
     return 0;
 }
-

@@ -1,0 +1,67 @@
+// Result<T, E> with non-throwing flag-returning accessors.
+// `E` defaults to `char[]` (error message text) when omitted.
+import std::error::*;
+
+public enum Result<T, E = char[]> -> {
+    Ok(T),
+    Err(E),
+}
+
+public impl Result<T, E> -> {
+    fn is_Ok() -> bool {
+        match this {
+            Ok(_) => return true,
+            Err(_) => return false,
+        }
+        return false;
+    }
+    fn is_Err() -> bool {
+        match this {
+            Ok(_) => return false,
+            Err(_) => return true,
+        }
+        return true;
+    }
+    fn get() -> (val: T, ok: bool) {
+        match this {
+            Ok(val) => {
+                return (val, true);
+            }
+            Err(_) => {
+                T zero_val = T.default();
+                return (zero_val, false);
+            }
+        }
+    }
+    fn get_err() -> (err: E, ok: bool) {
+        match this {
+            Ok(_) => {
+                E zero_err = E.default();
+                return (zero_err, false);
+            }
+            Err(e) => {
+                return (e, true);
+            }
+        }
+    }
+    fn get_or(default_val := T.default()) -> T {
+        match this {
+            Ok(val) => {
+                return val;
+            }
+            Err(_) => {
+                return default_val;
+            }
+        }
+    }
+    fn get_else(fallback: fn<() -> T>) -> T {
+        match this {
+            Ok(val) => {
+                return val;
+            }
+            Err(_) => {
+                return fallback();
+            }
+        }
+    }
+}

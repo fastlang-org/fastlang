@@ -2,5 +2,7 @@
 // Directory-module entry for std::types: re-exports the split submodules.
 public import std::types::primitives;
 public import std::types::option;
+public import std::types::result;
 public import std::types::collections;
+public import std::types::error;
 public import std::types::comptime;

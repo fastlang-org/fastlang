@@ -1,0 +1,50 @@
+// Test 39: Non-throwing Option/Result flag returns + default generic args.
+import std::fmt::*;
+
+fn main() -> int32 {
+    Option<int32> some_val = Some(42);
+    (v, ok) := some_val.get();
+    println("some v: ", v); // EXPECT: some v: 42
+    println("some ok: ", ok); // EXPECT: some ok: true
+
+    Option<int32> none_val = None;
+    (v2, ok2) := none_val.get();
+    println("none v: ", v2); // EXPECT: none v: 0
+    println("none ok: ", ok2); // EXPECT: none ok: false
+
+    int32 single = none_val.get();
+    println("single: ", single); // EXPECT: single: 0
+
+    println("is_Some: ", some_val.is_Some()); // EXPECT: is_Some: true
+    println("is_None: ", none_val.is_None()); // EXPECT: is_None: true
+    println("get_or: ", none_val.get_or(7)); // EXPECT: get_or: 7
+
+    // Default E = char[]
+    Result<int32> ok_res = Ok(10);
+    (rv, rok) := ok_res.get();
+    println("result v: ", rv); // EXPECT: result v: 10
+    println("result ok: ", rok); // EXPECT: result ok: true
+    println("result is_Ok: ", ok_res.is_Ok()); // EXPECT: result is_Ok: true
+
+    Result<int32> err_res = Err("boom");
+    (ev, eok) := err_res.get();
+    println("err v: ", ev); // EXPECT: err v: 0
+    println("err ok: ", eok); // EXPECT: err ok: false
+    (emsg, emok) := err_res.get_err();
+    println("err msg: ", emsg); // EXPECT: err msg: boom
+    println("err is_Err: ", err_res.is_Err()); // EXPECT: err is_Err: true
+    println("err get_or: ", err_res.get_or(99)); // EXPECT: err get_or: 99
+
+    // Explicit custom error type
+    Result<int32, int32> custom_err = Err(404);
+    (cv, cok) := custom_err.get();
+    println("custom ok: ", cok); // EXPECT: custom ok: false
+    (ce, ceok) := custom_err.get_err();
+    println("custom err: ", ce); // EXPECT: custom err: 404
+    println("custom get_or: ", custom_err.get_or(1)); // EXPECT: custom get_or: 1
+
+    // Error accessible via std::types re-export
+    Error types_err = new Error("via types");
+    println("types err: ", types_err.message); // EXPECT: types err: via types
+    return 0;
+}

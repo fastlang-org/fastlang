@@ -79,6 +79,8 @@ impl Parser {
             &rhs,
             &mut assignments,
             &self.fn_metadata,
+            &self.var_metadata,
+            &self.metadata,
             None,
             assign_op == "=",
         )?;
@@ -1216,6 +1218,8 @@ impl Parser {
                         &rhs,
                         &mut assignments,
                         &self.fn_metadata,
+                        &self.var_metadata,
+                        &self.metadata,
                         inherited_ty.clone(),
                         assign_op != ":=",
                     )?;
@@ -1508,6 +1512,8 @@ impl Parser {
                         &rhs,
                         &mut assignments,
                         &self.fn_metadata,
+                        &self.var_metadata,
+                        &self.metadata,
                         inherited_ty.clone(),
                         assign_op != ":=",
                     )?;
@@ -1565,6 +1571,8 @@ fn match_destructure(
     value: &RhsValue,
     results: &mut Vec<(String, Option<BaseType>, Expr)>,
     fn_metadata: &HashMap<String, FnType>,
+    var_metadata: &HashMap<String, VarMetadata>,
+    metadata: &HashMap<String, TypeMetadata>,
     inherited_ty: Option<BaseType>,
     require_type: bool,
 ) -> Result<(), String> {
@@ -1633,6 +1641,8 @@ fn match_destructure(
                             &RhsValue::Single(elem.clone()),
                             results,
                             fn_metadata,
+                            var_metadata,
+                            metadata,
                             eff_inherited.clone(),
                             require_type,
                         )?;
@@ -1650,6 +1660,21 @@ fn match_destructure(
                                 .get(fname)
                                 .map(|sig| sig.return_type.clone())
                                 .filter(|ret| matches!(ret, BaseType::Tuple(_))),
+                            Expr::PropertyAccess { object, property } => {
+                                let obj_type_name = match &**object {
+                                    Expr::Identifier(vname) => {
+                                        var_metadata.get(vname).and_then(|m| {
+                                            m.type_node.type_name().map(|s| s.to_string())
+                                        })
+                                    }
+                                    _ => None,
+                                };
+                                obj_type_name
+                                    .and_then(|tn| metadata.get(&tn))
+                                    .and_then(|meta| meta.methods.get(property))
+                                    .map(|sig| sig.return_type.clone())
+                                    .filter(|ret| matches!(ret, BaseType::Tuple(_)))
+                            }
                             _ => None,
                         },
                         _ => None,
@@ -1689,6 +1714,8 @@ fn match_destructure(
                                 &RhsValue::Single(prop),
                                 results,
                                 fn_metadata,
+                                var_metadata,
+                                metadata,
                                 eff_inherited.clone(),
                                 require_type,
                             )?;
@@ -1700,6 +1727,8 @@ fn match_destructure(
                                 &RhsValue::Single(expr.clone()),
                                 results,
                                 fn_metadata,
+                                var_metadata,
+                                metadata,
                                 eff_inherited.clone(),
                                 require_type,
                             )?;
@@ -1716,6 +1745,8 @@ fn match_destructure(
                                 single_item,
                                 results,
                                 fn_metadata,
+                                var_metadata,
+                                metadata,
                                 eff_inherited.clone(),
                                 require_type,
                             )?;
@@ -1728,6 +1759,8 @@ fn match_destructure(
                                 item,
                                 results,
                                 fn_metadata,
+                                var_metadata,
+                                metadata,
                                 eff_inherited.clone(),
                                 require_type,
                             )?;

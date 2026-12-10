@@ -10,9 +10,120 @@ impl SemanticAnalyzer {
         assignments: &[(String, Option<BaseType>, Expr)],
         assign_op: &str,
     ) -> Result<(), String> {
+        // Repeated identical tuple-returning calls (method calls the parser
+        // could not classify) type each leaf by its tuple field position.
+        let mut call_counts: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        for (_, _, val) in assignments {
+            if matches!(val, Expr::Call { .. }) {
+                *call_counts.entry(format!("{:?}", val)).or_insert(0) += 1;
+            }
+        }
+        let mut call_seen: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
         for (name, leaf_ty, val) in assignments {
-            let effective_ty = leaf_ty.as_ref().unwrap_or(type_node);
-            self.analyze_var_decl(visibility, editability, effective_ty, name, val, assign_op)?;
+            // Compiler-generated single-evaluation temporaries carry no
+            // declared type; infer from the initializer expression.
+            let unknown_ty = BaseType::Unknown;
+            let mut effective_ty_owned: Option<BaseType> = leaf_ty.clone();
+            if !name.starts_with("__fl_tmp") && matches!(val, Expr::Call { .. }) {
+                let key = format!("{:?}", val);
+                if call_counts.get(&key).copied().unwrap_or(0) > 1 {
+                    let idx = *call_seen.entry(key.clone()).or_insert(0);
+                    *call_seen.get_mut(&key).unwrap() += 1;
+                    // Resolve the call's tuple return type with generic
+                    // substitution (object type args + declared defaults).
+                    let tuple_ty: Option<BaseType> = match val {
+                        Expr::Call { callee, args, .. } => match &**callee {
+                            Expr::PropertyAccess { object, property } => {
+                                let obj_ty_str = self.visit_expression(object)?;
+                                let obj_base = BaseType::from_str(&obj_ty_str);
+                                let bp_name = obj_base
+                                    .blueprint_name()
+                                    .map(|s| s.to_string())
+                                    .unwrap_or_else(|| obj_ty_str.clone());
+                                let obj_generics: Vec<BaseType> = match &obj_base {
+                                    BaseType::Enum { generics, .. }
+                                    | BaseType::Blueprint { generics, .. }
+                                    | BaseType::Struct { generics, .. }
+                                    | BaseType::Class { generics, .. } => generics.clone(),
+                                    _ => Vec::new(),
+                                };
+                                self.current_env
+                                    .borrow()
+                                    .lookup_blueprint(&bp_name)
+                                    .and_then(|bp| {
+                                        let sig = bp.methods.get(property)?.clone();
+                                        let mut generic_map = std::collections::HashMap::new();
+                                        for (pname, concrete) in
+                                            bp.generics.iter().zip(obj_generics.iter())
+                                        {
+                                            generic_map.insert(pname.clone(), concrete.clone());
+                                        }
+                                        if let Some(defaults) =
+                                            self.type_generic_defaults.get(&bp_name)
+                                        {
+                                            for (pname, def) in defaults {
+                                                generic_map
+                                                    .entry(pname.clone())
+                                                    .or_insert_with(|| def.clone());
+                                            }
+                                        }
+                                        Some(sig.return_type.substitute_generics(&generic_map))
+                                    })
+                            }
+                            Expr::Identifier(fname) => self
+                                .fn_overloads
+                                .get(fname)
+                                .and_then(|sigs| {
+                                    sigs.iter()
+                                        .find(|s| s.params.len() == args.len())
+                                        .or_else(|| sigs.first())
+                                        .cloned()
+                                })
+                                .map(|sig| {
+                                    let arg_types: Vec<String> = args
+                                        .iter()
+                                        .map(|a| self.visit_expression(a).unwrap_or_default())
+                                        .collect();
+                                    let defaults = self
+                                        .fn_generic_defaults
+                                        .get(fname)
+                                        .cloned()
+                                        .unwrap_or_default();
+                                    let generic_map = resolve_call_generics(
+                                        &sig.generics,
+                                        &sig.params,
+                                        &[],
+                                        &arg_types,
+                                        &defaults,
+                                    );
+                                    sig.return_type.substitute_generics(&generic_map)
+                                }),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    if let Some(BaseType::Tuple(fields)) = tuple_ty
+                        && let Some((_, ft)) = fields.get(idx)
+                    {
+                        effective_ty_owned = Some(ft.clone());
+                    }
+                }
+            }
+            let (effective_ty, effective_op) = if name.starts_with("__fl_tmp") {
+                (&unknown_ty, ":=")
+            } else {
+                (effective_ty_owned.as_ref().unwrap_or(type_node), assign_op)
+            };
+            self.analyze_var_decl(
+                visibility,
+                editability,
+                effective_ty,
+                name,
+                val,
+                effective_op,
+            )?;
         }
         Ok(())
     }
@@ -533,6 +644,48 @@ impl SemanticAnalyzer {
                                         _ => false,
                                     })
                                     .unwrap_or(false),
+                                Expr::PropertyAccess { object, property } => {
+                                    let obj_type =
+                                        self.visit_expression(object).unwrap_or_default();
+                                    let obj_base = BaseType::from_str(&obj_type);
+                                    let bp_name = obj_base
+                                        .blueprint_name()
+                                        .map(|s| s.to_string())
+                                        .unwrap_or_else(|| obj_type.clone());
+                                    let obj_generics: Vec<BaseType> = match &obj_base {
+                                        BaseType::Enum { generics, .. }
+                                        | BaseType::Blueprint { generics, .. }
+                                        | BaseType::Struct { generics, .. }
+                                        | BaseType::Class { generics, .. } => generics.clone(),
+                                        _ => Vec::new(),
+                                    };
+                                    self.current_env
+                                        .borrow()
+                                        .lookup_blueprint(&bp_name)
+                                        .and_then(|bp| {
+                                            let sig = bp.methods.get(property)?.clone();
+                                            let mut generic_map = std::collections::HashMap::new();
+                                            for (pname, concrete) in
+                                                bp.generics.iter().zip(obj_generics.iter())
+                                            {
+                                                generic_map.insert(pname.clone(), concrete.clone());
+                                            }
+                                            Some(sig.return_type.substitute_generics(&generic_map))
+                                        })
+                                        .map(|ret| match &ret {
+                                            BaseType::Tuple(fields) => fields
+                                                .first()
+                                                .map(|(_, t)| {
+                                                    self.types_are_compatible(
+                                                        &declared_type,
+                                                        &t.as_str(),
+                                                    )
+                                                })
+                                                .unwrap_or(false),
+                                            _ => false,
+                                        })
+                                        .unwrap_or(false)
+                                }
                                 _ => false,
                             },
                             _ => false,

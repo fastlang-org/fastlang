@@ -317,6 +317,7 @@ impl Scanner {
             "share" => Some(TokenKind::Share),
             "public" => Some(TokenKind::Public),
             "private" => Some(TokenKind::Private),
+            "protected" => Some(TokenKind::Protected),
 
             "static" => Some(TokenKind::Static),
             "abstract" => Some(TokenKind::Abstract),

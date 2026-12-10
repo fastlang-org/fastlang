@@ -55,12 +55,7 @@ impl CodeGenerator {
                 // Tuple literal in tuple-return position: aggregate-init the
                 // synthetic tuple struct instead of building an array.
                 if let Some(BaseType::Tuple(_)) = &self.current_return_type {
-                    let tuple_name = self
-                        .current_return_type
-                        .as_ref()
-                        .unwrap()
-                        .tuple_struct_name()
-                        .unwrap();
+                    let tuple_name = type_to_cpp(self.current_return_type.as_ref().unwrap());
                     let elems_code: Vec<String> =
                         elements.iter().map(|e| self.visit_expression(e)).collect();
                     return format!("{}({{{}}})", tuple_name, elems_code.join(", "));
@@ -438,10 +433,10 @@ impl CodeGenerator {
                 }
 
                 if let Expr::PropertyAccess { object, property } = &**callee {
-                    if property == "default" {
-                        if let Some(cpp_t) = self.extract_cpp_type_from_expr(object) {
-                            return format!("fastlang_type_default<{}>()", cpp_t);
-                        }
+                    if property == "default"
+                        && let Some(cpp_t) = self.extract_cpp_type_from_expr(object)
+                    {
+                        return format!("fastlang_type_default<{}>()", cpp_t);
                     }
                     if property == "as_str" && args.is_empty() {
                         if matches!(**object, Expr::This) {
@@ -1347,6 +1342,120 @@ impl CodeGenerator {
         }
     }
 
+    /// Resolves an expression's C++ type name with generic substitution
+    /// through field/method chains (e.g. `prev.ptr->get_next()`).
+    pub(crate) fn resolve_expr_type_name(&mut self, expr: &Expr) -> Option<String> {
+        fn split_generic_args(ty: &str) -> (String, Vec<String>) {
+            let ty = ty.trim().trim_end_matches('*').trim_end_matches('&').trim();
+            if let Some(open) = ty.find('<')
+                && ty.ends_with('>')
+            {
+                let inner = &ty[open + 1..ty.len() - 1];
+                let mut args = Vec::new();
+                let mut depth = 0;
+                let mut cur = String::new();
+                for c in inner.chars() {
+                    match c {
+                        '<' => {
+                            depth += 1;
+                            cur.push(c);
+                        }
+                        '>' => {
+                            depth -= 1;
+                            cur.push(c);
+                        }
+                        ',' if depth == 0 => {
+                            args.push(cur.trim().to_string());
+                            cur.clear();
+                        }
+                        _ => cur.push(c),
+                    }
+                }
+                if !cur.trim().is_empty() {
+                    args.push(cur.trim().to_string());
+                }
+                return (ty[..open].trim().to_string(), args);
+            }
+            (ty.to_string(), Vec::new())
+        }
+        fn replace_word(s: &str, word: &str, replacement: &str) -> String {
+            let mut out = String::new();
+            let mut rest = s;
+            while let Some(pos) = rest.find(word) {
+                let before_ok = pos == 0
+                    || !rest.as_bytes()[pos - 1].is_ascii_alphanumeric()
+                        && rest.as_bytes()[pos - 1] != b'_';
+                let after_idx = pos + word.len();
+                let after_ok = after_idx >= rest.len()
+                    || !rest.as_bytes()[after_idx].is_ascii_alphanumeric()
+                        && rest.as_bytes()[after_idx] != b'_';
+                out.push_str(&rest[..pos]);
+                if before_ok && after_ok {
+                    out.push_str(replacement);
+                } else {
+                    out.push_str(word);
+                }
+                rest = &rest[after_idx..];
+            }
+            out.push_str(rest);
+            out
+        }
+        match expr {
+            Expr::This => self.current_class_name.clone(),
+            Expr::Identifier(name) => self.vars.get(name).cloned(),
+            Expr::PropertyAccess { object, property } => {
+                let parent_ty = self.resolve_expr_type_name(object)?;
+                let (base, args) = split_generic_args(&parent_ty);
+                let base_clean = base.rsplit("::").next().unwrap_or(&base).to_string();
+                let ft = self
+                    .struct_field_types
+                    .get(&base_clean)
+                    .and_then(|fields| fields.get(property).cloned())?;
+                let mut out = ft;
+                if let Some(params) = self.type_generic_params.get(&base_clean) {
+                    for (pname, arg) in params.iter().zip(args.iter()) {
+                        out = replace_word(&out, pname.trim_start_matches('.'), arg);
+                    }
+                }
+                Some(out)
+            }
+            Expr::Call { callee, .. } => match &**callee {
+                Expr::PropertyAccess { object, property } => {
+                    let obj_ty = self.resolve_expr_type_name(object)?;
+                    let (base, args) = split_generic_args(&obj_ty);
+                    let base_clean = base.rsplit("::").next().unwrap_or(&base).to_string();
+                    if let Some(ret) = self
+                        .method_return_types
+                        .get(&format!("{}::{}", base_clean, property))
+                    {
+                        return Some(ret.clone());
+                    }
+                    // Smart-pointer forwarding: `ptr->method()` where the
+                    // method lives on the pointee type.
+                    let ptr_ty = self
+                        .struct_field_types
+                        .get(&base_clean)
+                        .and_then(|fields| fields.get("ptr").cloned())?;
+                    let mut substituted = ptr_ty;
+                    if let Some(params) = self.type_generic_params.get(&base_clean) {
+                        for (pname, arg) in params.iter().zip(args.iter()) {
+                            substituted =
+                                replace_word(&substituted, pname.trim_start_matches('.'), arg);
+                        }
+                    }
+                    let (pointee, _) = split_generic_args(&substituted);
+                    let pointee_clean = pointee.rsplit("::").next().unwrap_or(&pointee).to_string();
+                    self.method_return_types
+                        .get(&format!("{}::{}", pointee_clean, property))
+                        .cloned()
+                }
+                Expr::Identifier(fname) => self.fn_return_types.get(fname).cloned(),
+                _ => None,
+            },
+            _ => self.extract_cpp_type_from_expr(expr),
+        }
+    }
+
     pub(crate) fn extract_cpp_type_from_expr(&mut self, expr: &Expr) -> Option<String> {
         match expr {
             Expr::Identifier(name) => {
@@ -1403,6 +1512,17 @@ impl CodeGenerator {
                     } else if property == "as_str" || property == "to_str" || property == "display"
                     {
                         Some("fast_std::array<char>".to_string())
+                    } else if let Some(obj_ty) = self.extract_cpp_type_from_expr(object) {
+                        let base = obj_ty
+                            .split('<')
+                            .next()
+                            .unwrap_or(&obj_ty)
+                            .rsplit("::")
+                            .next()
+                            .unwrap_or(&obj_ty);
+                        self.method_return_types
+                            .get(&format!("{}::{}", base, property))
+                            .cloned()
                     } else {
                         None
                     }

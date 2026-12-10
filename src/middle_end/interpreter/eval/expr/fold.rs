@@ -902,6 +902,7 @@ impl Interpreter {
                                     &params,
                                     generics,
                                     &arg_types,
+                                    &std::collections::HashMap::new(),
                                 );
                                 let mut full_generics = Vec::new();
                                 for g in &fn_generics {
@@ -1042,6 +1043,7 @@ impl Interpreter {
                                         &params,
                                         generics,
                                         &arg_types,
+                                        &std::collections::HashMap::new(),
                                     );
                                 let mut val_interp = Interpreter {
                                     env: InterpreterEnv::with_parent(self.env.clone()),

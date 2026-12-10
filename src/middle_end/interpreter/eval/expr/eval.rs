@@ -976,6 +976,7 @@ impl Interpreter {
                             &params,
                             effective_generics,
                             &arg_types,
+                            &std::collections::HashMap::new(),
                         );
 
                         let mut func_interp = Interpreter {

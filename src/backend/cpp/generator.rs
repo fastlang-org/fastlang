@@ -1,5 +1,7 @@
 pub use crate::backend::cpp::runtime::generate_runtime_header;
-use crate::backend::cpp::stmt::{cpp_safe_name, is_raw_pointer, type_to_cpp};
+use crate::backend::cpp::stmt::{
+    cpp_safe_name, is_raw_pointer, register_generic_defaults, type_to_cpp,
+};
 use crate::frontend::parser::ast::*;
 use crate::middle_end::semantic::analyzer::detect_execution_mode;
 use std::collections::{HashMap, HashSet};
@@ -22,6 +24,8 @@ pub struct CodeGenerator {
     pub(crate) current_class_name: Option<String>,
     pub(crate) current_fn_name: Option<String>,
     pub(crate) fn_return_types: HashMap<String, String>,
+    pub(crate) method_return_types: HashMap<String, String>,
+    pub(crate) type_generic_params: HashMap<String, Vec<String>>,
     pub(crate) fn_param_types: HashMap<String, Vec<Vec<String>>>,
     pub(crate) primitive_impl_methods: HashMap<String, Vec<String>>,
     pub(crate) in_primitive_impl: bool,
@@ -77,6 +81,8 @@ impl CodeGenerator {
             current_class_name: None,
             current_fn_name: None,
             fn_return_types: HashMap::new(),
+            method_return_types: HashMap::new(),
+            type_generic_params: HashMap::new(),
             fn_param_types: HashMap::new(),
             primitive_impl_methods: HashMap::new(),
             in_primitive_impl: false,
@@ -378,6 +384,44 @@ impl CodeGenerator {
 
     pub fn scan_declarations(&mut self, flat_ast: &[Stmt]) {
         for stmt in flat_ast {
+            if let Stmt::Declaration(decl) = stmt {
+                match decl {
+                    Decl::EnumDecl {
+                        name,
+                        generics,
+                        generic_defaults,
+                        ..
+                    }
+                    | Decl::BlueprintDecl {
+                        name,
+                        generics,
+                        generic_defaults,
+                        ..
+                    }
+                    | Decl::ClassDecl {
+                        name,
+                        generics,
+                        generic_defaults,
+                        ..
+                    } => {
+                        register_generic_defaults(name, generics, generic_defaults);
+                        self.type_generic_params.insert(
+                            name.clone(),
+                            generics
+                                .iter()
+                                .map(|g| match g {
+                                    BaseType::GenericParam(n) => {
+                                        n.trim_start_matches('.').to_string()
+                                    }
+                                    BaseType::Blueprint { name, .. } => name.clone(),
+                                    _ => g.as_str(),
+                                })
+                                .collect(),
+                        );
+                    }
+                    _ => {}
+                }
+            }
             if let Stmt::Declaration(Decl::FnDecl {
                 name,
                 extern_name: Some(symbol),
@@ -421,6 +465,7 @@ impl CodeGenerator {
                 name,
                 public_block,
                 private_block,
+                protected_block,
                 handle_block,
                 ..
             }) = stmt
@@ -436,7 +481,11 @@ impl CodeGenerator {
                     .or_default()
                     .extend(handle_block.clone());
                 let mut fields_map = HashMap::new();
-                for d in public_block.iter().chain(private_block.iter()) {
+                for d in public_block
+                    .iter()
+                    .chain(private_block.iter())
+                    .chain(protected_block.iter())
+                {
                     if let Decl::VarDecl {
                         name: f_name,
                         type_node,
@@ -444,6 +493,25 @@ impl CodeGenerator {
                     } = d
                     {
                         fields_map.insert(f_name.clone(), type_to_cpp(type_node));
+                    }
+                }
+                for d in public_block
+                    .iter()
+                    .chain(private_block.iter())
+                    .chain(protected_block.iter())
+                {
+                    if let Decl::FnDecl {
+                        name: m_name,
+                        return_type: m_ret,
+                        ..
+                    } = d
+                    {
+                        self.method_return_types
+                            .insert(format!("{}::{}", name, m_name), type_to_cpp(m_ret));
+                        if let Some(tuple_name) = m_ret.tuple_struct_name() {
+                            self.tuple_fields
+                                .insert(tuple_name, m_ret.tuple_field_names());
+                        }
                     }
                 }
                 let clean_name = if let Some(idx) = name.find('<') {
@@ -458,6 +526,7 @@ impl CodeGenerator {
                 name,
                 public_block,
                 private_block,
+                protected_block,
                 handle_block,
                 ..
             }) = stmt
@@ -473,7 +542,11 @@ impl CodeGenerator {
                     .or_default()
                     .extend(handle_block.clone());
                 let mut fields_map = HashMap::new();
-                for d in public_block.iter().chain(private_block.iter()) {
+                for d in public_block
+                    .iter()
+                    .chain(private_block.iter())
+                    .chain(protected_block.iter())
+                {
                     if let Decl::VarDecl {
                         name: f_name,
                         type_node,
@@ -481,6 +554,25 @@ impl CodeGenerator {
                     } = d
                     {
                         fields_map.insert(f_name.clone(), type_to_cpp(type_node));
+                    }
+                }
+                for d in public_block
+                    .iter()
+                    .chain(private_block.iter())
+                    .chain(protected_block.iter())
+                {
+                    if let Decl::FnDecl {
+                        name: m_name,
+                        return_type: m_ret,
+                        ..
+                    } = d
+                    {
+                        self.method_return_types
+                            .insert(format!("{}::{}", name, m_name), type_to_cpp(m_ret));
+                        if let Some(tuple_name) = m_ret.tuple_struct_name() {
+                            self.tuple_fields
+                                .insert(tuple_name, m_ret.tuple_field_names());
+                        }
                     }
                 }
                 let clean_name = if let Some(idx) = name.find('<') {
@@ -616,6 +708,21 @@ impl CodeGenerator {
                             .entry(target.clone())
                             .or_default()
                             .extend(methods.clone());
+                        for m in methods {
+                            if let Decl::FnDecl {
+                                name: m_name,
+                                return_type: m_ret,
+                                ..
+                            } = m
+                            {
+                                self.method_return_types
+                                    .insert(format!("{}::{}", target, m_name), type_to_cpp(m_ret));
+                                if let Some(tuple_name) = m_ret.tuple_struct_name() {
+                                    self.tuple_fields
+                                        .insert(tuple_name, m_ret.tuple_field_names());
+                                }
+                            }
+                        }
                     }
                 }
             } else if let Stmt::Declaration(Decl::Import {
@@ -671,6 +778,10 @@ impl CodeGenerator {
             }) = stmt
             {
                 let cpp_t = type_to_cpp(return_type);
+                if let Some(tuple_name) = return_type.tuple_struct_name() {
+                    self.tuple_fields
+                        .insert(tuple_name, return_type.tuple_field_names());
+                }
                 self.fn_return_types.insert(name.clone(), cpp_t);
                 let pts: Vec<String> = params.iter().map(|p| type_to_cpp(&p.type_node)).collect();
                 self.fn_param_types
@@ -702,11 +813,16 @@ impl CodeGenerator {
                             name,
                             public_block,
                             private_block,
+                            protected_block,
                             ..
                         } => {
                             self.foreign_types.insert(name.clone());
                             let mut fields_map = HashMap::new();
-                            for f in public_block.iter().chain(private_block.iter()) {
+                            for f in public_block
+                                .iter()
+                                .chain(private_block.iter())
+                                .chain(protected_block.iter())
+                            {
                                 if let Decl::VarDecl {
                                     name: f_name,
                                     type_node,
@@ -807,25 +923,73 @@ impl CodeGenerator {
                     _ => {}
                 }
             }
+            fn collect_tuples_decl(decl: &Decl, out: &mut Vec<BaseType>) {
+                match decl {
+                    Decl::FnDecl {
+                        return_type,
+                        params,
+                        body,
+                        ..
+                    } => {
+                        collect_tuples_ty(return_type, out);
+                        for p in params {
+                            collect_tuples_ty(&p.type_node, out);
+                        }
+                        collect_tuples_stmts(body, out);
+                    }
+                    Decl::ImplDecl {
+                        methods,
+                        handle_block,
+                        static_block,
+                        ..
+                    } => {
+                        for m in methods.iter().chain(handle_block).chain(static_block) {
+                            collect_tuples_decl(m, out);
+                        }
+                    }
+                    Decl::StructDecl {
+                        public_block,
+                        private_block,
+                        protected_block,
+                        handle_block,
+                        static_block,
+                        ..
+                    }
+                    | Decl::ClassDecl {
+                        public_block,
+                        private_block,
+                        protected_block,
+                        handle_block,
+                        static_block,
+                        ..
+                    } => {
+                        for d in public_block
+                            .iter()
+                            .chain(private_block.iter())
+                            .chain(protected_block.iter())
+                            .chain(handle_block)
+                            .chain(static_block)
+                        {
+                            collect_tuples_decl(d, out);
+                        }
+                    }
+                    Decl::VarDecl { type_node, .. } | Decl::ArrayDecl { type_node, .. } => {
+                        collect_tuples_ty(type_node, out)
+                    }
+                    Decl::DestructureDecl { assignments, .. } => {
+                        for (_, leaf_ty, _) in assignments {
+                            if let Some(ty) = leaf_ty {
+                                collect_tuples_ty(ty, out);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
             fn collect_tuples_stmts(stmts: &[Stmt], out: &mut Vec<BaseType>) {
                 for stmt in stmts {
                     match stmt {
-                        Stmt::Declaration(Decl::FnDecl {
-                            return_type,
-                            params,
-                            body,
-                            ..
-                        }) => {
-                            collect_tuples_ty(return_type, out);
-                            for p in params {
-                                collect_tuples_ty(&p.type_node, out);
-                            }
-                            collect_tuples_stmts(body, out);
-                        }
-                        Stmt::Declaration(Decl::VarDecl { type_node, .. })
-                        | Stmt::Declaration(Decl::ArrayDecl { type_node, .. }) => {
-                            collect_tuples_ty(type_node, out)
-                        }
+                        Stmt::Declaration(decl) => collect_tuples_decl(decl, out),
                         Stmt::Splice(s) | Stmt::Block(s) | Stmt::ThisBlock(s) => {
                             collect_tuples_stmts(s, out)
                         }
@@ -850,6 +1014,17 @@ impl CodeGenerator {
                     let name = ty.tuple_struct_name().unwrap();
                     let field_names = ty.tuple_field_names();
                     self.tuple_fields.insert(name.clone(), field_names.clone());
+                    let tuple_guard = format!("FAST_TUPLE_{}", name.to_uppercase());
+                    self.emit(&format!("#ifndef {}", tuple_guard));
+                    self.emit(&format!("#define {}", tuple_guard));
+                    let template_params = ty.tuple_template_params();
+                    if !template_params.is_empty() {
+                        let tparams: Vec<String> = template_params
+                            .iter()
+                            .map(|p| format!("typename {}", p))
+                            .collect();
+                        self.emit(&format!("template <{}>", tparams.join(", ")));
+                    }
                     self.emit(&format!("struct {} {{", name));
                     self.indent_level += 1;
                     for ((_, elem_ty), fname) in fields.iter().zip(field_names.iter()) {
@@ -857,6 +1032,7 @@ impl CodeGenerator {
                     }
                     self.indent_level -= 1;
                     self.emit("};");
+                    self.emit("#endif");
                 }
             }
             if !tuple_types.is_empty() {
@@ -1024,13 +1200,12 @@ impl CodeGenerator {
 
         // Emit simple enum declarations (without payload) before blueprint bodies so enums can be used as blueprint fields
         for stmt in &flat_ast {
-            if let Stmt::Declaration(Decl::EnumDecl { variants, .. }) = stmt {
-                if !variants
+            if let Stmt::Declaration(Decl::EnumDecl { variants, .. }) = stmt
+                && !variants
                     .iter()
                     .any(|v| !matches!(v.payload, EnumVariantPayload::None))
-                {
-                    self.visit_statement(stmt);
-                }
+            {
+                self.visit_statement(stmt);
             }
         }
 

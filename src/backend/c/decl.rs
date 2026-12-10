@@ -107,11 +107,16 @@ impl C99Generator {
                 is_packed,
                 public_block,
                 private_block,
+                protected_block,
                 handle_block,
                 ..
             } => {
                 let mut fields = Vec::new();
-                for b in public_block.iter().chain(private_block.iter()) {
+                for b in public_block
+                    .iter()
+                    .chain(private_block.iter())
+                    .chain(protected_block.iter())
+                {
                     match b {
                         Decl::VarDecl {
                             name: fname,
@@ -141,13 +146,18 @@ impl C99Generator {
                 name,
                 public_block,
                 private_block,
+                protected_block,
                 handle_block,
                 ..
             } => {
                 // Lower `class` as `struct`: collect fields from public/private
                 // blocks and methods from all blocks (public, private, handle).
                 let mut fields = Vec::new();
-                for b in public_block.iter().chain(private_block.iter()) {
+                for b in public_block
+                    .iter()
+                    .chain(private_block.iter())
+                    .chain(protected_block.iter())
+                {
                     match b {
                         Decl::VarDecl {
                             name: fname,
@@ -171,7 +181,11 @@ impl C99Generator {
                 });
                 // Collect methods from public/private blocks (inline methods)
                 // and the handle block (operator/handle methods).
-                for b in public_block.iter().chain(private_block.iter()) {
+                for b in public_block
+                    .iter()
+                    .chain(private_block.iter())
+                    .chain(protected_block.iter())
+                {
                     self.collect_methods(name, std::slice::from_ref(b))?;
                 }
                 self.collect_methods(name, handle_block)?;

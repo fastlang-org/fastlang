@@ -706,6 +706,7 @@ impl CodeGenerator {
             extends,
             public_block,
             private_block,
+            protected_block,
             static_block,
             handle_block,
             constructor,
@@ -877,6 +878,14 @@ impl CodeGenerator {
             }
 
             self.indent_level -= 1;
+            if !protected_block.is_empty() {
+                self.emit("protected:");
+                self.indent_level += 1;
+                for s in protected_block {
+                    self.visit_declaration(s);
+                }
+                self.indent_level -= 1;
+            }
             if !private_block.is_empty() {
                 self.emit("private:");
                 self.indent_level += 1;
@@ -920,6 +929,7 @@ impl CodeGenerator {
             is_packed,
             public_block,
             private_block,
+            protected_block,
             static_block,
             constructor,
             handle_block,
@@ -1058,6 +1068,14 @@ impl CodeGenerator {
                 self.emit(&format!("{}& operator=({}&& _other) noexcept {{ if (this != &_other) {{ this->_fastlang_call_drop(); *this = _other; _other._fastlang_dropped = true; this->_fastlang_dropped = false; }} return *this; }}", name, name));
             }
             self.indent_level -= 1;
+            if !protected_block.is_empty() {
+                self.emit("protected:");
+                self.indent_level += 1;
+                for s in protected_block {
+                    self.visit_declaration(s);
+                }
+                self.indent_level -= 1;
+            }
             if !private_block.is_empty() {
                 self.emit("private:");
                 self.indent_level += 1;

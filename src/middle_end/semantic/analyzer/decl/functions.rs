@@ -15,7 +15,12 @@ impl SemanticAnalyzer {
         is_abstract: bool,
         is_prototype: bool,
         generics: &[BaseType],
+        generic_defaults: &[(String, BaseType)],
     ) -> Result<(), String> {
+        if !generic_defaults.is_empty() {
+            self.fn_generic_defaults
+                .insert(name.to_string(), generic_defaults.iter().cloned().collect());
+        }
         if is_virtual && self.scope.current_context.is_none() {
             return Err(format!(
                 "Semantic Error: 'virtual' modifier is only allowed in 'class' methods, not in standalone function '{}'",

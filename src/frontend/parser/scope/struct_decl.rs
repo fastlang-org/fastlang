@@ -13,6 +13,7 @@ impl Parser {
         let mut handle_block: Vec<Decl> = Vec::new();
         let mut public_block_ast: Vec<Decl> = Vec::new();
         let mut private_block_ast: Vec<Decl> = Vec::new();
+        let mut protected_block_ast: Vec<Decl> = Vec::new();
         let mut static_block_ast: Vec<Decl> = Vec::new();
         self.advance(); // consume 'struct'
         let name = self.get_identifier("Expected struct name")?;
@@ -35,6 +36,7 @@ impl Parser {
         };
         enabled_settings.push(Setting::Private);
         enabled_settings.push(Setting::Public);
+        enabled_settings.push(Setting::Protected);
         enabled_settings.push(Setting::Static);
         // adding allowed handles
 
@@ -48,6 +50,37 @@ impl Parser {
         while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
             // we need to check if the token is valid for the setting
             let t = self.peek().kind.clone();
+            // Inline visibility modifier on a single member:
+            // `public int32 code = 0;` (modifier not followed by `->`).
+            if matches!(
+                t,
+                TokenKind::Public | TokenKind::Private | TokenKind::Protected
+            ) && self.peek_ahead(1).map(|tok| &tok.kind) != Some(&TokenKind::Arrow)
+            && self.peek_ahead(1).map(|tok| &tok.kind) != Some(&TokenKind::LBrace)
+            {
+                let vis = match t {
+                    TokenKind::Public => Visibility::Public,
+                    TokenKind::Private => Visibility::Private,
+                    _ => Visibility::Protected,
+                };
+                self.advance();
+                let stmt = self.parse_statement(ScopeType::Block)?;
+                if let Some(Stmt::Declaration(mut decl)) = stmt {
+                    super::set_decl_visibility(&mut decl, vis.clone());
+                    match vis {
+                        Visibility::Public => public_block_ast.push(decl),
+                        Visibility::Private => private_block_ast.push(decl),
+                        Visibility::Protected => protected_block_ast.push(decl),
+                        Visibility::Static => static_block_ast.push(decl),
+                    }
+                    continue;
+                }
+                return Err(format!(
+                    "Syntax Error: Expected member declaration after visibility modifier at line {}, column {}",
+                    self.peek().line,
+                    self.peek().column
+                ));
+            }
             //todo : check if the settings are in the settings vec
             if self.is_valid_setting(t.clone()) {
                 // now need to know what is this section
@@ -108,7 +141,7 @@ impl Parser {
                         ));
                     } else {
                         used_settings.push(Setting::Public);
-                        public_block_ast = self.parse_field_block(&mut meta, Visibility::Public)?;
+                        public_block_ast.extend(self.parse_field_block(&mut meta, Visibility::Public)?);
                         continue;
                     }
                 }
@@ -125,8 +158,24 @@ impl Parser {
                         ));
                     } else {
                         used_settings.push(Setting::Private);
-                        private_block_ast =
-                            self.parse_field_block(&mut meta, Visibility::Private)?;
+                        private_block_ast.extend(self.parse_field_block(&mut meta, Visibility::Private)?);
+                        continue;
+                    }
+                }
+                //====================================================================
+                // protected -> { ... }
+                //====================================================================
+                if t == TokenKind::Protected {
+                    if used_settings.contains(&Setting::Protected) {
+                        return Err(format!(
+                            "Syntax Error: Duplicate 'protected' block in struct '{}'  at line {}, column {}",
+                            name,
+                            self.peek().line,
+                            self.peek().column
+                        ));
+                    } else {
+                        used_settings.push(Setting::Protected);
+                        protected_block_ast.extend(self.parse_field_block(&mut meta, Visibility::Protected)?);
                         continue;
                     }
                 }
@@ -143,7 +192,7 @@ impl Parser {
                         ));
                     } else {
                         used_settings.push(Setting::Static);
-                        static_block_ast = self.parse_field_block(&mut meta, Visibility::Static)?;
+                        static_block_ast.extend(self.parse_field_block(&mut meta, Visibility::Static)?);
                         continue;
                     }
                 }
@@ -167,6 +216,7 @@ impl Parser {
         for decl in public_block_ast
             .iter()
             .chain(private_block_ast.iter())
+            .chain(protected_block_ast.iter())
             .chain(static_block_ast.iter())
         {
             match decl {
@@ -239,6 +289,7 @@ impl Parser {
             handles: used_handles,
             public_block: public_block_ast,
             private_block: private_block_ast,
+            protected_block: protected_block_ast,
             handle_block,
             static_block: static_block_ast,
             constructor,

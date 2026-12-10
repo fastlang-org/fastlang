@@ -1,8 +1,66 @@
 use crate::frontend::parser::ast::*;
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+/// Declared generic defaults by type name: (param names in order, defaults
+/// by param name). Populated during declaration scanning so `type_to_cpp`
+/// can pad omitted trailing type arguments (`Result<int32>` ->
+/// `Result<int32, char[]>`).
+type GenericDefaultsRegistry = HashMap<String, (Vec<String>, HashMap<String, BaseType>)>;
+
+fn generic_defaults_registry() -> &'static Mutex<GenericDefaultsRegistry> {
+    static REGISTRY: OnceLock<Mutex<GenericDefaultsRegistry>> = OnceLock::new();
+    REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub(crate) fn register_generic_defaults(
+    name: &str,
+    params: &[BaseType],
+    defaults: &[(String, BaseType)],
+) {
+    if defaults.is_empty() {
+        return;
+    }
+    let param_names: Vec<String> = params
+        .iter()
+        .map(|g| match g {
+            BaseType::GenericParam(n) => n.clone(),
+            BaseType::Blueprint { name, .. } => name.clone(),
+            _ => g.as_str(),
+        })
+        .collect();
+    generic_defaults_registry().lock().unwrap().insert(
+        name.to_string(),
+        (param_names, defaults.iter().cloned().collect()),
+    );
+}
+
+fn pad_generic_args(name: &str, generics: &[BaseType]) -> Vec<BaseType> {
+    let mut padded: Vec<BaseType> = generics.to_vec();
+    if let Ok(registry) = generic_defaults_registry().lock()
+        && let Some((params, defaults)) = registry.get(name)
+    {
+        for pname in params.iter().skip(padded.len()) {
+            match defaults.get(pname) {
+                Some(def) => padded.push(def.clone()),
+                None => break,
+            }
+        }
+    }
+    padded
+}
 
 pub(crate) fn type_to_cpp(t: &BaseType) -> String {
     match t {
-        BaseType::Tuple(_) => t.tuple_struct_name().unwrap(),
+        BaseType::Tuple(_) => {
+            let name = t.tuple_struct_name().unwrap();
+            let params = t.tuple_template_params();
+            if params.is_empty() {
+                name
+            } else {
+                format!("{}<{}>", name, params.join(", "))
+            }
+        }
         BaseType::Int(Size::S8) => "int8_t".to_string(),
         BaseType::Int(Size::S16) => "int16_t".to_string(),
         BaseType::Int(Size::S32) => "int32_t".to_string(),
@@ -39,10 +97,11 @@ pub(crate) fn type_to_cpp(t: &BaseType) -> String {
             }
         }
         BaseType::Class { name, generics, .. } | BaseType::Struct { name, generics, .. } => {
-            if generics.is_empty() {
+            let padded = pad_generic_args(name, generics);
+            if padded.is_empty() {
                 name.clone()
             } else {
-                let gen_strs: Vec<String> = generics.iter().map(type_to_cpp).collect();
+                let gen_strs: Vec<String> = padded.iter().map(type_to_cpp).collect();
                 format!("{}<{}>", name, gen_strs.join(", "))
             }
         }
@@ -57,7 +116,8 @@ pub(crate) fn type_to_cpp(t: &BaseType) -> String {
             } else if generics.is_empty() {
                 name.clone()
             } else {
-                let gen_strs: Vec<String> = generics.iter().map(type_to_cpp).collect();
+                let padded = pad_generic_args(name, generics);
+                let gen_strs: Vec<String> = padded.iter().map(type_to_cpp).collect();
                 format!("{}<{}>", name, gen_strs.join(", "))
             }
         }

@@ -77,8 +77,10 @@ impl SemanticAnalyzer {
                 handles,
                 public_block,
                 private_block,
+                protected_block,
                 static_block,
                 generics,
+                generic_defaults,
                 handle_block,
                 constructor,
             } => self.visit_class_decl(
@@ -88,18 +90,22 @@ impl SemanticAnalyzer {
                 handles,
                 public_block,
                 private_block,
+                protected_block,
                 static_block,
                 generics,
+                generic_defaults,
                 handle_block,
                 constructor,
             ),
 
             Decl::StructDecl {
+                attributes,
                 visibility,
                 name,
                 handles,
                 public_block,
                 private_block,
+                protected_block,
                 handle_block,
                 static_block,
                 constructor,
@@ -110,10 +116,12 @@ impl SemanticAnalyzer {
                 handles,
                 public_block,
                 private_block,
+                protected_block,
                 static_block,
                 &[],
                 handle_block,
                 constructor,
+                attributes,
             ),
 
             Decl::EnumDecl {
@@ -149,6 +157,7 @@ impl SemanticAnalyzer {
                 is_abstract,
                 is_prototype,
                 generics,
+                generic_defaults,
                 ..
             } => self.visit_fn_decl(
                 visibility,
@@ -160,6 +169,7 @@ impl SemanticAnalyzer {
                 *is_abstract,
                 *is_prototype,
                 generics,
+                generic_defaults,
             ),
 
             Decl::FnAliasDecl { name, target, .. } => {

@@ -10,8 +10,9 @@ impl Parser {
         }
         let name = self.get_identifier("Expected enum name")?;
         let mut generics = Vec::new();
+        let mut generic_defaults: Vec<(String, BaseType)> = Vec::new();
         if self.peek().kind == TokenKind::Less {
-            self.parse_generics(&mut generics)?;
+            self.parse_generics(&mut generics, &mut generic_defaults)?;
             for g in &generics {
                 if let BaseType::GenericParam(gen_name) = g {
                     self.current_generics.insert(gen_name.clone());
@@ -344,6 +345,7 @@ impl Parser {
             name,
             underlying_type,
             generics,
+            generic_defaults,
             handles: Vec::new(),
             handle_block: Vec::new(),
             variants,

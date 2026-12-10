@@ -45,12 +45,11 @@ impl CodeGenerator {
             }
             Stmt::CompileValidation { .. } => (),
             Stmt::ExpressionStmt(expr) => {
-                if let Expr::Call { callee, .. } = expr {
-                    if let Expr::NamespaceAccess { namespace, .. } = &**callee {
-                        if namespace == "@compile" {
-                            return;
-                        }
-                    }
+                if let Expr::Call { callee, .. } = expr
+                    && let Expr::NamespaceAccess { namespace, .. } = &**callee
+                    && namespace == "@compile"
+                {
+                    return;
                 }
                 if let Expr::InPlaceBlock { body } = expr {
                     self.emit("{");
@@ -67,7 +66,52 @@ impl CodeGenerator {
             }
             Stmt::ReassignStmt { target, value, op } => {
                 let target_code = self.visit_expression(target);
-                let val_code = self.visit_expression(value);
+                let mut val_code = self.visit_expression(value);
+                // Type-directed single-value unpacking for reassignments:
+                // `x = opt.get();` extracts the tuple's first element.
+                if op == "="
+                    && let Expr::Call { callee, .. } = value
+                {
+                    let tuple_ret: Option<String> = match &**callee {
+                        Expr::Identifier(callee_name) => {
+                            self.fn_return_types.get(callee_name).cloned()
+                        }
+                        Expr::PropertyAccess { object, property } => {
+                            let obj_ty = match &**object {
+                                Expr::Identifier(obj_name) => self.vars.get(obj_name).cloned(),
+                                _ => self.resolve_expr_type_name(object),
+                            };
+                            obj_ty.and_then(|obj_ty| {
+                                let base = obj_ty
+                                    .split('<')
+                                    .next()
+                                    .unwrap_or(&obj_ty)
+                                    .rsplit("::")
+                                    .next()
+                                    .unwrap_or(&obj_ty);
+                                self.method_return_types
+                                    .get(&format!("{}::{}", base, property))
+                                    .cloned()
+                                    .or_else(|| {
+                                        if property == "get" && obj_ty.contains("Option") {
+                                            Some("__fl_tuple_val_T_ok_bool".to_string())
+                                        } else {
+                                            None
+                                        }
+                                    })
+                            })
+                        }
+                        _ => None,
+                    };
+                    if let Some(ret_name) = tuple_ret
+                        && let Some(fields) = self
+                            .tuple_fields
+                            .get(ret_name.split('<').next().unwrap_or(&ret_name))
+                        && let Some(first) = fields.first()
+                    {
+                        val_code = format!("({}).{}", val_code, first);
+                    }
+                }
 
                 let target_type = if let Expr::Identifier(var_name) = target {
                     self.vars.get(var_name).cloned()

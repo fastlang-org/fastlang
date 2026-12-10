@@ -17,7 +17,7 @@ impl Parser {
         let mut return_type = BaseType::Unknown;
         if self.peek().kind == TokenKind::Less {
             let mut generics = Vec::new();
-            self.parse_generics(&mut generics)?;
+            self.parse_generics(&mut generics, &mut Vec::new())?;
             if !generics.is_empty() {
                 return_type = generics[0].clone();
             }

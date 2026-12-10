@@ -302,6 +302,7 @@ impl Interpreter {
         if let Decl::FnDecl {
             name,
             generics,
+            generic_defaults,
             params,
             return_type,
             body,
@@ -404,6 +405,7 @@ impl Interpreter {
                             must_use: *must_use,
                             name: br_n.clone(),
                             generics: generics.clone(),
+                            generic_defaults: generic_defaults.clone(),
                             params: params.clone(),
                             return_type: return_type.clone(),
                             body: br_body,
@@ -1080,6 +1082,107 @@ impl Interpreter {
                 assignments,
                 ..
             } => {
+                // Single-evaluation temp for repeated tuple-returning calls
+                // (e.g. method calls the parser could not classify): bind
+                // the call once and extract fields from the temporary.
+                {
+                    let mut seen: Vec<(String, String, BaseType, usize)> = Vec::new();
+                    let mut rewritten: Vec<(String, Option<BaseType>, Expr)> = Vec::new();
+                    for (name, leaf_ty, val) in assignments.iter() {
+                        // Parser-generated temps already bind the call once.
+                        if name.starts_with("__fl_tmp") {
+                            rewritten.push((name.clone(), leaf_ty.clone(), val.clone()));
+                            continue;
+                        }
+                        let mut new_val = val.clone();
+                        if matches!(val, Expr::Call { .. }) {
+                            let key = format!("{:?}", val);
+                            let tuple_ty_opt: Option<BaseType> = match val {
+                                Expr::Call { callee, args, .. } => match &**callee {
+                                    Expr::Identifier(fname) => self
+                                        .fn_overloads
+                                        .get(fname)
+                                        .and_then(|sigs| {
+                                            sigs.iter()
+                                                .find(|s| s.params.len() == args.len())
+                                                .or_else(|| sigs.first())
+                                                .cloned()
+                                        })
+                                        .map(|sig| {
+                                            let arg_types: Vec<String> =
+                                                args.iter().map(|a| self.get_expr_type(a)).collect();
+                                            let generic_map = crate::middle_end::semantic::analyzer::resolve_call_generics(
+                                                &sig.generics,
+                                                &sig.params,
+                                                &[],
+                                                &arg_types,
+                                                &std::collections::HashMap::new(),
+                                            );
+                                            sig.return_type.substitute_generics(&generic_map)
+                                        }),
+                                    Expr::PropertyAccess { object, property } => {
+                                        let obj_ty = self.get_expr_type(object);
+                                        let obj_base = BaseType::from_str(&obj_ty);
+                                        let bp_name = obj_base
+                                            .blueprint_name()
+                                            .map(|s| s.to_string())
+                                            .unwrap_or(obj_ty);
+                                        let obj_generics: Vec<BaseType> = match &obj_base {
+                                            BaseType::Enum { generics, .. }
+                                            | BaseType::Blueprint { generics, .. }
+                                            | BaseType::Struct { generics, .. }
+                                            | BaseType::Class { generics, .. } => generics.clone(),
+                                            _ => Vec::new(),
+                                        };
+                                        self.current_env
+                                            .as_ref()
+                                            .and_then(|env| env.borrow().lookup_blueprint(&bp_name))
+                                            .and_then(|bp| {
+                                                let sig = bp.methods.get(property)?.clone();
+                                                let mut generic_map = std::collections::HashMap::new();
+                                                for (pname, concrete) in
+                                                    bp.generics.iter().zip(obj_generics.iter())
+                                                {
+                                                    generic_map.insert(pname.clone(), concrete.clone());
+                                                }
+                                                Some(sig.return_type.substitute_generics(&generic_map))
+                                            })
+                                    }
+                                    _ => None,
+                                },
+                                _ => None,
+                            }
+                            .filter(|t| matches!(t, BaseType::Tuple(_)));
+                            if let Some(tuple_ty) = tuple_ty_opt {
+                                let (tmp_name, field_idx) = if let Some(entry) =
+                                    seen.iter_mut().find(|(k, _, _, _)| *k == key)
+                                {
+                                    let idx = entry.3;
+                                    entry.3 += 1;
+                                    (entry.1.clone(), idx)
+                                } else {
+                                    let tn = format!("__fl_tmp_{}", name);
+                                    seen.push((key, tn.clone(), tuple_ty.clone(), 1));
+                                    rewritten.push((tn.clone(), None, val.clone()));
+                                    (tn, 0)
+                                };
+                                let fields = tuple_ty.tuple_field_names();
+                                let field = fields
+                                    .get(field_idx)
+                                    .cloned()
+                                    .unwrap_or_else(|| format!("_{}", field_idx));
+                                new_val = Expr::PropertyAccess {
+                                    object: Box::new(Expr::Identifier(tmp_name)),
+                                    property: field,
+                                };
+                            }
+                        }
+                        rewritten.push((name.clone(), leaf_ty.clone(), new_val));
+                    }
+                    if rewritten.len() != assignments.len() {
+                        *assignments = rewritten;
+                    }
+                }
                 for (name, _, val) in assignments {
                     self.fold_expr(val)?;
                     let mut ty_name = self.resolve_type_str(&type_node.as_str());

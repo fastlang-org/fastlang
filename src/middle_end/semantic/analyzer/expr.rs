@@ -2,6 +2,66 @@ use super::*;
 use crate::middle_end::interpreter::eval::strip_type_wrapper;
 
 impl SemanticAnalyzer {
+    fn current_type_short(&self) -> Option<String> {
+        self.scope
+            .current_type_name
+            .as_deref()
+            .map(|s| s.rsplit("::").next().unwrap_or(s).to_string())
+    }
+
+    fn is_derived_from(&self, derived: Option<&str>, ancestor: &str) -> bool {
+        let mut visited: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut queue: Vec<String> = derived.map(|d| vec![d.to_string()]).unwrap_or_default();
+        while let Some(cur) = queue.pop() {
+            if !visited.insert(cur.clone()) {
+                continue;
+            }
+            let mut parents: Vec<String> = Vec::new();
+            if let Some(bp) = self.current_env.borrow().lookup_blueprint(&cur) {
+                parents.extend(bp.parents.iter().cloned());
+            }
+            if let Some(p) = self.class_hierarchy.get(&cur) {
+                parents.push(p.clone());
+            }
+            for p in parents {
+                let pn = p.rsplit("::").next().unwrap_or(&p).to_string();
+                if pn == ancestor {
+                    return true;
+                }
+                queue.push(pn);
+            }
+        }
+        false
+    }
+
+    fn check_member_visibility(
+        &self,
+        bp: &BlueprintData,
+        bp_name: &str,
+        property: &str,
+    ) -> Result<(), String> {
+        let owner = bp_name.rsplit("::").next().unwrap_or(bp_name);
+        let current = self.current_type_short();
+        let same_type = current.as_deref() == Some(owner);
+        if bp.private_fields.contains(property) || bp.private_methods.contains(property) {
+            if !same_type {
+                return Err(format!(
+                    "Semantic Error: Cannot access private member '{}' of '{}' outside its impl block.",
+                    property, owner
+                ));
+            }
+        } else if bp.protected_fields.contains(property) || bp.protected_methods.contains(property)
+        {
+            if !same_type && !self.is_derived_from(current.as_deref(), owner) {
+                return Err(format!(
+                    "Semantic Error: Cannot access protected member '{}' of '{}' outside its type hierarchy.",
+                    property, owner
+                ));
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn visit_expression(&mut self, expr: &Expr) -> Result<String, String> {
         match expr {
             Expr::LiteralInt(_) => Ok("int".to_string()),
@@ -949,6 +1009,7 @@ impl SemanticAnalyzer {
                                             &sig.params,
                                             &call_generics,
                                             &ufcs_arg_types,
+                                            &self.fn_generic_defaults.get(property).cloned().unwrap_or_default(),
                                         );
                                         let resolved_ret =
                                             sig.return_type.substitute_generics(&generic_map);
@@ -1241,6 +1302,7 @@ impl SemanticAnalyzer {
                                     params,
                                     &call_generics,
                                     &arg_types,
+                                    &self.fn_generic_defaults.get(name).cloned().unwrap_or_default(),
                                 );
                                 let resolved_ret = return_type.substitute_generics(&generic_map);
 
@@ -1413,6 +1475,7 @@ impl SemanticAnalyzer {
                                             &sig.params,
                                             &call_generics,
                                             &arg_types,
+                                            &self.fn_generic_defaults.get(name).cloned().unwrap_or_default(),
                                         );
                                         let resolved_ret =
                                             sig.return_type.substitute_generics(&generic_map);
@@ -1450,6 +1513,7 @@ impl SemanticAnalyzer {
                                 params,
                                 &call_generics,
                                 &arg_types,
+                                &self.fn_generic_defaults.get(name).cloned().unwrap_or_default(),
                             );
                             let resolved_ret = return_type.substitute_generics(&generic_map);
                             return Ok(resolved_ret.as_str());
@@ -1971,9 +2035,11 @@ impl SemanticAnalyzer {
                 if let Some(bp_name) = bp_name_opt {
                     if let Some(bp) = self.current_env.borrow().lookup_blueprint(&bp_name) {
                         if let Some(field_type) = bp.fields.get(property) {
+                            self.check_member_visibility(&bp, &bp_name, property)?;
                             return Ok(field_type.as_str());
                         }
                         if let Some(sig) = bp.methods.get(property) {
+                            self.check_member_visibility(&bp, &bp_name, property)?;
                             return Ok(sig.return_type.as_str());
                         }
                     }
@@ -2064,16 +2130,21 @@ impl SemanticAnalyzer {
                                 .unwrap_or_else(|| src_type.clone());
                             if let Some(bp) =
                                 self.current_env.borrow().lookup_blueprint(&src_bp_name)
-                                && !bp.private_fields.is_empty()
                             {
-                                let current = self
-                                    .scope
-                                    .current_type_name
-                                    .as_deref()
-                                    .map(|s| s.rsplit("::").next().unwrap_or(s));
-                                if current != Some(src_bp_name.as_str()) {
+                                let current = self.current_type_short();
+                                let same_type = current.as_deref() == Some(src_bp_name.as_str());
+                                if !bp.private_fields.is_empty() && !same_type {
                                     return Err(format!(
                                         "Semantic Error: Cannot spread struct '{}' with private fields outside its impl block.",
+                                        src_bp_name
+                                    ));
+                                }
+                                if !bp.protected_fields.is_empty()
+                                    && !same_type
+                                    && !self.is_derived_from(current.as_deref(), &src_bp_name)
+                                {
+                                    return Err(format!(
+                                        "Semantic Error: Cannot spread struct '{}' with protected fields outside its type hierarchy.",
                                         src_bp_name
                                     ));
                                 }

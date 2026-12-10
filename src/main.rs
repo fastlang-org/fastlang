@@ -453,6 +453,17 @@ fn inject_module_exports(
                 for m in &bp_data.private_methods {
                     cur_bp.private_methods.insert(m.clone());
                 }
+                for f in &bp_data.protected_fields {
+                    cur_bp.protected_fields.insert(f.clone());
+                }
+                for m in &bp_data.protected_methods {
+                    cur_bp.protected_methods.insert(m.clone());
+                }
+                for p in &bp_data.parents {
+                    if !cur_bp.parents.contains(p) {
+                        cur_bp.parents.push(p.clone());
+                    }
+                }
                 if !bp_data.generics.is_empty() {
                     cur_bp.generics = bp_data.generics.clone();
                 }
@@ -607,8 +618,10 @@ fn prune_decl_for_reachability(
             handles,
             public_block,
             private_block,
+            protected_block,
             static_block,
             generics,
+            generic_defaults,
             handle_block,
             constructor,
         } => {
@@ -644,8 +657,10 @@ fn prune_decl_for_reachability(
                 handles: handles.clone(),
                 public_block: filter_methods(public_block),
                 private_block: filter_methods(private_block),
+                protected_block: filter_methods(protected_block),
                 static_block: filter_methods(static_block),
                 generics: generics.clone(),
+                generic_defaults: generic_defaults.clone(),
                 handle_block: handle_block.clone(),
                 constructor: constructor.clone(),
             })
@@ -658,6 +673,7 @@ fn prune_decl_for_reachability(
             handles,
             public_block,
             private_block,
+            protected_block,
             handle_block,
             static_block,
             constructor,
@@ -700,6 +716,7 @@ fn prune_decl_for_reachability(
                 handles: handles.clone(),
                 public_block: filter_methods(public_block),
                 private_block: filter_methods(private_block),
+                protected_block: filter_methods(protected_block),
                 handle_block: handle_block.clone(),
                 static_block: filter_methods(static_block),
                 constructor: constructor.clone(),
@@ -765,6 +782,7 @@ fn prune_decl_for_reachability(
             name,
             underlying_type,
             generics,
+            generic_defaults,
             handles,
             handle_block,
             variants,
@@ -786,6 +804,7 @@ fn prune_decl_for_reachability(
                 name: name.clone(),
                 underlying_type: underlying_type.clone(),
                 generics: generics.clone(),
+                generic_defaults: generic_defaults.clone(),
                 handles: handles.clone(),
                 handle_block: handle_block.clone(),
                 variants: variants.clone(),
@@ -1027,6 +1046,7 @@ fn main() {
                 is_prototype: false,
                 name: "main".to_string(),
                 generics: Vec::new(),
+                generic_defaults: Vec::new(),
                 params: Vec::new(),
                 return_type: BaseType::Int(crate::frontend::parser::ast::Size::S32),
                 body: main_body,
@@ -1820,6 +1840,9 @@ fn main() {
     let mut accumulated_struct_field_types = initial_codegen.struct_field_types;
     let mut accumulated_namespaces = initial_codegen.namespaces;
     let mut accumulated_type_aliases = initial_codegen.type_aliases;
+    let mut accumulated_method_return_types = initial_codegen.method_return_types;
+    let mut accumulated_tuple_fields = initial_codegen.tuple_fields;
+    let mut accumulated_type_generic_params = initial_codegen.type_generic_params;
     let mut accumulated_enum_types = initial_codegen.enum_types;
     let mut accumulated_payload_enum_types = initial_codegen.payload_enum_types;
     let mut accumulated_simple_enum_types = initial_codegen.simple_enum_types;
@@ -1874,6 +1897,9 @@ fn main() {
         codegen.struct_field_types = accumulated_struct_field_types.clone();
         codegen.namespaces = accumulated_namespaces.clone();
         codegen.type_aliases = accumulated_type_aliases.clone();
+        codegen.method_return_types = accumulated_method_return_types.clone();
+        codegen.tuple_fields = accumulated_tuple_fields.clone();
+        codegen.type_generic_params = accumulated_type_generic_params.clone();
         codegen.enum_types = accumulated_enum_types.clone();
         codegen.payload_enum_types = accumulated_payload_enum_types.clone();
         codegen.simple_enum_types = accumulated_simple_enum_types.clone();
@@ -1883,6 +1909,9 @@ fn main() {
         accumulated_struct_field_types.extend(codegen.struct_field_types.clone());
         accumulated_namespaces.extend(codegen.namespaces.clone());
         accumulated_type_aliases.extend(codegen.type_aliases.clone());
+        accumulated_method_return_types.extend(codegen.method_return_types.clone());
+        accumulated_tuple_fields.extend(codegen.tuple_fields.clone());
+        accumulated_type_generic_params.extend(codegen.type_generic_params.clone());
         accumulated_enum_types.extend(codegen.enum_types.clone());
         accumulated_payload_enum_types.extend(codegen.payload_enum_types.clone());
         accumulated_simple_enum_types.extend(codegen.simple_enum_types.clone());
@@ -1975,6 +2004,9 @@ fn main() {
     main_codegen.struct_field_types = accumulated_struct_field_types;
     main_codegen.namespaces = accumulated_namespaces;
     main_codegen.type_aliases = accumulated_type_aliases;
+    main_codegen.method_return_types = accumulated_method_return_types;
+    main_codegen.tuple_fields = accumulated_tuple_fields;
+    main_codegen.type_generic_params = accumulated_type_generic_params;
     main_codegen.enum_types = accumulated_enum_types;
     main_codegen.payload_enum_types = accumulated_payload_enum_types;
     main_codegen.simple_enum_types = accumulated_simple_enum_types;

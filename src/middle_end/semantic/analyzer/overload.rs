@@ -5,6 +5,7 @@ pub fn resolve_call_generics(
     params: &[Param],
     call_generics: &[BaseType],
     arg_types: &[String],
+    defaults: &HashMap<String, BaseType>,
 ) -> HashMap<String, BaseType> {
     let mut resolved = HashMap::new();
 
@@ -53,6 +54,20 @@ pub fn resolve_call_generics(
         if let Some(arg_ty_str) = arg_types.get(i) {
             let arg_ty = BaseType::from_str(arg_ty_str);
             p.type_node.infer_generics(&arg_ty, &mut resolved);
+        }
+    }
+
+    // 4. Fill unbound generics from declared defaults (`<T, E = char[]>`).
+    for g in fn_generics {
+        let g_name = match g {
+            BaseType::GenericParam(name) => name.clone(),
+            BaseType::New(name) => name.clone(),
+            _ => g.as_str(),
+        };
+        if !resolved.contains_key(&g_name)
+            && let Some(def) = defaults.get(&g_name)
+        {
+            resolved.insert(g_name, def.clone());
         }
     }
 

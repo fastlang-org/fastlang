@@ -352,6 +352,7 @@ impl SemanticAnalyzer {
                 visibility,
                 name,
                 generics,
+                generic_defaults,
                 params,
                 return_type,
                 body,
@@ -359,6 +360,10 @@ impl SemanticAnalyzer {
                 is_abstract,
                 ..
             } => {
+                if !generic_defaults.is_empty() {
+                    self.fn_generic_defaults
+                        .insert(name.clone(), generic_defaults.iter().cloned().collect());
+                }
                 let sig = FnSignature {
                     name: name.clone(),
                     generics: generics.clone(),
@@ -434,9 +439,14 @@ impl SemanticAnalyzer {
                 visibility,
                 name,
                 generics,
+                generic_defaults,
                 definition,
                 ..
             } => {
+                if !generic_defaults.is_empty() {
+                    self.type_generic_defaults
+                        .insert(name.clone(), generic_defaults.iter().cloned().collect());
+                }
                 let mut bp = self
                     .current_env
                     .borrow()
@@ -460,9 +470,14 @@ impl SemanticAnalyzer {
                 visibility,
                 name,
                 generics,
+                generic_defaults,
                 extends,
                 ..
             } => {
+                if !generic_defaults.is_empty() {
+                    self.type_generic_defaults
+                        .insert(name.clone(), generic_defaults.iter().cloned().collect());
+                }
                 let mut bp = self
                     .current_env
                     .borrow()
@@ -503,8 +518,13 @@ impl SemanticAnalyzer {
                 underlying_type,
                 variants,
                 generics,
+                generic_defaults,
                 ..
             } => {
+                if !generic_defaults.is_empty() {
+                    self.type_generic_defaults
+                        .insert(name.clone(), generic_defaults.iter().cloned().collect());
+                }
                 let info = self.make_blueprint_symbol(name, visibility.clone());
                 self.current_env
                     .borrow_mut()

@@ -238,6 +238,7 @@ pub fn decl_to_json(decl: &Decl) -> Value {
             name,
             public_block,
             private_block,
+            protected_block,
             static_block,
             handle_block,
             ..
@@ -247,6 +248,7 @@ pub fn decl_to_json(decl: &Decl) -> Value {
             "visibility": format!("{:?}", visibility),
             "public": public_block.iter().map(decl_to_json).collect::<Vec<_>>(),
             "private": private_block.iter().map(decl_to_json).collect::<Vec<_>>(),
+            "protected": protected_block.iter().map(decl_to_json).collect::<Vec<_>>(),
             "static": static_block.iter().map(decl_to_json).collect::<Vec<_>>(),
             "handles": handle_block.iter().map(decl_to_json).collect::<Vec<_>>(),
         }),
@@ -255,6 +257,7 @@ pub fn decl_to_json(decl: &Decl) -> Value {
             name,
             public_block,
             private_block,
+            protected_block,
             static_block,
             handle_block,
             ..
@@ -264,6 +267,7 @@ pub fn decl_to_json(decl: &Decl) -> Value {
             "visibility": format!("{:?}", visibility),
             "public": public_block.iter().map(decl_to_json).collect::<Vec<_>>(),
             "private": private_block.iter().map(decl_to_json).collect::<Vec<_>>(),
+            "protected": protected_block.iter().map(decl_to_json).collect::<Vec<_>>(),
             "static": static_block.iter().map(decl_to_json).collect::<Vec<_>>(),
             "handles": handle_block.iter().map(decl_to_json).collect::<Vec<_>>(),
         }),

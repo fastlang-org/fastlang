@@ -103,12 +103,46 @@ impl CodeGenerator {
                 if !matches!(type_node, BaseType::Tuple(_))
                     && cpp_type != "auto"
                     && let Expr::Call { callee, .. } = value
-                    && let Expr::Identifier(callee_name) = &**callee
-                    && let Some(ret_name) = self.fn_return_types.get(callee_name)
-                    && let Some(fields) = self.tuple_fields.get(ret_name)
-                    && let Some(first) = fields.first()
                 {
-                    val_code = format!("({}).{}", val_code, first);
+                    let tuple_ret: Option<String> = match &**callee {
+                        Expr::Identifier(callee_name) => {
+                            self.fn_return_types.get(callee_name).cloned()
+                        }
+                        Expr::PropertyAccess { object, property } => {
+                            let obj_ty = match &**object {
+                                Expr::Identifier(obj_name) => self.vars.get(obj_name).cloned(),
+                                _ => self.resolve_expr_type_name(object),
+                            };
+                            obj_ty.and_then(|obj_ty| {
+                                let base = obj_ty
+                                    .split('<')
+                                    .next()
+                                    .unwrap_or(&obj_ty)
+                                    .rsplit("::")
+                                    .next()
+                                    .unwrap_or(&obj_ty);
+                                self.method_return_types
+                                    .get(&format!("{}::{}", base, property))
+                                    .cloned()
+                                    .or_else(|| {
+                                        if property == "get" && obj_ty.contains("Option") {
+                                            Some("__fl_tuple_val_T_ok_bool".to_string())
+                                        } else {
+                                            None
+                                        }
+                                    })
+                            })
+                        }
+                        _ => None,
+                    };
+                    if let Some(ret_name) = tuple_ret
+                        && let Some(fields) = self
+                            .tuple_fields
+                            .get(ret_name.split('<').next().unwrap_or(&ret_name))
+                        && let Some(first) = fields.first()
+                    {
+                        val_code = format!("({}).{}", val_code, first);
+                    }
                 }
 
                 if (matches!(type_node, BaseType::Address(_)) || cpp_type.ends_with('&'))
@@ -133,6 +167,9 @@ impl CodeGenerator {
                     if assign_op == "->" || (!val_code.is_empty() && val_code != "{}") {
                         self.emit(&format!("this->{} = {};", name, val_code));
                     }
+                } else if matches!(value, Expr::LiteralUndefined) {
+                    // `T zero = undefined;` value-initializes (zero for scalars).
+                    self.emit(&format!("{}{} {}{{}};", const_prefix, cpp_type, name));
                 } else if is_param || (matches!(value, Expr::Default(None)) && assign_op.is_empty())
                 {
                     self.emit(&format!("{}{} {};", const_prefix, cpp_type, name));
@@ -190,9 +227,13 @@ impl CodeGenerator {
                 let const_prefix = if is_const { "const " } else { "" };
 
                 for (name, leaf_ty, val) in assignments {
-                    let cpp_type = match leaf_ty {
-                        Some(ty) => type_to_cpp(ty),
-                        None => cpp_type.clone(),
+                    let cpp_type = if name.starts_with("__fl_tmp") {
+                        "auto".to_string()
+                    } else {
+                        match leaf_ty {
+                            Some(ty) => type_to_cpp(ty),
+                            None => cpp_type.clone(),
+                        }
                     };
                     let val_code = self.visit_expression(val);
                     if matches!(val, Expr::Default(None)) || val_code == "{}" {

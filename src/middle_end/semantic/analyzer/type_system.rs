@@ -10,6 +10,97 @@ impl SemanticAnalyzer {
                 if let Some(aliased) = self.current_env.borrow().resolve_type_alias(name) {
                     self.resolve_type(&aliased)
                 } else {
+                    // Pad omitted trailing generic arguments from declared
+                    // defaults (`Result<int32>` -> `Result<int32, char[]>`).
+                    let declared: Vec<String> = self
+                        .current_env
+                        .borrow()
+                        .lookup_blueprint(name)
+                        .map(|bp| bp.generics.clone())
+                        .unwrap_or_default();
+                    let current_generics: Vec<BaseType> = match ty {
+                        BaseType::Blueprint { generics, .. }
+                        | BaseType::Struct { generics, .. }
+                        | BaseType::Class { generics, .. }
+                        | BaseType::Enum { generics, .. } => generics.clone(),
+                        _ => Vec::new(),
+                    };
+                    if current_generics.len() < declared.len() {
+                        let mut padded = current_generics.clone();
+                        for pname in declared.iter().skip(padded.len()) {
+                            match self
+                                .type_generic_defaults
+                                .get(name)
+                                .and_then(|m| m.get(pname))
+                            {
+                                Some(def) => padded.push(def.clone()),
+                                None => break,
+                            }
+                        }
+                        if padded.len() != current_generics.len() {
+                            return match ty {
+                                BaseType::Blueprint { .. } => BaseType::Blueprint {
+                                    name: name.clone(),
+                                    fields: match ty {
+                                        BaseType::Blueprint { fields, .. } => fields.clone(),
+                                        _ => unreachable!(),
+                                    },
+                                    methods: match ty {
+                                        BaseType::Blueprint { methods, .. } => methods.clone(),
+                                        _ => unreachable!(),
+                                    },
+                                    generics: padded,
+                                },
+                                BaseType::Struct { .. } => BaseType::Struct {
+                                    name: name.clone(),
+                                    fields: match ty {
+                                        BaseType::Struct { fields, .. } => fields.clone(),
+                                        _ => unreachable!(),
+                                    },
+                                    methods: match ty {
+                                        BaseType::Struct { methods, .. } => methods.clone(),
+                                        _ => unreachable!(),
+                                    },
+                                    generics: padded,
+                                },
+                                BaseType::Class { .. } => BaseType::Class {
+                                    name: name.clone(),
+                                    fields: match ty {
+                                        BaseType::Class { fields, .. } => fields.clone(),
+                                        _ => unreachable!(),
+                                    },
+                                    methods: match ty {
+                                        BaseType::Class { methods, .. } => methods.clone(),
+                                        _ => unreachable!(),
+                                    },
+                                    constructor: match ty {
+                                        BaseType::Class { constructor, .. } => constructor.clone(),
+                                        _ => unreachable!(),
+                                    },
+                                    generics: padded,
+                                },
+                                BaseType::Enum { .. } => BaseType::Enum {
+                                    name: name.clone(),
+                                    underlying_type: match ty {
+                                        BaseType::Enum {
+                                            underlying_type, ..
+                                        } => underlying_type.clone(),
+                                        _ => unreachable!(),
+                                    },
+                                    variants: match ty {
+                                        BaseType::Enum { variants, .. } => variants.clone(),
+                                        _ => unreachable!(),
+                                    },
+                                    methods: match ty {
+                                        BaseType::Enum { methods, .. } => methods.clone(),
+                                        _ => unreachable!(),
+                                    },
+                                    generics: padded,
+                                },
+                                _ => ty.clone(),
+                            };
+                        }
+                    }
                     ty.clone()
                 }
             }

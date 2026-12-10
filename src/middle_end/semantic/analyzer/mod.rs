@@ -99,6 +99,10 @@ pub struct SemanticAnalyzer {
     /// Module-level `fn` definitions with a body, used to satisfy
     /// forward declarations.
     pub fn_implementations: Vec<FnSignature>,
+    /// Default type arguments by type name: type name -> (param name -> default).
+    pub type_generic_defaults: HashMap<String, HashMap<String, BaseType>>,
+    /// Default type arguments by function name: fn name -> (param name -> default).
+    pub fn_generic_defaults: HashMap<String, HashMap<String, BaseType>>,
 }
 
 impl SemanticAnalyzer {
@@ -126,6 +130,8 @@ impl SemanticAnalyzer {
             instance_methods: HashSet::new(),
             forward_prototypes: Vec::new(),
             fn_implementations: Vec::new(),
+            type_generic_defaults: HashMap::new(),
+            fn_generic_defaults: HashMap::new(),
         };
         analyzer.import_metadata();
         analyzer

@@ -18,6 +18,17 @@ pub mod machine;
 pub mod macro_decl;
 pub mod struct_decl;
 
+/// Sets the visibility of a member declaration (inline modifier routing).
+pub(crate) fn set_decl_visibility(decl: &mut Decl, vis: Visibility) {
+    match decl {
+        Decl::VarDecl { visibility, .. }
+        | Decl::DestructureDecl { visibility, .. }
+        | Decl::ArrayDecl { visibility, .. }
+        | Decl::FnDecl { visibility, .. } => *visibility = vis,
+        _ => {}
+    }
+}
+
 impl Parser {
     pub fn get_handle_type(&self, t: TokenKind) -> HandleMethods {
         let name = HandleMethods::from_str(t.as_str());
@@ -41,6 +52,7 @@ impl Parser {
             Setting::Constructor,
             Setting::Public,
             Setting::Private,
+            Setting::Protected,
             Setting::Static,
             Setting::Extends,
             Setting::Handle,

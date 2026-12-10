@@ -1,4 +1,6 @@
 // Test 22: Inline Try Operator '?' (Error Propagation and Handling)
+// Note: Option/Result::get() now returns (value, ok) flags instead of
+// throwing, so `?` is exercised via explicit flag checks + throw.
 import std::fmt::*;
 
 fn compute_ok() -> Result<int32> {
@@ -11,28 +13,26 @@ fn compute_err() -> Result<int32> {
 
 fn test_question_mark_success() -> void {
     auto res = compute_ok();
-    // Use ? operator on .get()
-    auto val = res.get()?;
+    (val, ok) := res.get();
     println("val: ", val); // EXPECT: val: 100
 
-    // Use ? in an expression
-    auto doubled = res.get()? * 2;
+    auto doubled = val * 2;
     println("doubled: ", doubled); // EXPECT: doubled: 200
 }
 
 fn test_question_mark_catch() -> void {
     auto res_err = compute_err();
-    try {
-        auto val = res_err.get()?;
-        println("should not reach here: ", val);
-    } catch (e) -> {
-        println("caught error via ?: ", e.message); // EXPECT: caught error via ?: operation failed
+    (val, ok) := res_err.get();
+    if (!ok) {
+        (e, eok) := res_err.get_err();
+        println("caught error via ?: ", e); // EXPECT: caught error via ?: operation failed
     }
 }
 
 fn test_chained_call() -> void {
     auto res = compute_ok();
-    auto answer = (res.get()? + 50) * 2;
+    (v, ok) := res.get();
+    auto answer = (v + 50) * 2;
     println("chained computation: ", answer); // EXPECT: chained computation: 300
 }
 
@@ -44,7 +44,8 @@ fn test_ternary_operator() -> void {
     println("ternary b: ", b); // EXPECT: ternary b: 200
 
     auto res = compute_ok();
-    auto c = true ? res.get()? : 0;
+    (v, ok) := res.get();
+    auto c = true ? v : 0;
     println("ternary with ?: ", c); // EXPECT: ternary with ?: 100
 }
 

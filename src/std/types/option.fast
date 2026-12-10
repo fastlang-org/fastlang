@@ -21,13 +21,14 @@ public impl Option<T> -> {
         }
         return true;
     }
-    fn get() -> T {
+    fn get() -> (val: T, ok: bool) {
         match this {
             Some(val) => {
-                return val;
+                return (val, true);
             }
             None => {
-                throw new Error("Option is None");
+                T zero_val = T.default();
+                return (zero_val, false);
             }
         }
     }
@@ -103,49 +104,6 @@ public impl Option<T> -> {
                 None => {
                     return;
                 }
-            }
-        }
-    }
-}
-
-public enum Result<T> -> {
-    Ok(T),
-    Err(char[]),
-}
-
-public impl Result<T> -> {
-    fn is_Ok() -> bool {
-        match this {
-            Ok(_) => return true,
-            Err(_) => return false,
-        }
-        return false;
-    }
-    fn is_Err() -> bool {
-        match this {
-            Ok(_) => return false,
-            Err(_) => return true,
-        }
-        return true;
-    }
-    fn get() -> T {
-        match this {
-            Ok(val) => {
-                return val;
-            }
-            Err(msg) => {
-                throw new Error(msg);
-            }
-        }
-        return T.default();
-    }
-    fn get_or(default_val := T.default()) -> T {
-        match this {
-            Ok(val) => {
-                return val;
-            }
-            Err(_) => {
-                return default_val;
             }
         }
     }
