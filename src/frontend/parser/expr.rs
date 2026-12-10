@@ -138,6 +138,41 @@ impl Parser {
         let kind = self.peek().kind.clone();
 
         match kind {
+            // Tuple type: `(label: T, U, ...)` with optional field labels.
+            TokenKind::LParen => {
+                self.advance(); // consume '('
+                let mut fields: Vec<(Option<String>, BaseType)> = Vec::new();
+                if self.peek().kind != TokenKind::RParen {
+                    loop {
+                        // Optional label: `ident ':'` (single colon, not `::`).
+                        let label = if matches!(self.peek().kind, TokenKind::Identifier(_))
+                            && self.peek_ahead(1).map(|t| &t.kind) == Some(&TokenKind::Colon)
+                        {
+                            let name = self.get_identifier("Expected tuple field label")?;
+                            self.advance(); // consume ':'
+                            Some(name)
+                        } else {
+                            None
+                        };
+                        let ty = self.parse_type()?;
+                        fields.push((label, ty));
+                        if self.peek().kind == TokenKind::Comma {
+                            self.advance();
+                            if self.peek().kind == TokenKind::RParen {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                self.consume(TokenKind::RParen, "Expected ')' after tuple type")?;
+                if fields.len() == 1 && fields[0].0.is_none() {
+                    Ok(fields.into_iter().next().unwrap().1)
+                } else {
+                    Ok(BaseType::Tuple(fields))
+                }
+            }
             // Primitives
             TokenKind::TypeInt(default_size) => {
                 self.advance(); // consume 'int' / 'int32'
@@ -1243,18 +1278,18 @@ impl Parser {
         if idx < self.tokens.len() {
             if self.tokens[idx].kind == TokenKind::RBrace
                 || self.tokens[idx].kind == TokenKind::DotDot
+                || self.tokens[idx].kind == TokenKind::DotDotDot
             {
                 return true;
             }
-            if matches!(&self.tokens[idx].kind, TokenKind::Identifier(_)) {
-                if let Some(next_tok) = self.tokens.get(idx + 1) {
-                    if matches!(
-                        next_tok.kind,
-                        TokenKind::Assign | TokenKind::Colon | TokenKind::Comma | TokenKind::RBrace
-                    ) {
-                        return true;
-                    }
-                }
+            if matches!(&self.tokens[idx].kind, TokenKind::Identifier(_))
+                && let Some(next_tok) = self.tokens.get(idx + 1)
+                && matches!(
+                    next_tok.kind,
+                    TokenKind::Assign | TokenKind::Colon | TokenKind::Comma | TokenKind::RBrace
+                )
+            {
+                return true;
             }
         }
         false

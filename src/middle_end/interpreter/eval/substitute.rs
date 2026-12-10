@@ -301,7 +301,7 @@ pub fn substitute_stmt(stmt: &Stmt, param_map: &HashMap<String, Expr>) -> Stmt {
                 pattern: pattern.clone(),
                 assignments: assignments
                     .iter()
-                    .map(|(n, e)| (n.clone(), substitute_expr(e, param_map)))
+                    .map(|(n, ty, e)| (n.clone(), ty.clone(), substitute_expr(e, param_map)))
                     .collect(),
                 assign_op: assign_op.clone(),
             },

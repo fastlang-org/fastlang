@@ -3723,3 +3723,13 @@ fn divide(x : int , y:int) -> (res : int , ok : bool) {
     return (x/y , true)
 }   
 Cat kafka = Cat{...cat};
+(r , ok) := divide(0,1);
+(int r , bool ok) = divide(0,1);
+// one-typed 
+int32 j, (k, l) = 10, (20, 30);
+// multy-typed
+int32 j, (float k , bool l) = 10,(3.12 , false);
+// one-typed 
+int ((ele1, ele2), (ele3, ele4), (ele5, ele6)) = (1, 2), (3, 4), 5;
+// multy-typed
+((char[] ele1, Cat ele2), (char ele3, bool ele4), int (ele5, ele6)) = ("cat", Cat { age = 10 , name = "kafka" }), ('c', true), 5;

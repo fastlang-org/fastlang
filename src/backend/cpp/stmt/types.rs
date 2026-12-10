@@ -2,6 +2,7 @@ use crate::frontend::parser::ast::*;
 
 pub(crate) fn type_to_cpp(t: &BaseType) -> String {
     match t {
+        BaseType::Tuple(_) => t.tuple_struct_name().unwrap(),
         BaseType::Int(Size::S8) => "int8_t".to_string(),
         BaseType::Int(Size::S16) => "int16_t".to_string(),
         BaseType::Int(Size::S32) => "int32_t".to_string(),

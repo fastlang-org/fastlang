@@ -1,52 +1,31 @@
-//! C99 runtime header generation.
+//! C99 standard includes and the per-translation-unit exception runtime.
 //!
-//! This module provides the C99 runtime header as a string, similar to how
-//! the C++ backend generates its runtime header. The header is embedded in
-//! the generated C code rather than copied from an external file.
+//! There is no shared `fast_runtime.h`: generated headers carry only the
+//! standard includes their declarations need, generated sources add the
+//! remaining standard includes, and the setjmp/longjmp exception block is
+//! emitted only into translation units that actually use try/catch/throw.
 
-/// Generates the C99 FastLang runtime header.
-///
-/// This header provides:
-/// - Standard C includes (stdint, stdbool, stddef, stdio, stdlib, string, setjmp)
-/// - Memory helpers (fast_alloc, fast_free)
-/// - Exception runtime (setjmp/longjmp based try/catch/throw)
-/// - Uncaught exception handler matching C++ backend behavior
-pub fn generate_c_runtime_header() -> String {
-    r#"#ifndef FAST_RUNTIME_C_H
-#define FAST_RUNTIME_C_H
-
-/* FastLang C99 runtime: minimal C standard includes plus FastLang helpers.
- * User code should include this instead of <stdlib.h>/<string.h> directly. */
-
-#include <stdint.h>
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <setjmp.h>
-
-/* ------------------------------------------------------------------ */
-/* Memory helpers                                                      */
-/* ------------------------------------------------------------------ */
-
-static inline void* fast_alloc(size_t size) {
-    void* ptr = malloc(size);
-    if (ptr) {
-        memset(ptr, 0, size);
-    }
-    return ptr;
+/// Standard includes every generated header needs (fixed-width ints, bool,
+/// size_t/NULL for declarations).
+pub fn c99_header_includes() -> &'static str {
+    "#include <stdint.h>\n#include <stdbool.h>\n#include <stddef.h>\n"
 }
 
-static inline void fast_free(void* ptr) {
-    if (ptr) {
-        free(ptr);
+/// Standard includes for a generated source file. `<setjmp.h>` is included
+/// only when the translation unit uses try/catch/throw.
+pub fn c99_source_includes(uses_exceptions: bool) -> String {
+    let mut out = String::from("#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n");
+    if uses_exceptions {
+        out.push_str("#include <setjmp.h>\n");
     }
+    out
 }
 
-/* ------------------------------------------------------------------ */
-/* Exception runtime (setjmp/longjmp based try/catch/throw)            */
-/* ------------------------------------------------------------------ */
+/// Exception runtime block emitted directly into a translation unit that
+/// uses try/catch/throw. Requires the includes from
+/// [`c99_source_includes`] with `uses_exceptions == true`.
+pub fn c99_exception_runtime() -> &'static str {
+    r#"/* Exception runtime (setjmp/longjmp based try/catch/throw) */
 
 #define FAST_EXC_MAX_DEPTH 32
 
@@ -83,7 +62,5 @@ static inline void __fast_exc_uncaught(const char* type_name, void* val) {
     exit(1);
 }
 
-#endif /* FAST_RUNTIME_C_H */
 "#
-    .to_string()
 }

@@ -98,6 +98,19 @@ impl CodeGenerator {
                     self.visit_expression(value)
                 };
 
+                // Type-directed single-value unpacking: `int x = divide(..)`
+                // where divide returns a tuple extracts the first element.
+                if !matches!(type_node, BaseType::Tuple(_))
+                    && cpp_type != "auto"
+                    && let Expr::Call { callee, .. } = value
+                    && let Expr::Identifier(callee_name) = &**callee
+                    && let Some(ret_name) = self.fn_return_types.get(callee_name)
+                    && let Some(fields) = self.tuple_fields.get(ret_name)
+                    && let Some(first) = fields.first()
+                {
+                    val_code = format!("({}).{}", val_code, first);
+                }
+
                 if (matches!(type_node, BaseType::Address(_)) || cpp_type.ends_with('&'))
                     && val_code.starts_with('&')
                 {
@@ -168,15 +181,23 @@ impl CodeGenerator {
                 assign_op,
                 ..
             } => {
-                let cpp_type = type_to_cpp(type_node);
+                let cpp_type = if matches!(type_node, BaseType::Unknown) || assign_op == ":=" {
+                    "auto".to_string()
+                } else {
+                    type_to_cpp(type_node)
+                };
                 let is_const = editability == &Editability::NotEditable;
                 let const_prefix = if is_const { "const " } else { "" };
 
-                for (name, val) in assignments {
+                for (name, leaf_ty, val) in assignments {
+                    let cpp_type = match leaf_ty {
+                        Some(ty) => type_to_cpp(ty),
+                        None => cpp_type.clone(),
+                    };
                     let val_code = self.visit_expression(val);
                     if matches!(val, Expr::Default(None)) || val_code == "{}" {
                         self.emit(&format!("{}{} {};", const_prefix, cpp_type, name));
-                    } else if assign_op == "->" || assign_op == "=" {
+                    } else if assign_op == "->" || assign_op == "=" || assign_op == ":=" {
                         self.emit(&format!(
                             "{}{} {} = {};",
                             const_prefix, cpp_type, name, val_code
@@ -476,6 +497,7 @@ impl CodeGenerator {
                 self.in_static_block = false;
 
                 self.indent_level += 1;
+                let prev_return_type = self.current_return_type.replace(return_type.clone());
                 if !self.in_class_or_scope {
                     if stmts_use_flag(body, &Flag::Broken) {
                         self.emit("bool broken = false;");
@@ -605,6 +627,7 @@ impl CodeGenerator {
                 self.indent_level -= 1;
 
                 self.emit("}");
+                self.current_return_type = prev_return_type;
                 self.in_static_block = was_static;
                 self.current_fn_name = prev_fn_name;
                 for v in added_variadics {

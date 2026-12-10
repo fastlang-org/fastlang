@@ -1024,6 +1024,16 @@ impl CodeGenerator {
             for h in handle_block {
                 self.visit_declaration(h);
             }
+            // Merge `impl Name` methods into the struct body (access-handle
+            // definitions are skipped: they are expanded at use sites).
+            if let Some(methods) = self.target_impl_methods.get(name).cloned() {
+                for m in &methods {
+                    let is_access_handle = matches!(m, Decl::FnDecl { name: fn_name, params, .. } if matches!(fn_name.as_str(), "property_access" | "handle_access" | "namespace_access" | "arrow" | "fat_arrow") && params.len() == 1 && matches!(params[0].type_node.as_str().as_str(), "MemberType" | "blueprint::MemberType" | "unknown"));
+                    if !is_access_handle {
+                        self.visit_declaration(m);
+                    }
+                }
+            }
             let has_drop_handle = handle_block.iter().any(|h| {
                 if let Decl::FnDecl { name: fn_name, .. } = h {
                     fn_name == "drop"

@@ -1,0 +1,99 @@
+// Test 17 (C99): Heterogeneous tuple returns, type-directed unpacking, struct spread.
+import std::fmt::*;
+
+fn divide(x: int, y: int) -> (res: int, ok: bool) {
+    if (y == 0) return (0, false);
+    return (x / y, true);
+}
+
+int32 divide_calls = 0;
+
+fn dividef(x: float, y: float) -> (res: float, ok: bool) {
+    divide_calls = divide_calls + 1;
+    if (y == 0.0) return (0.0, false);
+    return (x / y, true);
+}
+
+struct Cat -> {
+    public -> {
+        int32 age = 0;
+        str name = "";
+    }
+}
+
+struct Dog -> {
+    public -> {
+        int32 age = 0;
+        str name = "";
+        str breed = "";
+    }
+}
+
+struct Vault -> {
+    public -> {
+        int32 code = 0;
+    }
+    private -> {
+        int32 secret = 0;
+    }
+}
+
+impl Vault -> {
+    fn clone_vault() -> Vault {
+        return Vault{...this};
+    }
+    fn get_code() -> int32 {
+        return this.code;
+    }
+}
+
+fn main() -> int32 {
+    (res, ok) := divide(10, 2);
+    println("res: ", res); // EXPECT: res: 5
+    println("ok: ", ok); // EXPECT: ok: true
+
+    r := divide(10, 0);
+    println("r.res: ", r.res); // EXPECT: r.res: 0
+    println("r.ok: ", r.ok); // EXPECT: r.ok: false
+
+    int x = divide(10, 0);
+    println("x: ", x); // EXPECT: x: 0
+    int y = divide(10, 2);
+    println("y: ", y); // EXPECT: y: 5
+
+    Cat cat;
+    cat.age = 3;
+    cat.name = "Whiskers";
+    Cat cat2 = Cat{...cat, age = 5};
+    println("cat2 age: ", cat2.age); // EXPECT: cat2 age: 5
+    println("cat2 name: ", cat2.name); // EXPECT: cat2 name: Whiskers
+
+    Dog dog = Dog{...cat};
+    println("dog age: ", dog.age); // EXPECT: dog age: 3
+    println("dog name: ", dog.name); // EXPECT: dog name: Whiskers
+
+    Vault v;
+    v.code = 11;
+    Vault v2 = v.clone_vault();
+    println("vault code: ", v2.get_code()); // EXPECT: vault code: 11
+
+    int32 j, (float k, bool l) = 10, (3.12, false);
+    println("j: ", j); // EXPECT: j: 10
+    println("k: ", k); // EXPECT: k: 3.12
+    println("l: ", l); // EXPECT: l: false
+
+    ((char[] ele1, Cat ele2), (char ele3, bool ele4), int (ele5, ele6)) = ("cat", Cat { age = 10, name = "kafka" }), ('c', true), 5;
+    println("ele1: ", ele1); // EXPECT: ele1: cat
+    println("ele2 age: ", ele2.age); // EXPECT: ele2 age: 10
+    println("ele2 name: ", ele2.name); // EXPECT: ele2 name: kafka
+    println("ele3: ", ele3); // EXPECT: ele3: c
+    println("ele4: ", ele4); // EXPECT: ele4: true
+    println("ele5: ", ele5); // EXPECT: ele5: 5
+    println("ele6: ", ele6); // EXPECT: ele6: 5
+
+    (float fr, bool ok2) = dividef(1.0, 2.0);
+    println("r: ", fr); // EXPECT: r: 0.5
+    println("ok2: ", ok2); // EXPECT: ok2: true
+    println("calls: ", divide_calls); // EXPECT: calls: 1
+    return 0;
+}

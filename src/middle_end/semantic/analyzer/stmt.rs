@@ -770,7 +770,12 @@ impl SemanticAnalyzer {
                                 && (actual_type == "int"
                                     || actual_type == "int32"
                                     || actual_type == "void")));
+                    // Tuple literals are ArrayLiteral expressions at this
+                    // stage; accept them in tuple-return position.
+                    let tuple_literal_ok = matches!(expected_type, BaseType::Tuple(_))
+                        && actual_type.starts_with("array<");
                     if !main_allow
+                        && !tuple_literal_ok
                         && actual_type != "unknown"
                         && expected_str != "unknown"
                         && !self.types_are_compatible(&expected_str, &actual_type)

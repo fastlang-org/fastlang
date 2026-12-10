@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use crate::frontend::lexer::token::TokenKind;
 use crate::frontend::parser::ast::*;
 use crate::frontend::parser::parser::Parser;
@@ -9,6 +11,100 @@ pub enum RhsValue {
 }
 
 impl Parser {
+    /// True when the upcoming tokens are a parenthesized destructure pattern
+    /// followed by `:=` or `=` (with at least one top-level comma).
+    pub(crate) fn is_tuple_walrus_ahead(&self) -> bool {
+        if self.peek().kind != TokenKind::LParen {
+            return false;
+        }
+        let mut depth: i32 = 0;
+        let mut has_top_comma = false;
+        let mut i = self.current;
+        while let Some(tok) = self.tokens.get(i) {
+            match &tok.kind {
+                TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => depth += 1,
+                TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return has_top_comma
+                            && matches!(
+                                self.tokens.get(i + 1).map(|t| &t.kind),
+                                Some(TokenKind::Walrus) | Some(TokenKind::Assign)
+                            );
+                    }
+                }
+                TokenKind::Comma if depth == 1 => has_top_comma = true,
+                _ => {}
+            }
+            i += 1;
+        }
+        false
+    }
+
+    /// Parses `(a, b) := expr;` / `(float r, bool ok) = expr;` into a tuple
+    /// destructure declaration (walrus or typed assignment form).
+    pub(crate) fn parse_tuple_walrus_decl(
+        &mut self,
+        scope: ScopeType,
+    ) -> Result<Option<Stmt>, String> {
+        self.advance(); // consume '('
+        let mut patterns = Vec::new();
+        if self.peek().kind != TokenKind::RParen {
+            patterns.push(self.parse_pattern_item()?);
+            while self.peek().kind == TokenKind::Comma {
+                self.advance();
+                patterns.push(self.parse_pattern_item()?);
+            }
+        }
+        self.consume(TokenKind::RParen, "Expected ')' in tuple destructure")?;
+        let assign_op = if self.peek().kind == TokenKind::Walrus {
+            self.advance();
+            ":="
+        } else {
+            self.consume(
+                TokenKind::Assign,
+                "Expected ':=' or '=' in tuple destructure",
+            )?;
+            "="
+        };
+        let rhs = self.parse_rhs_values()?;
+        self.consume(TokenKind::SemiColon, "Expected ';' after tuple destructure")?;
+        let pattern = Pattern::Tuple {
+            default_ty: None,
+            items: patterns,
+        };
+        let mut assignments = Vec::new();
+        match_destructure(
+            &pattern,
+            &rhs,
+            &mut assignments,
+            &self.fn_metadata,
+            None,
+            assign_op == "=",
+        )?;
+        for (name, _, _) in &assignments {
+            self.var_metadata.insert(
+                name.clone(),
+                VarMetadata {
+                    name: name.clone(),
+                    type_node: BaseType::Unknown,
+                    visibility: Visibility::Private,
+                    editability: Editability::Editable,
+                    scope: scope.clone(),
+                    is_array: false,
+                },
+            );
+        }
+        Ok(Some(Stmt::Declaration(Decl::DestructureDecl {
+            visibility: Visibility::Private,
+            editability: Editability::Editable,
+            type_node: BaseType::Unknown,
+            pattern,
+            assignments,
+            assign_op: assign_op.to_string(),
+        })))
+    }
+
     pub(crate) fn is_var_decl_start(&self) -> bool {
         match &self.peek().kind {
             TokenKind::Const
@@ -501,6 +597,63 @@ impl Parser {
     }
 
     pub(crate) fn parse_pattern_item(&mut self) -> Result<Pattern, String> {
+        // Typed leaf (`float k`, `Cat ele2`, `char[] ele1`) or typed group
+        // (`int (ele5, ele6)`): a type start followed by a binding name or '('.
+        let is_type_token = matches!(
+            self.peek().kind,
+            TokenKind::TypeInt(_)
+                | TokenKind::TypeUInt(_)
+                | TokenKind::TypeUSize
+                | TokenKind::TypeISize
+                | TokenKind::TypeFloat(_)
+                | TokenKind::TypeChar
+                | TokenKind::TypeUChar
+                | TokenKind::TypeStr
+                | TokenKind::TypeUStr
+                | TokenKind::TypeBool
+                | TokenKind::TypeVoid
+        );
+        let is_custom_type = matches!(self.peek().kind, TokenKind::Identifier(_))
+            && matches!(
+                self.peek_ahead(1).map(|t| &t.kind),
+                Some(TokenKind::Identifier(_))
+            );
+        if is_type_token || is_custom_type {
+            // `T[] name` array-typed leaf: parse_type rejects `[]` before an
+            // identifier, so handle the empty-bracket suffix manually.
+            let ty = if self.peek_ahead(1).map(|t| &t.kind) == Some(&TokenKind::LBracket)
+                && self.peek_ahead(2).map(|t| &t.kind) == Some(&TokenKind::RBracket)
+            {
+                let base = self.parse_base_type()?;
+                self.advance();
+                self.advance();
+                BaseType::Array {
+                    base_type: Box::new(base),
+                    size: Box::new(None),
+                }
+            } else {
+                self.parse_type()?
+            };
+            if self.peek().kind == TokenKind::LParen {
+                self.advance();
+                let mut items = Vec::new();
+                if self.peek().kind != TokenKind::RParen {
+                    items.push(self.parse_pattern_item()?);
+                    while self.peek().kind == TokenKind::Comma {
+                        self.advance();
+                        items.push(self.parse_pattern_item()?);
+                    }
+                }
+                self.consume(TokenKind::RParen, "Expected ')' after typed pattern group")?;
+                return Ok(Pattern::Tuple {
+                    default_ty: Some(ty),
+                    items,
+                });
+            }
+            let name =
+                self.get_identifier("Expected binding name after type in destructure pattern")?;
+            return Ok(Pattern::Typed { ty, name });
+        }
         match &self.peek().kind.clone() {
             TokenKind::LParen => {
                 self.advance();
@@ -520,7 +673,10 @@ impl Parser {
                     );
                 }
                 for sub in &items {
-                    if let Pattern::Tuple(sub_items) = sub {
+                    if let Pattern::Tuple {
+                        items: sub_items, ..
+                    } = sub
+                    {
                         if sub_items.len() > 2 {
                             println!(
                                 "Warning (Clean Code): Nested stack destructuring contains {} elements (recommended max: 2).",
@@ -529,7 +685,10 @@ impl Parser {
                         }
                     }
                 }
-                Ok(Pattern::Tuple(items))
+                Ok(Pattern::Tuple {
+                    default_ty: None,
+                    items,
+                })
             }
             TokenKind::LBracket => {
                 self.advance();
@@ -542,7 +701,10 @@ impl Parser {
                     }
                 }
                 self.consume(TokenKind::RBracket, "Expected ']' after pattern list")?;
-                Ok(Pattern::Tuple(items))
+                Ok(Pattern::Tuple {
+                    default_ty: None,
+                    items,
+                })
             }
             TokenKind::LBrace => {
                 self.advance();
@@ -594,7 +756,10 @@ impl Parser {
                     list.len()
                 );
             }
-            Ok(Pattern::Tuple(list))
+            Ok(Pattern::Tuple {
+                default_ty: None,
+                items: list,
+            })
         } else {
             Ok(first)
         }
@@ -1040,17 +1205,29 @@ impl Parser {
             }
             _ => {
                 let mut assignments = Vec::new();
+                let inherited_ty = if matches!(type_name, BaseType::Unknown | BaseType::Auto) {
+                    None
+                } else {
+                    Some(type_name.clone())
+                };
                 if let Some(rhs) = rhs_opt {
-                    match_destructure(&pattern, &rhs, &mut assignments)?;
+                    match_destructure(
+                        &pattern,
+                        &rhs,
+                        &mut assignments,
+                        &self.fn_metadata,
+                        inherited_ty.clone(),
+                        assign_op != ":=",
+                    )?;
                 } else {
                     let mut names = Vec::new();
                     collect_pattern_identifiers(&pattern, &mut names);
                     for n in names {
-                        assignments.push((n, Expr::Default(None)));
+                        assignments.push((n, inherited_ty.clone(), Expr::Default(None)));
                     }
                 }
 
-                for (name, _) in &assignments {
+                for (name, _, _) in &assignments {
                     let var_meta = VarMetadata {
                         name: name.clone(),
                         type_node: type_name.clone(),
@@ -1320,17 +1497,29 @@ impl Parser {
             _ => {
                 // Destructuring (multiple vars, tuple, struct)
                 let mut assignments = Vec::new();
+                let inherited_ty = if matches!(type_name, BaseType::Unknown | BaseType::Auto) {
+                    None
+                } else {
+                    Some(type_name.clone())
+                };
                 if let Some(rhs) = rhs_opt {
-                    match_destructure(&pattern, &rhs, &mut assignments)?;
+                    match_destructure(
+                        &pattern,
+                        &rhs,
+                        &mut assignments,
+                        &self.fn_metadata,
+                        inherited_ty.clone(),
+                        assign_op != ":=",
+                    )?;
                 } else {
                     let mut names = Vec::new();
                     collect_pattern_identifiers(&pattern, &mut names);
                     for n in names {
-                        assignments.push((n, Expr::Default(None)));
+                        assignments.push((n, inherited_ty.clone(), Expr::Default(None)));
                     }
                 }
 
-                for (name, _) in &assignments {
+                for (name, _, _) in &assignments {
                     let var_meta = VarMetadata {
                         name: name.clone(),
                         type_node: type_name.clone(),
@@ -1355,75 +1544,214 @@ impl Parser {
     }
 }
 
+fn resolve_leaf_ty(
+    explicit: Option<BaseType>,
+    inherited: &Option<BaseType>,
+    name: &str,
+    require_type: bool,
+) -> Result<Option<BaseType>, String> {
+    let ty = explicit.or_else(|| inherited.clone());
+    if require_type && ty.is_none() {
+        return Err(format!(
+            "Semantic Error: Destructuring binding '{}' has no type. Declare an explicit type or a leading default type.",
+            name
+        ));
+    }
+    Ok(ty)
+}
+
 fn match_destructure(
     pattern: &Pattern,
     value: &RhsValue,
-    results: &mut Vec<(String, Expr)>,
+    results: &mut Vec<(String, Option<BaseType>, Expr)>,
+    fn_metadata: &HashMap<String, FnType>,
+    inherited_ty: Option<BaseType>,
+    require_type: bool,
 ) -> Result<(), String> {
     match pattern {
-        Pattern::Identifier(name) => match value {
-            RhsValue::Single(expr) => {
-                results.push((name.clone(), expr.clone()));
-                Ok(())
-            }
-            RhsValue::Group(items) => {
-                let mut expr_elements = Vec::new();
-                for item in items {
-                    match item {
-                        RhsValue::Single(e) => expr_elements.push(e.clone()),
-                        RhsValue::Group(_) => {
-                            let mut sub = Vec::new();
-                            flatten_rhs(item, &mut sub);
-                            expr_elements.push(Expr::ArrayLiteral(sub));
+        Pattern::Identifier(name) => {
+            let ty = resolve_leaf_ty(None, &inherited_ty, name, require_type)?;
+            match value {
+                RhsValue::Single(expr) => {
+                    results.push((name.clone(), ty, expr.clone()));
+                    Ok(())
+                }
+                RhsValue::Group(items) => {
+                    let mut expr_elements = Vec::new();
+                    for item in items {
+                        match item {
+                            RhsValue::Single(e) => expr_elements.push(e.clone()),
+                            RhsValue::Group(_) => {
+                                let mut sub = Vec::new();
+                                flatten_rhs(item, &mut sub);
+                                expr_elements.push(Expr::ArrayLiteral(sub));
+                            }
                         }
                     }
+                    results.push((name.clone(), ty, Expr::ArrayLiteral(expr_elements)));
+                    Ok(())
                 }
-                results.push((name.clone(), Expr::ArrayLiteral(expr_elements)));
-                Ok(())
             }
-        },
-        Pattern::Tuple(patterns) => match value {
-            RhsValue::Single(Expr::ArrayLiteral(elems)) if elems.len() == patterns.len() => {
-                for (p, elem) in patterns.iter().zip(elems.iter()) {
-                    match_destructure(p, &RhsValue::Single(elem.clone()), results)?;
+        }
+        Pattern::Typed {
+            ty: explicit_ty,
+            name,
+        } => {
+            let ty = resolve_leaf_ty(Some(explicit_ty.clone()), &inherited_ty, name, require_type)?;
+            match value {
+                RhsValue::Single(expr) => {
+                    results.push((name.clone(), ty, expr.clone()));
+                    Ok(())
                 }
-                Ok(())
-            }
-            RhsValue::Single(expr) => {
-                for p in patterns {
-                    match_destructure(p, &RhsValue::Single(expr.clone()), results)?;
+                RhsValue::Group(items) => {
+                    let mut expr_elements = Vec::new();
+                    for item in items {
+                        match item {
+                            RhsValue::Single(e) => expr_elements.push(e.clone()),
+                            RhsValue::Group(_) => {
+                                let mut sub = Vec::new();
+                                flatten_rhs(item, &mut sub);
+                                expr_elements.push(Expr::ArrayLiteral(sub));
+                            }
+                        }
+                    }
+                    results.push((name.clone(), ty, Expr::ArrayLiteral(expr_elements)));
+                    Ok(())
                 }
-                Ok(())
             }
-            RhsValue::Group(items) => {
-                if items.len() == 1 {
-                    let single_item = &items[0];
-                    for p in patterns {
-                        match_destructure(p, single_item, results)?;
+        }
+        Pattern::Tuple {
+            default_ty,
+            items: patterns,
+        } => {
+            let eff_inherited = default_ty.clone().or_else(|| inherited_ty.clone());
+            match value {
+                RhsValue::Single(Expr::ArrayLiteral(elems)) if elems.len() == patterns.len() => {
+                    for (p, elem) in patterns.iter().zip(elems.iter()) {
+                        match_destructure(
+                            p,
+                            &RhsValue::Single(elem.clone()),
+                            results,
+                            fn_metadata,
+                            eff_inherited.clone(),
+                            require_type,
+                        )?;
                     }
                     Ok(())
-                } else if patterns.len() == items.len() {
-                    for (p, item) in patterns.iter().zip(items.iter()) {
-                        match_destructure(p, item, results)?;
+                }
+                RhsValue::Single(expr) => {
+                    // Tuple-returning call: bind the call once to a temporary
+                    // and extract fields from it (single evaluation). Any
+                    // other single value broadcasts to every pattern
+                    // (existing stack-destructuring semantics).
+                    let tuple_ret: Option<BaseType> = match expr {
+                        Expr::Call { callee, .. } => match &**callee {
+                            Expr::Identifier(fname) => fn_metadata
+                                .get(fname)
+                                .map(|sig| sig.return_type.clone())
+                                .filter(|ret| matches!(ret, BaseType::Tuple(_))),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    if let Some(ret_ty) = tuple_ret {
+                        let labels = ret_ty.tuple_field_names();
+                        fn first_leaf_name(p: &Pattern) -> String {
+                            match p {
+                                Pattern::Identifier(n) => n.clone(),
+                                Pattern::Typed { name, .. } => name.clone(),
+                                Pattern::Tuple { items, .. } => items
+                                    .first()
+                                    .map(first_leaf_name)
+                                    .unwrap_or_else(|| "tuple".to_string()),
+                                Pattern::Struct { fields, .. } => fields
+                                    .first()
+                                    .cloned()
+                                    .unwrap_or_else(|| "tuple".to_string()),
+                            }
+                        }
+                        let tmp_name = format!(
+                            "__fl_tmp_{}",
+                            patterns
+                                .first()
+                                .map(first_leaf_name)
+                                .unwrap_or_else(|| "tuple".to_string())
+                        );
+                        results.push((tmp_name.clone(), Some(ret_ty), expr.clone()));
+                        for (i, p) in patterns.iter().enumerate() {
+                            let field = labels.get(i).cloned().unwrap_or_else(|| format!("_{}", i));
+                            let prop = Expr::PropertyAccess {
+                                object: Box::new(Expr::Identifier(tmp_name.clone())),
+                                property: field,
+                            };
+                            match_destructure(
+                                p,
+                                &RhsValue::Single(prop),
+                                results,
+                                fn_metadata,
+                                eff_inherited.clone(),
+                                require_type,
+                            )?;
+                        }
+                    } else {
+                        for p in patterns {
+                            match_destructure(
+                                p,
+                                &RhsValue::Single(expr.clone()),
+                                results,
+                                fn_metadata,
+                                eff_inherited.clone(),
+                                require_type,
+                            )?;
+                        }
                     }
                     Ok(())
-                } else {
-                    Err(format!(
-                        "Semantic Error: Destructuring mismatch: {} variables on LHS vs {} values on RHS.",
-                        patterns.len(),
-                        items.len()
-                    ))
+                }
+                RhsValue::Group(items) => {
+                    if items.len() == 1 {
+                        let single_item = &items[0];
+                        for p in patterns {
+                            match_destructure(
+                                p,
+                                single_item,
+                                results,
+                                fn_metadata,
+                                eff_inherited.clone(),
+                                require_type,
+                            )?;
+                        }
+                        Ok(())
+                    } else if patterns.len() == items.len() {
+                        for (p, item) in patterns.iter().zip(items.iter()) {
+                            match_destructure(
+                                p,
+                                item,
+                                results,
+                                fn_metadata,
+                                eff_inherited.clone(),
+                                require_type,
+                            )?;
+                        }
+                        Ok(())
+                    } else {
+                        Err(format!(
+                            "Semantic Error: Destructuring mismatch: {} variables on LHS vs {} values on RHS.",
+                            patterns.len(),
+                            items.len()
+                        ))
+                    }
                 }
             }
-        },
+        }
         Pattern::Struct { name: _, fields } => match value {
             RhsValue::Single(expr) => {
                 for f in fields {
+                    let ty = resolve_leaf_ty(None, &inherited_ty, f, require_type)?;
                     let prop_access = Expr::PropertyAccess {
                         object: Box::new(expr.clone()),
                         property: f.clone(),
                     };
-                    results.push((f.clone(), prop_access));
+                    results.push((f.clone(), ty, prop_access));
                 }
                 Ok(())
             }
@@ -1448,8 +1776,9 @@ fn flatten_rhs(val: &RhsValue, out: &mut Vec<Expr>) {
 fn collect_pattern_identifiers(pattern: &Pattern, out: &mut Vec<String>) {
     match pattern {
         Pattern::Identifier(n) => out.push(n.clone()),
-        Pattern::Tuple(pats) => {
-            for p in pats {
+        Pattern::Typed { name, .. } => out.push(name.clone()),
+        Pattern::Tuple { items, .. } => {
+            for p in items {
                 collect_pattern_identifiers(p, out);
             }
         }

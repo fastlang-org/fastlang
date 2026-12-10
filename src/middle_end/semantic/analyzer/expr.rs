@@ -1946,6 +1946,18 @@ impl SemanticAnalyzer {
                     return Ok("usize".to_string());
                 }
 
+                // Tuple field access: `r.res` / `r._0` on tuple-typed values.
+                if let BaseType::Tuple(fields) = BaseType::from_str(&actual_obj_type) {
+                    let names = BaseType::Tuple(fields.clone()).tuple_field_names();
+                    if let Some(idx) = names.iter().position(|n| n == property) {
+                        return Ok(fields[idx].1.as_str());
+                    }
+                    return Err(format!(
+                        "Semantic Error: Tuple has no field '{}'.",
+                        property
+                    ));
+                }
+
                 // Try to find in blueprint
                 let bp_name_opt =
                     if actual_obj_type.starts_with("type<") || actual_obj_type == "type" {
@@ -2034,6 +2046,41 @@ impl SemanticAnalyzer {
             }
 
             Expr::Instantiate { target, args } => {
+                // Positional struct spread validation: `Cat{...cat, age = 5}`.
+                // Spreading a struct with private fields is only allowed
+                // inside that struct's own impl block.
+                if let Some(Expr::ObjectLiteral(stmts)) = args.first() {
+                    for stmt in stmts {
+                        let spread_src = match stmt {
+                            Stmt::ExpressionStmt(Expr::Spread(src))
+                            | Stmt::CallStmt(Expr::Spread(src)) => Some(src.as_ref()),
+                            _ => None,
+                        };
+                        if let Some(src) = spread_src {
+                            let src_type = self.visit_expression(src)?;
+                            let src_bp_name = BaseType::from_str(&src_type)
+                                .blueprint_name()
+                                .map(|s| s.to_string())
+                                .unwrap_or_else(|| src_type.clone());
+                            if let Some(bp) =
+                                self.current_env.borrow().lookup_blueprint(&src_bp_name)
+                                && !bp.private_fields.is_empty()
+                            {
+                                let current = self
+                                    .scope
+                                    .current_type_name
+                                    .as_deref()
+                                    .map(|s| s.rsplit("::").next().unwrap_or(s));
+                                if current != Some(src_bp_name.as_str()) {
+                                    return Err(format!(
+                                        "Semantic Error: Cannot spread struct '{}' with private fields outside its impl block.",
+                                        src_bp_name
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
                 for arg in args {
                     self.visit_expression(arg)?;
                 }

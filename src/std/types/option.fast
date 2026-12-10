@@ -1,32 +1,153 @@
 // Option and Result types and their operations.
+import std::error::*;
+
 public enum Option<T> -> {
     Some(T),
     None,
 }
+
+public impl Option<T> -> {
+    fn is_Some() -> bool {
+        match this {
+            Some(_) => return true,
+            None => return false,
+        }
+        return false;
+    }
+    fn is_None() -> bool {
+        match this {
+            Some(_) => return false,
+            None => return true,
+        }
+        return true;
+    }
+    fn get() -> T {
+        match this {
+            Some(val) => {
+                return val;
+            }
+            None => {
+                throw new Error("Option is None");
+            }
+        }
+    }
+    fn get_or(default_val := T.default()) -> T {
+        match this {
+            Some(val) => {
+                return val;
+            }
+            None => {
+                return default_val;
+            }
+        }
+    }
+    fn get_else(msg: fn<() -> void>) -> T {
+        match this {
+            Some(val) => {
+                return val;
+            }
+            None => {
+                msg();
+                return T.default();
+            }
+        }
+    }
+    fn as_str() -> str {
+        match this {
+            Some(val) => {
+                return "Some(" + val + ")";
+            }
+            None => {
+                return "None";
+            }
+        }
+    }
+    handle -> {
+        fn default() -> Option<T> {
+            return Option::None;
+        }
+        fn partial_equal(other: Option<T>) -> bool {
+            match other {
+                Some(val2) => {
+                    match this {
+                        Some(val1) => val1 == val2,
+                        None => false,
+                    }
+                }
+                None => {
+                    match this {
+                        Some(_) => false,
+                        None => true,
+                    }
+                }
+            }
+        }
+        fn not_equal(other: Option<T>) -> bool {
+            return !(this == other);
+        }
+        fn display() -> str {
+            match this {
+                Some(val) => {
+                    return "Some(" + val + ")";
+                }
+                None => {
+                    return "None";
+                }
+            }
+        }
+        fn drop() -> void {
+            match this {
+                Some(val) => {
+                    return;
+                }
+                None => {
+                    return;
+                }
+            }
+        }
+    }
+}
+
 public enum Result<T> -> {
     Ok(T),
     Err(char[]),
 }
 
-public impl Option<T> -> {
-    fn is_Some() -> bool {
-        match this { Some(_) => return true, None => return false, }
+public impl Result<T> -> {
+    fn is_Ok() -> bool {
+        match this {
+            Ok(_) => return true,
+            Err(_) => return false,
+        }
         return false;
     }
-    fn is_None() -> bool {
-        match this { Some(_) => return false, None => return true, }
+    fn is_Err() -> bool {
+        match this {
+            Ok(_) => return false,
+            Err(_) => return true,
+        }
         return true;
     }
     fn get() -> T {
         match this {
-            Some(val) => { return val; }
-            None => { throw new Error("Option is None"); }
+            Ok(val) => {
+                return val;
+            }
+            Err(msg) => {
+                throw new Error(msg);
+            }
         }
+        return T.default();
     }
     fn get_or(default_val := T.default()) -> T {
-        match this { Some(val) => { return val; } None => { return default_val; } }
-    }
-    fn as_str() -> str {
-        match this { Some(val) => { return "Some(" + val + ")"; } None => { return "None"; } }
+        match this {
+            Ok(val) => {
+                return val;
+            }
+            Err(_) => {
+                return default_val;
+            }
+        }
     }
 }
+

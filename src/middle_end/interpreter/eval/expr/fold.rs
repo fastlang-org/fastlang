@@ -308,6 +308,15 @@ impl Interpreter {
                     *expr = expanded;
                     return self.fold_expr(expr);
                 }
+                // Tuple literal element access: `(a, b)._1` folds to `b`.
+                if let Expr::ArrayLiteral(elems) = &**object
+                    && let Some(rest) = property.strip_prefix('_')
+                    && let Ok(idx) = rest.parse::<usize>()
+                    && idx < elems.len()
+                {
+                    *expr = elems[idx].clone();
+                    return Ok(());
+                }
                 let obj_type_name = self.extract_type_string(object);
                 if let Some(t_name) = obj_type_name {
                     let ft = self.get_fast_type(&t_name);
@@ -1175,6 +1184,29 @@ impl Interpreter {
                 } else {
                     self.fold_expr(then_branch)?;
                     self.fold_expr(else_branch)?;
+                }
+            }
+            Expr::ObjectLiteral(stmts) => {
+                // Fold field values; expand `...src` spreads whose source
+                // folds to an object literal by splicing its field stmts.
+                let mut i = 0;
+                while i < stmts.len() {
+                    let spread_src = match &stmts[i] {
+                        Stmt::ExpressionStmt(Expr::Spread(src))
+                        | Stmt::CallStmt(Expr::Spread(src)) => Some((**src).clone()),
+                        _ => None,
+                    };
+                    if let Some(mut src_expr) = spread_src {
+                        self.fold_expr(&mut src_expr)?;
+                        if let Expr::ObjectLiteral(src_stmts) = src_expr {
+                            stmts.splice(i..=i, src_stmts);
+                            continue;
+                        }
+                    }
+                    let mut one = vec![stmts[i].clone()];
+                    self.evaluate_ast(&mut one)?;
+                    stmts.splice(i..=i, one);
+                    i += 1;
                 }
             }
             Expr::Lambda { body, .. } => {

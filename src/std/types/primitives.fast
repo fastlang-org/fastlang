@@ -1,11 +1,25 @@
-// Shared primitive-related type declarations.
+// Primitive types and shared ownership counter.
 public enum Backend -> {
     Cpp,
     Cranelift,
-    C99,
+    C99, // WE will add it
 }
+
 public enum System -> {
     Linux,
     Windows,
     MacOS,
 }
+
+public blueprint shared -> {
+    int32 owners = 0;
+}
+
+public impl shared -> {
+    handle -> {
+        fn share() -> void {
+            this.owners = this.owners + 1;
+        }
+    }
+}
+

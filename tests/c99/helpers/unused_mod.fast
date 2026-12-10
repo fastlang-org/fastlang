@@ -1,0 +1,6 @@
+// Imported by 16_modular_headers_and_imports but never called: the C99
+// backend must emit no .h/.c files for this module.
+
+public fn unused_value() -> int32 {
+    return 9;
+}

@@ -129,6 +129,8 @@ pub enum BaseType {
         return_type: Box<BaseType>,
     },
     Generic(Vec<BaseType>),
+    /// Heterogeneous tuple type: `(label: T, U, ...)` with optional labels.
+    Tuple(Vec<(Option<String>, BaseType)>),
     GenericParam(String),
 
     Auto,
@@ -227,6 +229,46 @@ impl BaseType {
                 | BaseType::Lambda { .. }
                 | BaseType::Macro { .. }
         )
+    }
+
+    /// Field names for a tuple type: labels where present, `_0`, `_1`, ...
+    /// for unlabeled elements. Empty for non-tuple types.
+    pub fn tuple_field_names(&self) -> Vec<String> {
+        match self {
+            BaseType::Tuple(fields) => fields
+                .iter()
+                .enumerate()
+                .map(|(i, (label, _))| label.clone().unwrap_or_else(|| format!("_{}", i)))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Deterministic synthetic struct name for a tuple type, used by both
+    /// backends to lower tuples to plain structs.
+    pub fn tuple_struct_name(&self) -> Option<String> {
+        match self {
+            BaseType::Tuple(fields) => {
+                let sanitize = |s: &str| -> String {
+                    s.chars()
+                        .map(|c| if c.is_alphanumeric() { c } else { '_' })
+                        .collect()
+                };
+                let parts: Vec<String> = fields
+                    .iter()
+                    .enumerate()
+                    .map(|(i, (label, ty))| {
+                        format!(
+                            "{}_{}",
+                            sanitize(label.as_deref().unwrap_or(&format!("_{}", i))),
+                            sanitize(&ty.as_str())
+                        )
+                    })
+                    .collect();
+                Some(format!("__fl_tuple_{}", parts.join("_")))
+            }
+            _ => None,
+        }
     }
 
     pub fn type_name(&self) -> Option<&str> {
@@ -389,6 +431,16 @@ impl BaseType {
                 }
             }
             BaseType::GenericParam(name) => name.clone(),
+            BaseType::Tuple(fields) => {
+                let parts: Vec<String> = fields
+                    .iter()
+                    .map(|(label, ty)| match label {
+                        Some(name) => format!("{}: {}", name, ty.as_str()),
+                        None => ty.as_str(),
+                    })
+                    .collect();
+                format!("({})", parts.join(", "))
+            }
             BaseType::Generic(inner_vec) => {
                 let strs: Vec<String> = inner_vec.iter().map(|t| t.as_str()).collect();
                 strs.join(", ")
@@ -432,6 +484,48 @@ impl BaseType {
     }
     #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
+        // Tuple type string form: `(label: T, U, ...)` (see as_str).
+        if s.starts_with('(') && s.ends_with(')') && s.len() >= 2 {
+            let inner = &s[1..s.len() - 1];
+            let mut parts: Vec<String> = Vec::new();
+            let mut depth: i32 = 0;
+            let mut cur = String::new();
+            for c in inner.chars() {
+                match c {
+                    '(' | '<' | '[' => {
+                        depth += 1;
+                        cur.push(c);
+                    }
+                    ')' | '>' | ']' => {
+                        depth -= 1;
+                        cur.push(c);
+                    }
+                    ',' if depth == 0 => {
+                        parts.push(cur.trim().to_string());
+                        cur.clear();
+                    }
+                    _ => cur.push(c),
+                }
+            }
+            if !cur.trim().is_empty() {
+                parts.push(cur.trim().to_string());
+            }
+            let fields = parts
+                .iter()
+                .map(|p| {
+                    if let Some((label, ty)) = p.split_once(':') {
+                        let label = label.trim();
+                        if !label.is_empty()
+                            && label.chars().all(|c| c.is_alphanumeric() || c == '_')
+                        {
+                            return (Some(label.to_string()), BaseType::from_str(ty.trim()));
+                        }
+                    }
+                    (None, BaseType::from_str(p.as_str()))
+                })
+                .collect();
+            return BaseType::Tuple(fields);
+        }
         match s {
             "int8" => BaseType::Int(Size::S8),
             "int16" => BaseType::Int(Size::S16),
@@ -910,6 +1004,12 @@ impl BaseType {
             BaseType::Generic(vec) => {
                 BaseType::Generic(vec.iter().map(|t| t.substitute_generics(map)).collect())
             }
+            BaseType::Tuple(fields) => BaseType::Tuple(
+                fields
+                    .iter()
+                    .map(|(label, ty)| (label.clone(), ty.substitute_generics(map)))
+                    .collect(),
+            ),
             BaseType::Fn {
                 name,
                 params,
@@ -1054,6 +1154,11 @@ impl BaseType {
             BaseType::Array { base_type, .. } => res.extend(base_type.extract_generic_params()),
             BaseType::Generic(vec) => {
                 for t in vec {
+                    res.extend(t.extract_generic_params());
+                }
+            }
+            BaseType::Tuple(fields) => {
+                for (_, t) in fields {
                     res.extend(t.extract_generic_params());
                 }
             }
@@ -1812,7 +1917,17 @@ pub enum Place {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Pattern {
     Identifier(String),
-    Tuple(Vec<Pattern>),
+    /// Leaf binding with an explicit type: `float k`, `Cat ele2`.
+    Typed {
+        ty: BaseType,
+        name: String,
+    },
+    /// Group pattern with an optional subtree default type:
+    /// `(a, b)`, `int (ele5, ele6)`.
+    Tuple {
+        default_ty: Option<BaseType>,
+        items: Vec<Pattern>,
+    },
     Struct {
         name: Option<String>,
         fields: Vec<String>,
@@ -2014,7 +2129,7 @@ pub enum Decl {
         editability: Editability,
         type_node: BaseType,
         pattern: Pattern,
-        assignments: Vec<(String, Expr)>,
+        assignments: Vec<(String, Option<BaseType>, Expr)>,
         assign_op: String,
     },
     ObjectDestructureDecl {
@@ -2616,7 +2731,7 @@ impl Decl {
             Decl::FnDecl { body, .. } => body.iter().any(Stmt::uses_this),
             Decl::VarDecl { value, .. } => value.uses_this(),
             Decl::DestructureDecl { assignments, .. } => {
-                assignments.iter().any(|(_, e)| e.uses_this())
+                assignments.iter().any(|(_, _, e)| e.uses_this())
             }
             Decl::ObjectDestructureDecl { rhs, .. } => rhs.uses_this(),
             Decl::ArrayDecl { length, value, .. } => length.uses_this() || value.uses_this(),

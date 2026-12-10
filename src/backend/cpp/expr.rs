@@ -52,6 +52,19 @@ impl CodeGenerator {
             Expr::LiteralVoid => "fastlang_unit_t{}".to_string(),
             Expr::LiteralUndefined => "fastlang_undefined_t{}".to_string(),
             Expr::ArrayLiteral(elements) => {
+                // Tuple literal in tuple-return position: aggregate-init the
+                // synthetic tuple struct instead of building an array.
+                if let Some(BaseType::Tuple(_)) = &self.current_return_type {
+                    let tuple_name = self
+                        .current_return_type
+                        .as_ref()
+                        .unwrap()
+                        .tuple_struct_name()
+                        .unwrap();
+                    let elems_code: Vec<String> =
+                        elements.iter().map(|e| self.visit_expression(e)).collect();
+                    return format!("{}({{{}}})", tuple_name, elems_code.join(", "));
+                }
                 let has_spread = elements.iter().any(|e| matches!(e, Expr::Spread(_)));
                 if has_spread {
                     let first = elements
@@ -797,6 +810,53 @@ impl CodeGenerator {
                                         let t = r#gen.visit_expression(target);
                                         let v = r#gen.visit_expression(value);
                                         r#gen.emit(&format!("__obj.{} {} {};", t, op, v));
+                                    }
+                                    Stmt::ExpressionStmt(Expr::Spread(src))
+                                    | Stmt::CallStmt(Expr::Spread(src)) => {
+                                        // Positional struct spread: copy fields
+                                        // whose name and type match the target.
+                                        let src_code = r#gen.visit_expression(src);
+                                        let src_type = r#gen
+                                            .extract_cpp_type_from_expr(src)
+                                            .filter(|t| !t.is_empty())
+                                            .or_else(|| {
+                                                if matches!(&**src, Expr::This) {
+                                                    r#gen.current_class_name.clone()
+                                                } else {
+                                                    None
+                                                }
+                                            })
+                                            .unwrap_or_default();
+                                        let src_key = src_type
+                                            .rsplit("::")
+                                            .next()
+                                            .unwrap_or(&src_type)
+                                            .to_string();
+                                        let target_key = target_code
+                                            .rsplit("::")
+                                            .next()
+                                            .unwrap_or(&target_code)
+                                            .to_string();
+                                        let target_fields = r#gen
+                                            .struct_field_types
+                                            .get(&target_key)
+                                            .cloned()
+                                            .unwrap_or_default();
+                                        let src_fields = r#gen
+                                            .struct_field_types
+                                            .get(&src_key)
+                                            .cloned()
+                                            .unwrap_or_default();
+                                        for (fname, ftype) in &target_fields {
+                                            if src_fields.get(fname) == Some(ftype) {
+                                                let rhs = if matches!(&**src, Expr::This) {
+                                                    format!("this->{}", fname)
+                                                } else {
+                                                    format!("{}.{}", src_code, fname)
+                                                };
+                                                r#gen.emit(&format!("__obj.{} = {};", fname, rhs));
+                                            }
+                                        }
                                     }
                                     _ => {
                                         r#gen.visit_statement(s);

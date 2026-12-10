@@ -1,0 +1,25 @@
+// Helper module for 16_modular_headers_and_imports: private helper with the
+// same name as other_mod's helper (must not collide at link time).
+struct ProbePoint -> {
+    public -> {
+        int32 x = 0;
+    }
+}
+
+fn helper() -> int32 {
+    return 2;
+}
+
+public fn probe_value() -> int32 {
+    return helper();
+}
+
+public fn probe_sum(p: ProbePoint) -> int32 {
+    return p.x + helper();
+}
+
+public fn make_probe() -> ProbePoint {
+    ProbePoint p = new ProbePoint();
+    p.x = 40;
+    return p;
+}

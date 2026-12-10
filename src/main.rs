@@ -1720,15 +1720,27 @@ fn main() {
             .collect();
         let c99_modules: Vec<&crate::loader::LoadedModule> = pruned_modules.iter().collect();
         let mut cgen = crate::backend::c::generator::C99Generator::new();
-        let c_source = match cgen.generate(&c99_modules, &pruned_main_ast) {
-            Ok(src) => src,
+        let c99_output = match cgen.generate_modules(&c99_modules, &pruned_main_ast) {
+            Ok(out) => out,
             Err(e) => {
                 eprintln!("error: {}", e);
                 std::process::exit(1);
             }
         };
+        let lib_dir = build_dir.join("lib");
+        if let Err(e) = fs::create_dir_all(&lib_dir) {
+            eprintln!("Failed to create {}: {}", lib_dir.display(), e);
+            std::process::exit(1);
+        }
+        for (lib_name, lib_content) in &c99_output.lib_files {
+            let lib_path = lib_dir.join(lib_name);
+            if let Err(e) = fs::write(&lib_path, lib_content) {
+                eprintln!("Failed to write {}: {}", lib_path.display(), e);
+                std::process::exit(1);
+            }
+        }
         let c_path = format!("{}.c", out_path_base);
-        if let Err(e) = fs::write(&c_path, &c_source) {
+        if let Err(e) = fs::write(&c_path, &c99_output.main_c) {
             eprintln!("Failed to write {}: {}", c_path, e);
             std::process::exit(1);
         }
@@ -1753,9 +1765,14 @@ fn main() {
             .arg("-Wextra")
             .arg("-Werror")
             .arg(format!("-I{}", build_dir.display()))
-            .arg(&c_path)
-            .arg("-o")
-            .arg(&exe_path);
+            .arg(format!("-I{}", lib_dir.display()))
+            .arg(&c_path);
+        for (lib_name, _) in &c99_output.lib_files {
+            if lib_name.ends_with(".c") {
+                cc.arg(lib_dir.join(lib_name));
+            }
+        }
+        cc.arg("-o").arg(&exe_path);
         let status = cc.status();
         match status {
             Ok(s) if s.success() => {

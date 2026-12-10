@@ -264,14 +264,53 @@ impl C99Generator {
                 assign_op,
                 ..
             } => {
-                let ct = types::c_type(type_node)?;
-                self.var_types.insert(name.clone(), type_node.clone());
+                let ct = if matches!(type_node, BaseType::Unknown) {
+                    self.expr_type(value)
+                        .and_then(|bt| types::c_type(&bt).ok())
+                        .unwrap_or_else(|| "int32_t".to_string())
+                } else {
+                    types::c_type(type_node)?
+                };
+                let registered_type = if matches!(type_node, BaseType::Unknown) {
+                    self.expr_type(value).unwrap_or_else(|| type_node.clone())
+                } else {
+                    type_node.clone()
+                };
+                self.var_types.insert(name.clone(), registered_type);
                 let is_uninit = matches!(value, Expr::Default(_))
                     || matches!(value, Expr::LiteralUndefined)
                     || assign_op.is_empty();
                 if is_uninit {
                     self.emit_line(&format!("{} {};", ct, name));
                 } else {
+                    let mut val = self.visit_expr(value)?;
+                    // Type-directed single-value unpacking: `int x = divide(..)`
+                    // where divide returns a tuple extracts the first element.
+                    if !matches!(type_node, BaseType::Tuple(_))
+                        && assign_op != ":="
+                        && let Expr::Call { callee, args, .. } = value
+                        && let Expr::Identifier(callee_name) = &**callee
+                        && let Some(sig) = self.resolve_fn_sig(callee_name, args.len())
+                        && let BaseType::Tuple(fields) = &sig.ret
+                        && let Some((first_label, _)) = fields.first()
+                    {
+                        let first = first_label.clone().unwrap_or_else(|| "_0".to_string());
+                        val = format!("({}).{}", val, first);
+                    }
+                    self.emit_line(&format!("{} {} = {};", ct, name, val));
+                }
+                Ok(())
+            }
+            Decl::DestructureDecl { assignments, .. } => {
+                for (name, leaf_ty, value) in assignments {
+                    let ct = leaf_ty
+                        .as_ref()
+                        .and_then(|ty| types::c_type(ty).ok())
+                        .or_else(|| self.expr_type(value).and_then(|bt| types::c_type(&bt).ok()))
+                        .unwrap_or_else(|| "int32_t".to_string());
+                    if let Some(bt) = self.expr_type(value).or_else(|| leaf_ty.clone()) {
+                        self.var_types.insert(name.clone(), bt);
+                    }
                     let val = self.visit_expr(value)?;
                     self.emit_line(&format!("{} {} = {};", ct, name, val));
                 }
@@ -280,10 +319,7 @@ impl C99Generator {
             // All other local declaration kinds are outside the C99 subset;
             // emit a clean error naming the unsupported feature.
             Decl::MachineDecl { .. } => Err(self.unsupported_with_context("machine")),
-            _ => Err(self.unsupported_with_context(&format!(
-                "local declaration {:?}",
-                decl
-            ))),
+            _ => Err(self.unsupported_with_context(&format!("local declaration {:?}", decl))),
         }
     }
 

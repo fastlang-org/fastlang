@@ -7,6 +7,7 @@ use crate::frontend::parser::ast::{BaseType, Size};
 /// Returns `Err` with a diagnostic for any type outside the C99 MVP subset.
 pub fn c_type(bt: &BaseType) -> Result<String, String> {
     match bt {
+        BaseType::Tuple(_) => Ok(bt.tuple_struct_name().unwrap()),
         BaseType::Int(Size::S8) => Ok("int8_t".to_string()),
         BaseType::Int(Size::S16) => Ok("int16_t".to_string()),
         BaseType::Int(Size::S32) => Ok("int32_t".to_string()),

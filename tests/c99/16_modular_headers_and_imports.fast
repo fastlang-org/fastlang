@@ -1,0 +1,12 @@
+// Test 16: Modular C99 emission (.h/.c per used module, no unused modules).
+import "tests/c99/helpers/probe_mod";
+import "tests/c99/helpers/other_mod";
+import "tests/c99/helpers/unused_mod";
+import std::fmt::*;
+
+fn main() -> int32 {
+    println(probe_mod::probe_value()); // EXPECT: 2
+    println(probe_mod::probe_sum(probe_mod::make_probe())); // EXPECT: 42
+    println(other_mod::other_value()); // EXPECT: 100
+    return 0;
+}

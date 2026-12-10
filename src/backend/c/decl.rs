@@ -50,6 +50,47 @@ impl C99Generator {
         Ok(())
     }
 
+    /// Registers synthetic struct definitions for tuple types appearing in
+    /// a signature/local type (deduped by synthetic name).
+    fn register_tuple_structs(&mut self, ty: &BaseType) {
+        match ty {
+            BaseType::Tuple(fields) => {
+                let name = ty.tuple_struct_name().unwrap();
+                if !self.structs.iter().any(|s| s.name == name) {
+                    self.structs.push(StructDef {
+                        name: name.clone(),
+                        fields: fields
+                            .iter()
+                            .enumerate()
+                            .map(|(i, (label, t))| {
+                                (
+                                    label.clone().unwrap_or_else(|| format!("_{}", i)),
+                                    t.clone(),
+                                )
+                            })
+                            .collect(),
+                        repr_c: false,
+                        is_packed: false,
+                        module: self.current_module.clone(),
+                    });
+                }
+                for (_, t) in fields {
+                    self.register_tuple_structs(t);
+                }
+            }
+            BaseType::Array { base_type, .. } => self.register_tuple_structs(base_type),
+            BaseType::RawPointer(t) | BaseType::Address(t) | BaseType::Type(t) => {
+                self.register_tuple_structs(t)
+            }
+            BaseType::Generic(ts) => {
+                for t in ts {
+                    self.register_tuple_structs(t);
+                }
+            }
+            _ => {}
+        }
+    }
+
     fn collect_decl(&mut self, decl: &Decl) -> Result<(), String> {
         match decl {
             Decl::NamespaceDecl { name, decls, .. } => {
@@ -90,6 +131,7 @@ impl C99Generator {
                     fields,
                     repr_c: *repr_c,
                     is_packed: *is_packed,
+                    module: self.current_module.clone(),
                 });
                 // Operator-overload (`handle`) methods are instance methods on
                 // the struct, lowered to `Name__handle(Name* this, ...)`.
@@ -125,6 +167,7 @@ impl C99Generator {
                     fields,
                     repr_c: false,
                     is_packed: false,
+                    module: self.current_module.clone(),
                 });
                 // Collect methods from public/private blocks (inline methods)
                 // and the handle block (operator/handle methods).
@@ -163,6 +206,7 @@ impl C99Generator {
                 generics,
                 extern_name,
                 is_inline,
+                visibility,
                 ..
             } => {
                 // Skip generic functions; not implemented yet (needs
@@ -178,6 +222,10 @@ impl C99Generator {
                     .iter()
                     .map(|p| (p.name.clone(), p.type_node.clone()))
                     .collect();
+                self.register_tuple_structs(return_type);
+                for p in params {
+                    self.register_tuple_structs(&p.type_node);
+                }
                 let c_name = extern_name
                     .clone()
                     .unwrap_or_else(|| self.assign_c_name(name, None));
@@ -190,6 +238,8 @@ impl C99Generator {
                     is_method: false,
                     impl_target: None,
                     is_inline: *is_inline,
+                    module: self.current_module.clone(),
+                    is_public: *visibility == Visibility::Public,
                 });
             }
             Decl::ExternFnDecl {
@@ -217,16 +267,20 @@ impl C99Generator {
                 } else {
                     param_strs.join(", ")
                 };
-                self.extern_protos
-                    .push(format!("{} {}({});", ret, c_name, param_str));
+                self.extern_protos.push((
+                    self.current_module.clone(),
+                    format!("{} {}({});", ret, c_name, param_str),
+                ));
             }
             Decl::ExternBlockDecl { decls, .. } => {
                 for d in decls {
                     self.collect_decl(d)?;
                 }
             }
+            Decl::VarDecl { type_node, .. } => {
+                self.register_tuple_structs(type_node);
+            }
             Decl::Import { .. }
-            | Decl::VarDecl { .. }
             | Decl::DefineDecl { .. }
             | Decl::CompileDecl { .. }
             | Decl::MacroDecl { .. } => {}
@@ -293,6 +347,10 @@ impl C99Generator {
                 for p in params {
                     sig_params.push((p.name.clone(), p.type_node.clone()));
                 }
+                self.register_tuple_structs(return_type);
+                for p in params {
+                    self.register_tuple_structs(&p.type_node);
+                }
                 let c_name = self.assign_c_name(name, Some(target));
                 self.fns.push(FnSig {
                     c_name,
@@ -303,6 +361,8 @@ impl C99Generator {
                     is_method: true,
                     impl_target: Some(target.to_string()),
                     is_inline: *is_inline,
+                    module: self.current_module.clone(),
+                    is_public: true,
                 });
             }
         }

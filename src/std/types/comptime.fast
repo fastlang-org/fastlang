@@ -15,3 +15,14 @@ public impl TokenStream -> {
         return [this.content];
     }
 }
+
+public blueprint MemberType -> {
+    char name[];
+    type ty;
+}
+
+public @compile :: {
+    fn access<T>(obj: T, member: MemberType) -> unknown*;
+    fn access<T>(obj: T, member: str) -> unknown*;
+}
+

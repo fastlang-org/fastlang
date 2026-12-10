@@ -43,6 +43,8 @@ pub struct CodeGenerator {
     pub(crate) namespaces: HashSet<String>,
     pub(crate) forward_declared_fns: HashSet<String>,
     pub(crate) extern_symbols: HashMap<String, String>,
+    pub(crate) tuple_fields: HashMap<String, Vec<String>>,
+    pub(crate) current_return_type: Option<BaseType>,
     pub(crate) type_aliases: HashMap<String, String>,
     pub(crate) foreign_types: HashSet<String>,
     pub(crate) in_static_block: bool,
@@ -95,6 +97,8 @@ impl CodeGenerator {
             namespaces: HashSet::new(),
             forward_declared_fns: HashSet::new(),
             extern_symbols: HashMap::new(),
+            tuple_fields: HashMap::new(),
+            current_return_type: None,
             type_aliases: HashMap::new(),
             foreign_types: HashSet::new(),
             in_static_block: false,
@@ -776,6 +780,89 @@ impl CodeGenerator {
         collect_usings(&flat_ast, &mut self.used_enums);
 
         self.scan_declarations(&flat_ast);
+
+        // Emit synthetic structs for tuple types used in signatures/locals.
+        {
+            fn collect_tuples_ty(ty: &BaseType, out: &mut Vec<BaseType>) {
+                match ty {
+                    BaseType::Tuple(_) => {
+                        if !out.iter().any(|t| t == ty) {
+                            out.push(ty.clone());
+                        }
+                        if let BaseType::Tuple(fields) = ty {
+                            for (_, elem) in fields {
+                                collect_tuples_ty(elem, out);
+                            }
+                        }
+                    }
+                    BaseType::Array { base_type, .. } => collect_tuples_ty(base_type, out),
+                    BaseType::RawPointer(t) | BaseType::Address(t) | BaseType::Type(t) => {
+                        collect_tuples_ty(t, out)
+                    }
+                    BaseType::Generic(ts) => {
+                        for t in ts {
+                            collect_tuples_ty(t, out);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            fn collect_tuples_stmts(stmts: &[Stmt], out: &mut Vec<BaseType>) {
+                for stmt in stmts {
+                    match stmt {
+                        Stmt::Declaration(Decl::FnDecl {
+                            return_type,
+                            params,
+                            body,
+                            ..
+                        }) => {
+                            collect_tuples_ty(return_type, out);
+                            for p in params {
+                                collect_tuples_ty(&p.type_node, out);
+                            }
+                            collect_tuples_stmts(body, out);
+                        }
+                        Stmt::Declaration(Decl::VarDecl { type_node, .. })
+                        | Stmt::Declaration(Decl::ArrayDecl { type_node, .. }) => {
+                            collect_tuples_ty(type_node, out)
+                        }
+                        Stmt::Splice(s) | Stmt::Block(s) | Stmt::ThisBlock(s) => {
+                            collect_tuples_stmts(s, out)
+                        }
+                        Stmt::IfStmt {
+                            then_block,
+                            else_block,
+                            ..
+                        } => {
+                            collect_tuples_stmts(then_block, out);
+                            if let Some(eb) = else_block {
+                                collect_tuples_stmts(eb, out);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            let mut tuple_types: Vec<BaseType> = Vec::new();
+            collect_tuples_stmts(&flat_ast, &mut tuple_types);
+            for ty in &tuple_types {
+                if let BaseType::Tuple(fields) = ty {
+                    let name = ty.tuple_struct_name().unwrap();
+                    let field_names = ty.tuple_field_names();
+                    self.tuple_fields.insert(name.clone(), field_names.clone());
+                    self.emit(&format!("struct {} {{", name));
+                    self.indent_level += 1;
+                    for ((_, elem_ty), fname) in fields.iter().zip(field_names.iter()) {
+                        self.emit(&format!("{} {};", type_to_cpp(elem_ty), fname));
+                    }
+                    self.indent_level -= 1;
+                    self.emit("};");
+                }
+            }
+            if !tuple_types.is_empty() {
+                self.emit("");
+            }
+        }
 
         // Pre-pass for Blueprints and Impls
         let mut blueprints: HashMap<

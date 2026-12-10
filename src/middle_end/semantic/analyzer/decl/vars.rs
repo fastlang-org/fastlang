@@ -7,11 +7,12 @@ impl SemanticAnalyzer {
         visibility: &Visibility,
         editability: &Editability,
         type_node: &BaseType,
-        assignments: &[(String, Expr)],
+        assignments: &[(String, Option<BaseType>, Expr)],
         assign_op: &str,
     ) -> Result<(), String> {
-        for (name, val) in assignments {
-            self.analyze_var_decl(visibility, editability, type_node, name, val, assign_op)?;
+        for (name, leaf_ty, val) in assignments {
+            let effective_ty = leaf_ty.as_ref().unwrap_or(type_node);
+            self.analyze_var_decl(visibility, editability, effective_ty, name, val, assign_op)?;
         }
         Ok(())
     }
@@ -320,7 +321,7 @@ impl SemanticAnalyzer {
             );
         }
 
-        if !self.is_known_type(type_node) {
+        if !matches!(type_node, BaseType::Tuple(_)) && !self.is_known_type(type_node) {
             let type_str = type_node
                 .type_name()
                 .map(|s| s.to_string())
@@ -506,10 +507,41 @@ impl SemanticAnalyzer {
 
                     // Allow -> operator for any type (it's used as "default init" syntax)
                     // Allow := operator (inferred type)
+                    // Type-directed single-value unpacking: declared type
+                    // matches the first element of a tuple-returning call.
+                    let tuple_unpack_ok = !matches!(type_node, BaseType::Tuple(_))
+                        && match value {
+                            Expr::Call { callee, args, .. } => match &**callee {
+                                Expr::Identifier(fname) => self
+                                    .fn_overloads
+                                    .get(fname)
+                                    .and_then(|sigs| {
+                                        sigs.iter()
+                                            .find(|s| s.params.len() == args.len())
+                                            .or_else(|| sigs.first())
+                                    })
+                                    .map(|sig| match &sig.return_type {
+                                        BaseType::Tuple(fields) => fields
+                                            .first()
+                                            .map(|(_, t)| {
+                                                self.types_are_compatible(
+                                                    &declared_type,
+                                                    &t.as_str(),
+                                                )
+                                            })
+                                            .unwrap_or(false),
+                                        _ => false,
+                                    })
+                                    .unwrap_or(false),
+                                _ => false,
+                            },
+                            _ => false,
+                        };
                     if assign_op != "->"
                         && assign_op != ":="
                         && declared_type != "unknown"
                         && expr_type != "default"
+                        && !tuple_unpack_ok
                         && !self.types_are_compatible(&declared_type, &expr_type)
                     {
                         return Err(format!(

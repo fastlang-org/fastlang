@@ -1080,7 +1080,7 @@ impl Interpreter {
                 assignments,
                 ..
             } => {
-                for (name, val) in assignments {
+                for (name, _, val) in assignments {
                     self.fold_expr(val)?;
                     let mut ty_name = self.resolve_type_str(&type_node.as_str());
                     if (ty_name == "unknown" || ty_name == "auto")

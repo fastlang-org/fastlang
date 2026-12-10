@@ -159,10 +159,108 @@ impl C99Generator {
                 Ok(format!("({} ? {} : {})", cond, then_c, else_c))
             }
 
+            Expr::ArrayLiteral(elems) => {
+                // Tuple literal in tuple-return position: compound literal
+                // of the synthetic tuple struct.
+                if let Some(BaseType::Tuple(_)) = &self.current_return_type {
+                    let tuple_name = self
+                        .current_return_type
+                        .as_ref()
+                        .unwrap()
+                        .tuple_struct_name()
+                        .unwrap();
+                    let mut codes = Vec::new();
+                    for e in elems {
+                        codes.push(self.visit_expr(e)?);
+                    }
+                    return Ok(format!("({}){{{}}}", tuple_name, codes.join(", ")));
+                }
+                Err(self.unsupported_with_context("array literals"))
+            }
+
             Expr::Instantiate { target, args } => {
-                // Struct/blueprint instantiation: `Name(args)` -> compound literal.
+                // Struct/blueprint instantiation: `Name{...}` -> compound
+                // literal with designated initializers (incl. `...src` spread).
                 let name = expr_name(target);
-                let _ = args;
+                if args.len() == 1
+                    && let Expr::ObjectLiteral(stmts) = &args[0]
+                {
+                    let target_def = self.structs.iter().find(|s| s.name == name).cloned();
+                    let mut inits: Vec<(String, String)> = Vec::new();
+                    for stmt in stmts {
+                        match stmt {
+                            Stmt::Declaration(Decl::VarDecl {
+                                name: fname, value, ..
+                            }) => {
+                                let v = self.visit_expr(value)?;
+                                inits.push((fname.clone(), format!(".{} = {}", fname, v)));
+                            }
+                            Stmt::ReassignStmt {
+                                target: Expr::Identifier(fname),
+                                value,
+                                ..
+                            } => {
+                                let v = self.visit_expr(value)?;
+                                inits.push((fname.clone(), format!(".{} = {}", fname, v)));
+                            }
+                            Stmt::ExpressionStmt(Expr::Spread(src))
+                            | Stmt::CallStmt(Expr::Spread(src)) => {
+                                // Positional spread: copy fields whose
+                                // name and type match the target struct.
+                                let src_code = self.visit_expr(src)?;
+                                let src_def = self
+                                    .expr_type(src)
+                                    .and_then(|bt| {
+                                        let src_name = bt.type_name().map(|s| s.to_string())?;
+                                        self.structs.iter().find(|s| s.name == src_name).cloned()
+                                    })
+                                    .or_else(|| {
+                                        if matches!(&**src, Expr::This) {
+                                            target_def.clone()
+                                        } else {
+                                            None
+                                        }
+                                    });
+                                if let (Some(tdef), Some(sdef)) = (&target_def, &src_def) {
+                                    for (fname, fty) in &tdef.fields {
+                                        if sdef
+                                            .fields
+                                            .iter()
+                                            .any(|(sf, st)| sf == fname && st == fty)
+                                        {
+                                            let rhs = if matches!(&**src, Expr::This) {
+                                                format!("this->{}", fname)
+                                            } else {
+                                                format!("{}.{}", src_code, fname)
+                                            };
+                                            inits.push((
+                                                fname.clone(),
+                                                format!(".{} = {}", fname, rhs),
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                    if inits.is_empty() {
+                        return Ok(format!("({} ){{0}}", name));
+                    }
+                    // Dedupe by field, keeping the last initializer
+                    // (explicit overrides win over spread copies).
+                    let mut deduped: Vec<String> = Vec::new();
+                    for (fname, init) in inits.iter().rev() {
+                        if !deduped
+                            .iter()
+                            .any(|existing| existing.starts_with(&format!(".{} =", fname)))
+                        {
+                            deduped.push(init.clone());
+                        }
+                    }
+                    deduped.reverse();
+                    return Ok(format!("({}){{{}}}", name, deduped.join(", ")));
+                }
                 Ok(format!("({} ){{0}}", name))
             }
 
@@ -272,13 +370,22 @@ impl C99Generator {
         arg_count: usize,
     ) -> Option<&crate::backend::c::generator::FnSig> {
         let ns = self.ns_prefix.clone();
-        let candidates: Vec<&crate::backend::c::generator::FnSig> = self
+        let mut candidates: Vec<&crate::backend::c::generator::FnSig> = self
             .fns
             .iter()
             .filter(|f| {
                 f.base_name == name && f.ns == ns && f.impl_target.is_none() && !f.is_method
             })
             .collect();
+        if candidates.is_empty() {
+            // Cross-module call (via `using`/glob): fall back to any module's
+            // function with this name and arity.
+            candidates = self
+                .fns
+                .iter()
+                .filter(|f| f.base_name == name && f.impl_target.is_none() && !f.is_method)
+                .collect();
+        }
         if candidates.is_empty() {
             return None;
         }
@@ -383,6 +490,10 @@ impl C99Generator {
                     self.expr_printf_category(operand)
                 }
             }
+            Expr::PropertyAccess { .. } => self
+                .expr_type(expr)
+                .map(|bt| base_type_printf_cat(&bt))
+                .unwrap_or(PrintfCat::Signed),
             _ => PrintfCat::Signed,
         }
     }
@@ -419,6 +530,36 @@ impl C99Generator {
                     }
                 }
                 None
+            }
+            Expr::Instantiate { target, .. } => match &**target {
+                Expr::Identifier(name) => Some(BaseType::Struct {
+                    name: name.clone(),
+                    fields: Box::default(),
+                    methods: Box::default(),
+                    generics: Vec::new(),
+                }),
+                _ => None,
+            },
+            Expr::PropertyAccess { object, property } => {
+                let obj_ty = self.expr_type(object)?;
+                match &obj_ty {
+                    BaseType::Tuple(fields) => {
+                        let names = obj_ty.tuple_field_names();
+                        let idx = names.iter().position(|n| n == property)?;
+                        Some(fields[idx].1.clone())
+                    }
+                    BaseType::Struct { name, .. }
+                    | BaseType::Class { name, .. }
+                    | BaseType::Blueprint { name, .. } => {
+                        self.structs.iter().find(|s| &s.name == name).and_then(|s| {
+                            s.fields
+                                .iter()
+                                .find(|(fname, _)| fname == property)
+                                .map(|(_, ft)| ft.clone())
+                        })
+                    }
+                    _ => None,
+                }
             }
             _ => None,
         }

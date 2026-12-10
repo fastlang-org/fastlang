@@ -109,6 +109,20 @@ impl Parser {
                 "Syntax Error: attributes can only be attached to declarations".to_string(),
             );
         }
+        // Tuple walrus destructure: `(res, ok) := divide(10, 2);`
+        if self.peek().kind == TokenKind::LParen && self.is_tuple_walrus_ahead() {
+            return self.parse_tuple_walrus_decl(scope);
+        }
+        // Struct spread statement inside an object literal: `...source`
+        // optionally followed by a `,`/`;` separator.
+        if self.peek().kind == TokenKind::DotDotDot {
+            self.advance();
+            let src = self.parse_expression()?;
+            if matches!(self.peek().kind, TokenKind::Comma | TokenKind::SemiColon) {
+                self.advance();
+            }
+            return Ok(Some(Stmt::ExpressionStmt(Expr::Spread(Box::new(src)))));
+        }
         // General pattern-driven macro matching: any registered macro pattern
         // may start with the current token (keyword, operator, or leading
         // parameter). Failed matches restore the parser position, so blocks,

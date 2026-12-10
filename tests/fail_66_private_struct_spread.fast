@@ -1,0 +1,19 @@
+// Fail Test: spreading a struct with private fields outside its impl block.
+// EXPECT_ERROR: private fields outside its impl block
+import std::fmt::*;
+
+struct Vault -> {
+    public -> {
+        int32 code = 0;
+    }
+    private -> {
+        int32 secret = 0;
+    }
+}
+
+fn main() -> int32 {
+    Vault v;
+    Vault w = Vault{...v};
+    println(w.code);
+    return 0;
+}

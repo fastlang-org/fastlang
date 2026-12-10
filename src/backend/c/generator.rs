@@ -24,6 +24,24 @@ pub struct FnSig {
     /// The struct/blueprint this method belongs to, if any.
     pub impl_target: Option<String>,
     pub is_inline: bool,
+    /// Safe module name this function was collected from ("" for main file).
+    pub module: String,
+    /// Declared visibility (`public` free functions are exported via headers).
+    pub is_public: bool,
+}
+
+/// Modular C99 output: the main translation unit plus `lib/` files
+/// (`<mod>.h`, `<mod>.c` per used module). No shared runtime header is
+/// emitted; each TU carries only the standard C99 includes it needs.
+#[derive(Debug, Clone)]
+pub struct C99Output {
+    pub main_c: String,
+    pub lib_files: Vec<(String, String)>,
+}
+
+/// Maps a module name (`std/fmt`) to a file/symbol-safe name (`std_fmt`).
+pub fn safe_module_name(name: &str) -> String {
+    name.replace('/', "_")
 }
 
 /// A collected struct definition for `typedef struct` emission.
@@ -33,6 +51,8 @@ pub struct StructDef {
     pub fields: Vec<(String, BaseType)>,
     pub repr_c: bool,
     pub is_packed: bool,
+    /// Safe module name this struct was collected from ("" for main file).
+    pub module: String,
 }
 
 /// C99 code generator.
@@ -43,8 +63,8 @@ pub struct C99Generator {
     pub fns: Vec<FnSig>,
     /// Struct typedefs to emit before functions.
     pub structs: Vec<StructDef>,
-    /// Extern prototypes to emit verbatim.
-    pub extern_protos: Vec<String>,
+    /// Extern prototypes to emit verbatim, tagged by owning module.
+    pub extern_protos: Vec<(String, String)>,
     /// Variable name -> declared type (for println inference / method calls).
     pub var_types: HashMap<String, BaseType>,
     /// Current namespace prefix while walking declarations.
@@ -69,6 +89,283 @@ pub struct C99Generator {
     pub try_depth: usize,
     /// Stack of active try indices (for popping on return/break/continue).
     pub try_indices: Vec<String>,
+    /// Safe name of the module currently being collected/emitted ("" = main).
+    pub current_module: String,
+    /// When true, only `#[inline]` function definitions are emitted
+    /// (used while generating module headers).
+    pub header_inline_only: bool,
+}
+
+fn collect_body_type_names(stmts: &[Stmt], out: &mut std::collections::HashSet<String>) {
+    fn collect_ty(ty: &BaseType, out: &mut std::collections::HashSet<String>) {
+        match ty {
+            BaseType::Struct { name, .. }
+            | BaseType::Class { name, .. }
+            | BaseType::Blueprint { name, .. } => {
+                out.insert(name.clone());
+            }
+            BaseType::Tuple(fields) => {
+                if let Some(tuple_name) = ty.tuple_struct_name() {
+                    out.insert(tuple_name);
+                }
+                for (_, elem) in fields {
+                    collect_ty(elem, out);
+                }
+            }
+            BaseType::RawPointer(t) | BaseType::Address(t) | BaseType::Type(t) => {
+                collect_ty(t, out)
+            }
+            BaseType::Array { base_type, .. } => collect_ty(base_type, out),
+            BaseType::Generic(ts) => {
+                for t in ts {
+                    collect_ty(t, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn collect_expr(expr: &Expr, out: &mut std::collections::HashSet<String>) {
+        match expr {
+            Expr::Instantiate { target, args } => {
+                if let Expr::Identifier(name) = &**target {
+                    out.insert(name.clone());
+                }
+                collect_expr(target, out);
+                for a in args {
+                    collect_expr(a, out);
+                }
+            }
+            Expr::New { type_node, target } => {
+                collect_ty(type_node, out);
+                collect_expr(target, out);
+            }
+            Expr::Cast { expr, target_type } => {
+                collect_ty(target_type, out);
+                collect_expr(expr, out);
+            }
+            Expr::ArrayAllocate {
+                type_node,
+                size,
+                length,
+            } => {
+                collect_ty(type_node, out);
+                collect_expr(size, out);
+                if let Some(length) = length {
+                    collect_expr(length, out);
+                }
+            }
+            Expr::Call { callee, args, .. } | Expr::MacroCall { callee, args } => {
+                collect_expr(callee, out);
+                for a in args {
+                    collect_expr(a, out);
+                }
+            }
+            Expr::BinaryOp { left, right, .. } => {
+                collect_expr(left, out);
+                collect_expr(right, out);
+            }
+            Expr::UnaryOp { operand, .. } => collect_expr(operand, out),
+            Expr::Spread(e) | Expr::QuestionMark(e) => collect_expr(e, out),
+            Expr::ArrayLiteral(elems) => {
+                for e in elems {
+                    collect_expr(e, out);
+                }
+            }
+            Expr::ObjectLiteral(stmts) => collect_body_type_names(stmts, out),
+            Expr::IndexAccess { object, indices } => {
+                collect_expr(object, out);
+                for i in indices {
+                    collect_expr(i, out);
+                }
+            }
+            Expr::PropertyAccess { object, .. } => collect_expr(object, out),
+            Expr::HandleCall { object, args, .. } => {
+                collect_expr(object, out);
+                for a in args {
+                    collect_expr(a, out);
+                }
+            }
+            Expr::NamespaceAccess { property, .. } => collect_expr(property, out),
+            Expr::PrefixUpdate { right, .. } => collect_expr(right, out),
+            Expr::PostfixUpdate { left, .. } => collect_expr(left, out),
+            Expr::Lambda { body, .. } => collect_body_type_names(body, out),
+            Expr::IfExpr {
+                condition,
+                then_branch,
+                else_branch,
+            } => {
+                collect_expr(condition, out);
+                collect_expr(then_branch, out);
+                collect_expr(else_branch, out);
+            }
+            Expr::BlockExpr {
+                statements,
+                final_expr,
+            } => {
+                collect_body_type_names(statements, out);
+                if let Some(fe) = final_expr {
+                    collect_expr(fe, out);
+                }
+            }
+            Expr::InPlaceBlock { body } => collect_body_type_names(body, out),
+            Expr::ForeignBlock { chunks, .. } => {
+                for chunk in chunks {
+                    match chunk {
+                        ForeignChunk::Interpolation(e) => collect_expr(e, out),
+                        ForeignChunk::Statements(stmts) => collect_body_type_names(stmts, out),
+                        ForeignChunk::Static(_) => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    fn collect_either(block: &EitherBlock, out: &mut std::collections::HashSet<String>) {
+        match block {
+            EitherBlock::Inline(stmts) => collect_body_type_names(stmts, out),
+            EitherBlock::External(e) => collect_expr(e, out),
+        }
+    }
+    for stmt in stmts {
+        match stmt {
+            Stmt::Declaration(decl) => match decl {
+                Decl::VarDecl {
+                    type_node, value, ..
+                } => {
+                    collect_ty(type_node, out);
+                    collect_expr(value, out);
+                }
+                Decl::ArrayDecl {
+                    type_node,
+                    length,
+                    value,
+                    ..
+                } => {
+                    collect_ty(type_node, out);
+                    collect_expr(length, out);
+                    collect_expr(value, out);
+                }
+                Decl::DestructureDecl {
+                    type_node,
+                    assignments,
+                    ..
+                } => {
+                    collect_ty(type_node, out);
+                    for (_, _, e) in assignments {
+                        collect_expr(e, out);
+                    }
+                }
+                Decl::ObjectDestructureDecl { rhs, .. } => collect_expr(rhs, out),
+                Decl::BlockDecl { statements, .. } => collect_body_type_names(statements, out),
+                _ => {}
+            },
+            Stmt::Splice(s) | Stmt::Block(s) | Stmt::ThisBlock(s) => {
+                collect_body_type_names(s, out)
+            }
+            Stmt::CompileValidation { body, args } => {
+                collect_body_type_names(body, out);
+                for a in args {
+                    collect_expr(a, out);
+                }
+            }
+            Stmt::CaseStmt { option, set, body } => {
+                collect_expr(option, out);
+                collect_expr(set, out);
+                collect_body_type_names(body, out);
+            }
+            Stmt::SwitchStmt {
+                condition, cases, ..
+            } => {
+                collect_expr(condition, out);
+                collect_body_type_names(cases, out);
+            }
+            Stmt::ReturnStmt(e) | Stmt::YieldStmt(e) => {
+                if let Some(e) = e {
+                    collect_expr(e, out);
+                }
+            }
+            Stmt::ForIn {
+                item_decl,
+                iterable,
+                body,
+            } => {
+                collect_body_type_names(std::slice::from_ref(item_decl.as_ref()), out);
+                collect_expr(iterable, out);
+                collect_body_type_names(body, out);
+            }
+            Stmt::CallStmt(e) | Stmt::ExpressionStmt(e) | Stmt::ThrowStmt(e) => {
+                collect_expr(e, out)
+            }
+            Stmt::TryCatchStmt { try_block, catches } => {
+                collect_body_type_names(try_block, out);
+                for c in catches {
+                    if let Some(pt) = &c.param_type {
+                        collect_ty(pt, out);
+                    }
+                    collect_body_type_names(&c.body, out);
+                }
+            }
+            Stmt::ReassignStmt { target, value, .. } => {
+                collect_expr(target, out);
+                collect_expr(value, out);
+            }
+            Stmt::AddPropertyStmt { value, .. } => collect_expr(value, out),
+            Stmt::GotoStmt(e) => collect_expr(e, out),
+            Stmt::IfStmt {
+                condition,
+                then_block,
+                else_block,
+            } => {
+                collect_expr(condition, out);
+                collect_body_type_names(then_block, out);
+                if let Some(eb) = else_block {
+                    collect_body_type_names(eb, out);
+                }
+            }
+            Stmt::LoopStmt { count, body } => {
+                if let Some(c) = count {
+                    collect_expr(c, out);
+                }
+                collect_either(body, out);
+            }
+            Stmt::WhileStmt { condition, body } => {
+                collect_expr(condition, out);
+                collect_either(body, out);
+            }
+            Stmt::DoWhileStmt { body, condition } => {
+                collect_either(body, out);
+                collect_expr(condition, out);
+            }
+            Stmt::ForStmt {
+                init,
+                condition,
+                increment,
+                body,
+            } => {
+                if let Some(i) = init {
+                    collect_body_type_names(std::slice::from_ref(i.as_ref()), out);
+                }
+                if let Some(c) = condition {
+                    collect_expr(c, out);
+                }
+                if let Some(i) = increment {
+                    collect_body_type_names(std::slice::from_ref(i.as_ref()), out);
+                }
+                collect_either(body, out);
+            }
+            Stmt::ForInStmt {
+                item,
+                iterable,
+                body,
+            } => {
+                collect_body_type_names(std::slice::from_ref(item.as_ref()), out);
+                collect_expr(iterable, out);
+                collect_either(body, out);
+            }
+            Stmt::DelStmt { target, .. } => collect_expr(target, out),
+            Stmt::BreakStmt | Stmt::ContinueStmt | Stmt::LeaveStmt | Stmt::UsingStmt(_) => {}
+        }
+    }
 }
 
 impl C99Generator {
@@ -90,48 +387,163 @@ impl C99Generator {
             needed_fns: std::collections::HashSet::new(),
             try_depth: 0,
             try_indices: Vec::new(),
+            current_module: String::new(),
+            header_inline_only: false,
         }
     }
 
-    /// Generates a complete C99 translation unit from all module ASTs plus the
-    /// main AST. Returns the C source or a clean diagnostic.
-    pub fn generate(
+    /// Generates a modular C99 output: `main.c` plus `lib/<mod>.h` / `lib/<mod>.c`
+    /// pairs for modules that actually contribute reachable declarations.
+    pub fn generate_modules(
         &mut self,
         modules: &[&crate::loader::LoadedModule],
         main_ast: &[Stmt],
-    ) -> Result<String, String> {
-        // Phase A: collect structs, function signatures, extern prototypes.
+    ) -> Result<C99Output, String> {
+        // Phase A: collect structs, function signatures, extern prototypes,
+        // tagging each with its owning module and mangling free functions
+        // with the module prefix (`<mod>__<fn>`).
         for module in modules {
-            self.collect_decls(&module.ast)?;
+            let safe = safe_module_name(&module.name);
+            let saved_ns = self.ns_prefix.clone();
+            let saved_mod = self.current_module.clone();
+            self.ns_prefix = format!("{}__", safe);
+            self.current_module = safe;
+            let result = self.collect_decls(&module.ast);
+            self.ns_prefix = saved_ns;
+            self.current_module = saved_mod;
+            result?;
         }
         self.collect_decls(main_ast)?;
 
-        // Phase A2: compute which functions are actually called (dead code
-        // elimination). Only emit bodies for functions reachable from `main`.
+        // Phase A2: reachability (single DCE pass over the C call graph).
         self.compute_needed_fns(modules, main_ast);
+        let needed_structs = self.compute_needed_structs(modules, main_ast);
 
-        // Phase B: emit the translation unit.
-        self.emit_headers();
-        self.emit_structs();
-        self.emit_extern_protos();
-        self.emit_fn_prototypes();
-        self.emit_fn_bodies(modules, main_ast)?;
+        // Modules with zero reachable declarations emit no files at all.
+        let mut used_modules: Vec<String> = Vec::new();
+        for f in &self.fns {
+            if self.needed_fns.contains(&f.c_name)
+                && !f.module.is_empty()
+                && !used_modules.contains(&f.module)
+            {
+                used_modules.push(f.module.clone());
+            }
+        }
+        for s in &self.structs {
+            if needed_structs.contains(&s.name)
+                && !s.module.is_empty()
+                && !used_modules.contains(&s.module)
+            {
+                used_modules.push(s.module.clone());
+            }
+        }
+        used_modules.sort();
 
-        Ok(self.output.clone())
-    }
+        let mut lib_files: Vec<(String, String)> = Vec::new();
 
-    fn emit_headers(&mut self) {
-        // Embed the C99 runtime header directly (like C++ backend does).
+        for module in modules {
+            let safe = safe_module_name(&module.name);
+            if !used_modules.contains(&safe) {
+                continue;
+            }
+            // Header: guard, runtime + dependency includes, extern protos,
+            // reachable structs, public prototypes, inline definitions.
+            self.output = String::new();
+            let guard = format!("FAST_MOD_{}_H", safe.to_uppercase());
+            self.emit_line(&format!("#ifndef {}", guard));
+            self.emit_line(&format!("#define {}", guard));
+            self.output
+                .push_str(crate::backend::c::runtime::c99_header_includes());
+            for dep in &used_modules {
+                if dep != &safe {
+                    self.emit_line(&format!("#include \"{}.h\"", dep));
+                }
+            }
+            self.emit_line("");
+            self.emit_extern_protos_for(&safe);
+            self.emit_structs_for(&safe, &needed_structs);
+            self.emit_fn_prototypes_for(&safe, true);
+            self.header_inline_only = true;
+            self.current_module = safe.clone();
+            let saved_ns = self.ns_prefix.clone();
+            self.ns_prefix = format!("{}__", safe);
+            let inline_result = self.emit_bodies_for(&module.ast);
+            self.ns_prefix = saved_ns;
+            self.current_module = String::new();
+            self.header_inline_only = false;
+            inline_result?;
+            self.emit_line(&format!("#endif /* {} */", guard));
+            let header = std::mem::take(&mut self.output);
+            lib_files.push((format!("{}.h", safe), header));
+
+            // Source: own header, standard includes (+ exception runtime
+            // only when this TU uses try/catch/throw), static prototypes
+            // for private helpers, then definitions (inline bodies live
+            // in the header).
+            self.emit_line(&format!("#include \"{}.h\"", safe));
+            let uses_exc = {
+                let saved_ns = self.ns_prefix.clone();
+                self.ns_prefix = format!("{}__", safe);
+                let used = self.module_uses_exceptions(&module.ast);
+                self.ns_prefix = saved_ns;
+                used
+            };
+            self.output
+                .push_str(&crate::backend::c::runtime::c99_source_includes(uses_exc));
+            if uses_exc {
+                self.output
+                    .push_str(crate::backend::c::runtime::c99_exception_runtime());
+            }
+            self.emit_static_prototypes_for(&safe);
+            self.current_module = safe.clone();
+            let saved_ns = self.ns_prefix.clone();
+            self.ns_prefix = format!("{}__", safe);
+            let body_result = self.emit_bodies_for(&module.ast);
+            self.ns_prefix = saved_ns;
+            self.current_module = String::new();
+            body_result?;
+            let source = std::mem::take(&mut self.output);
+            lib_files.push((format!("{}.c", safe), source));
+        }
+
+        // Main translation unit: standard includes (+ exception runtime
+        // only when main uses try/catch/throw), used module headers,
+        // then main-file declarations.
         self.output
-            .push_str(&crate::backend::c::runtime::generate_c_runtime_header());
+            .push_str(crate::backend::c::runtime::c99_header_includes());
+        let main_uses_exc = self.module_uses_exceptions(main_ast);
+        self.output
+            .push_str(&crate::backend::c::runtime::c99_source_includes(
+                main_uses_exc,
+            ));
+        if main_uses_exc {
+            self.output
+                .push_str(crate::backend::c::runtime::c99_exception_runtime());
+        }
+        for dep in &used_modules {
+            self.emit_line(&format!("#include \"{}.h\"", dep));
+        }
         self.emit_line("");
+        self.emit_extern_protos_for("");
+        self.emit_structs_for("", &needed_structs);
+        self.emit_fn_prototypes_for("", false);
+        self.emit_bodies_for(main_ast)?;
+        let main_c = std::mem::take(&mut self.output);
+        Ok(C99Output { main_c, lib_files })
     }
 
-    fn emit_structs(&mut self) {
+    fn emit_structs_for(
+        &mut self,
+        module: &str,
+        needed_structs: &std::collections::HashSet<String>,
+    ) {
         let structs = self.structs.clone();
         let struct_names: std::collections::HashSet<String> =
             structs.iter().map(|s| s.name.clone()).collect();
-        for s in &structs {
+        for s in structs
+            .iter()
+            .filter(|s| s.module == module && needed_structs.contains(&s.name))
+        {
             let packed = if s.is_packed {
                 " __attribute__((packed))"
             } else {
@@ -157,6 +569,7 @@ impl C99Generator {
         let mut opaque: Vec<String> = self
             .fns
             .iter()
+            .filter(|f| f.module == module)
             .filter(|f| f.is_method)
             .filter_map(|f| f.impl_target.clone())
             .filter(|t| !struct_names.contains(t))
@@ -176,8 +589,13 @@ impl C99Generator {
         }
     }
 
-    fn emit_extern_protos(&mut self) {
-        let protos = self.extern_protos.clone();
+    fn emit_extern_protos_for(&mut self, module: &str) {
+        let protos: Vec<String> = self
+            .extern_protos
+            .iter()
+            .filter(|(m, _)| m == module)
+            .map(|(_, p)| p.clone())
+            .collect();
         for p in &protos {
             self.emit_line(p);
         }
@@ -186,49 +604,220 @@ impl C99Generator {
         }
     }
 
-    fn emit_fn_prototypes(&mut self) {
+    fn sig_param_str(f: &FnSig) -> String {
+        let params: Vec<String> = f
+            .params
+            .iter()
+            .map(|(n, t)| {
+                let ct = types::c_type(t).unwrap_or_else(|_| "int".to_string());
+                if n.is_empty() {
+                    ct
+                } else {
+                    format!("{} {}", ct, n)
+                }
+            })
+            .collect();
+        if params.is_empty() {
+            "void".to_string()
+        } else {
+            params.join(", ")
+        }
+    }
+
+    fn emit_fn_prototypes_for(&mut self, module: &str, public_only: bool) {
         let fns = self.fns.clone();
+        let mut emitted = false;
         for f in &fns {
-            // Only emit prototypes for functions that are actually called.
-            if !self.needed_fns.contains(&f.c_name) {
+            if f.module != module || f.is_inline || !self.needed_fns.contains(&f.c_name) {
+                continue;
+            }
+            if public_only && !f.is_public && !f.is_method {
                 continue;
             }
             let ret = types::c_type(&f.ret).unwrap_or_else(|_| "int".to_string());
-            let params: Vec<String> = f
-                .params
-                .iter()
-                .map(|(n, t)| {
-                    let ct = types::c_type(t).unwrap_or_else(|_| "int".to_string());
-                    if n.is_empty() {
-                        ct
-                    } else {
-                        format!("{} {}", ct, n)
-                    }
-                })
-                .collect();
-            let param_str = if params.is_empty() {
-                "void".to_string()
+            let param_str = Self::sig_param_str(f);
+            let linkage = if !public_only && !f.is_public && !f.is_method && f.c_name != "main" {
+                "static "
             } else {
-                params.join(", ")
+                ""
             };
-            let linkage = if f.is_inline { "static inline " } else { "" };
             self.emit_line(&format!("{}{} {}({});", linkage, ret, f.c_name, param_str));
+            emitted = true;
         }
-        if !fns.is_empty() {
+        if emitted {
             self.emit_line("");
         }
     }
 
-    fn emit_fn_bodies(
-        &mut self,
+    fn emit_static_prototypes_for(&mut self, module: &str) {
+        let fns = self.fns.clone();
+        let mut emitted = false;
+        for f in &fns {
+            if f.module != module
+                || f.is_inline
+                || f.is_public
+                || f.is_method
+                || !self.needed_fns.contains(&f.c_name)
+            {
+                continue;
+            }
+            let ret = types::c_type(&f.ret).unwrap_or_else(|_| "int".to_string());
+            let param_str = Self::sig_param_str(f);
+            self.emit_line(&format!("static {} {}({});", ret, f.c_name, param_str));
+            emitted = true;
+        }
+        if emitted {
+            self.emit_line("");
+        }
+    }
+
+    /// Whether any needed function body in `ast` uses try/catch or throw
+    /// (drives per-TU `<setjmp.h>` + exception-runtime emission).
+    fn module_uses_exceptions(&self, ast: &[Stmt]) -> bool {
+        fn walk_stmts(stmts: &[Stmt]) -> bool {
+            stmts.iter().any(|stmt| match stmt {
+                Stmt::TryCatchStmt { .. } | Stmt::ThrowStmt(_) => true,
+                Stmt::Splice(s) | Stmt::Block(s) | Stmt::ThisBlock(s) => walk_stmts(s),
+                Stmt::Declaration(Decl::FnDecl { body, .. }) => walk_stmts(body),
+                Stmt::Declaration(Decl::BlockDecl { statements, .. }) => walk_stmts(statements),
+                Stmt::IfStmt {
+                    then_block,
+                    else_block,
+                    ..
+                } => walk_stmts(then_block) || else_block.as_deref().is_some_and(walk_stmts),
+                Stmt::WhileStmt { body, .. }
+                | Stmt::LoopStmt { body, .. }
+                | Stmt::DoWhileStmt { body, .. }
+                | Stmt::ForStmt { body, .. }
+                | Stmt::ForInStmt { body, .. } => match body {
+                    EitherBlock::Inline(s) => walk_stmts(s),
+                    EitherBlock::External(_) => false,
+                },
+                Stmt::ForIn { body, .. } => walk_stmts(body),
+                Stmt::SwitchStmt { cases, .. } => walk_stmts(cases),
+                Stmt::CaseStmt { body, .. } => walk_stmts(body),
+                Stmt::CompileValidation { body, .. } => walk_stmts(body),
+                Stmt::ExpressionStmt(e) | Stmt::CallStmt(e) | Stmt::ReturnStmt(Some(e)) => {
+                    walk_expr(e)
+                }
+                _ => false,
+            })
+        }
+        fn walk_expr(expr: &Expr) -> bool {
+            match expr {
+                Expr::BlockExpr {
+                    statements,
+                    final_expr,
+                } => walk_stmts(statements) || final_expr.as_deref().is_some_and(walk_expr),
+                Expr::Lambda { body, .. } => walk_stmts(body),
+                Expr::ObjectLiteral(stmts) => walk_stmts(stmts),
+                Expr::InPlaceBlock { body } => walk_stmts(body),
+                _ => false,
+            }
+        }
+        let mut bodies = Vec::new();
+        self.collect_fn_bodies(ast, &mut bodies);
+        bodies
+            .iter()
+            .filter(|(c_name, _)| self.needed_fns.contains(c_name))
+            .any(|(_, body)| walk_stmts(body))
+    }
+
+    /// Structs reachable from needed function signatures, transitively
+    /// through field types.
+    fn compute_needed_structs(
+        &self,
         modules: &[&crate::loader::LoadedModule],
         main_ast: &[Stmt],
-    ) -> Result<(), String> {
-        for module in modules {
-            self.emit_bodies_for(&module.ast)?;
+    ) -> std::collections::HashSet<String> {
+        fn collect_type_names(ty: &BaseType, out: &mut std::collections::HashSet<String>) {
+            match ty {
+                BaseType::Struct { name, .. }
+                | BaseType::Class { name, .. }
+                | BaseType::Blueprint { name, .. } => {
+                    out.insert(name.clone());
+                }
+                BaseType::Tuple(fields) => {
+                    if let Some(tuple_name) = ty.tuple_struct_name() {
+                        out.insert(tuple_name);
+                    }
+                    for (_, elem) in fields {
+                        collect_type_names(elem, out);
+                    }
+                }
+                BaseType::RawPointer(t) | BaseType::Address(t) | BaseType::Type(t) => {
+                    collect_type_names(t, out)
+                }
+                BaseType::Array { base_type, .. } => collect_type_names(base_type, out),
+                BaseType::Generic(ts) => {
+                    for t in ts {
+                        collect_type_names(t, out);
+                    }
+                }
+                BaseType::Fn {
+                    params,
+                    return_type,
+                    ..
+                }
+                | BaseType::Method {
+                    params,
+                    return_type,
+                    ..
+                } => {
+                    for p in params {
+                        collect_type_names(p, out);
+                    }
+                    collect_type_names(return_type, out);
+                }
+                _ => {}
+            }
         }
-        self.emit_bodies_for(main_ast)?;
-        Ok(())
+        let mut needed: std::collections::HashSet<String> = std::collections::HashSet::new();
+        for f in &self.fns {
+            if self.needed_fns.contains(&f.c_name) {
+                collect_type_names(&f.ret, &mut needed);
+                for (_, t) in &f.params {
+                    collect_type_names(t, &mut needed);
+                }
+            }
+        }
+        // Seed from needed function bodies too: structs referenced only in
+        // bodies (catch params, `new`, instantiations, typed locals) must
+        // still be emitted.
+        {
+            let mut bodies: Vec<(String, Vec<Stmt>)> = Vec::new();
+            for module in modules {
+                let mut module_bodies = Vec::new();
+                self.collect_fn_bodies(&module.ast, &mut module_bodies);
+                bodies.extend(module_bodies);
+            }
+            self.collect_fn_bodies(main_ast, &mut bodies);
+            for (c_name, body) in &bodies {
+                if self.needed_fns.contains(c_name) {
+                    collect_body_type_names(body, &mut needed);
+                }
+            }
+        }
+        loop {
+            let mut added = false;
+            for s in &self.structs {
+                if needed.contains(&s.name) {
+                    for (_, ft) in &s.fields {
+                        let mut names = std::collections::HashSet::new();
+                        collect_type_names(ft, &mut names);
+                        for n in names {
+                            if needed.insert(n) {
+                                added = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if !added {
+                break;
+            }
+        }
+        needed
     }
 
     /// Emits function bodies and global initializers for one AST.
@@ -245,16 +834,29 @@ impl C99Generator {
         // Build a map from function C name to the set of C names it calls.
         let mut call_graph: HashMap<String, Vec<String>> = HashMap::new();
         // Collect all function bodies for scanning.
-        let mut all_bodies: Vec<(String, Vec<Stmt>)> = Vec::new();
+        // Collect and scan per module with its prefix active so unqualified
+        // calls resolve to the owning module's functions (same-named private
+        // helpers in different modules must not be conflated).
         for module in modules {
-            self.collect_fn_bodies(&module.ast, &mut all_bodies);
+            let saved_ns = self.ns_prefix.clone();
+            self.ns_prefix = format!("{}__", safe_module_name(&module.name));
+            let mut bodies = Vec::new();
+            self.collect_fn_bodies(&module.ast, &mut bodies);
+            for (c_name, body) in &bodies {
+                let mut calls = Vec::new();
+                self.scan_body_for_calls(body, &mut calls);
+                call_graph.insert(c_name.clone(), calls);
+            }
+            self.ns_prefix = saved_ns;
         }
-        self.collect_fn_bodies(main_ast, &mut all_bodies);
-        // Build call graph.
-        for (c_name, body) in &all_bodies {
-            let mut calls = Vec::new();
-            self.scan_body_for_calls(body, &mut calls);
-            call_graph.insert(c_name.clone(), calls);
+        {
+            let mut bodies = Vec::new();
+            self.collect_fn_bodies(main_ast, &mut bodies);
+            for (c_name, body) in &bodies {
+                let mut calls = Vec::new();
+                self.scan_body_for_calls(body, &mut calls);
+                call_graph.insert(c_name.clone(), calls);
+            }
         }
         // BFS from `main`.
         let mut queue = vec!["main".to_string()];
@@ -354,6 +956,11 @@ impl C99Generator {
             Stmt::ReturnStmt(None) => {}
             Stmt::Declaration(Decl::VarDecl { value, .. }) => {
                 self.scan_expr_for_calls(value, calls);
+            }
+            Stmt::Declaration(Decl::DestructureDecl { assignments, .. }) => {
+                for (_, _, value) in assignments {
+                    self.scan_expr_for_calls(value, calls);
+                }
             }
             Stmt::Block(stmts) | Stmt::ThisBlock(stmts) | Stmt::Splice(stmts) => {
                 for s in stmts {
@@ -462,7 +1069,12 @@ impl C99Generator {
                                     }
                                 }
                             } else {
-                                // Namespace function call: ns::fn
+                                // Namespace function call: ns::fn — resolve by
+                                // property name (file modules mangle with their
+                                // full safe name, not the written namespace).
+                                if let Some(sig) = self.resolve_fn_sig(p, args.len()) {
+                                    calls.push(sig.c_name.clone());
+                                }
                                 let ns_prefix = format!("{}__", namespace);
                                 for f in &self.fns {
                                     if f.ns == ns_prefix && f.base_name == *p {
@@ -555,13 +1167,22 @@ impl C99Generator {
                 is_prototype,
                 generics,
                 is_inline,
+                visibility,
                 ..
             } => {
                 if *is_prototype || !generics.is_empty() {
                     return Ok(());
                 }
                 let c_name = self.resolve_fn_c_name(name, params, None)?;
-                self.emit_fn_definition(&c_name, return_type, params, body, None, *is_inline)?;
+                self.emit_fn_definition(
+                    &c_name,
+                    return_type,
+                    params,
+                    body,
+                    None,
+                    *is_inline,
+                    *visibility != Visibility::Public && name != "main",
+                )?;
                 Ok(())
             }
             Decl::NamespaceDecl { name, decls, .. } => {
@@ -678,6 +1299,7 @@ impl C99Generator {
                         body,
                         Some(target),
                         is_inline,
+                        false,
                     )?;
                 }
             }
@@ -688,6 +1310,7 @@ impl C99Generator {
     }
 
     /// Emits a full function definition.
+    #[allow(clippy::too_many_arguments)]
     fn emit_fn_definition(
         &mut self,
         c_name: &str,
@@ -696,9 +1319,18 @@ impl C99Generator {
         body: &[Stmt],
         impl_target: Option<&str>,
         is_inline: bool,
+        is_static: bool,
     ) -> Result<(), String> {
         // Skip functions that are not actually called (dead code elimination).
         if !self.needed_fns.contains(c_name) {
+            return Ok(());
+        }
+        // Inline bodies live in module headers; other bodies live in .c files.
+        if self.header_inline_only {
+            if !is_inline {
+                return Ok(());
+            }
+        } else if !self.current_module.is_empty() && is_inline {
             return Ok(());
         }
         let ret =
@@ -729,7 +1361,13 @@ impl C99Generator {
         } else {
             param_strs.join(", ")
         };
-        let linkage = if is_inline { "static inline " } else { "" };
+        let linkage = if is_inline {
+            "static inline "
+        } else if is_static {
+            "static "
+        } else {
+            ""
+        };
         self.emit_line(&format!("{}{} {}({}) {{", linkage, ret, c_name, param_str));
         self.indent_level_inc();
         // Register param types for println inference.
@@ -889,6 +1527,14 @@ fn expr_uses_this(expr: &Expr) -> bool {
         Expr::Call { callee, args, .. } => {
             expr_uses_this(callee) || args.iter().any(expr_uses_this)
         }
+        Expr::MacroCall { callee, args } => {
+            expr_uses_this(callee) || args.iter().any(expr_uses_this)
+        }
+        Expr::Instantiate { target, args } => {
+            expr_uses_this(target) || args.iter().any(expr_uses_this)
+        }
+        Expr::ObjectLiteral(stmts) => stmts.iter().any(stmt_uses_this),
+        Expr::Spread(inner) => expr_uses_this(inner),
         Expr::BinaryOp { left, right, .. } => expr_uses_this(left) || expr_uses_this(right),
         Expr::UnaryOp { operand, .. } => expr_uses_this(operand),
         Expr::Cast { expr, .. } => expr_uses_this(expr),

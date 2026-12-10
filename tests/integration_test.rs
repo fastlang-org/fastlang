@@ -680,6 +680,11 @@ fn run_all_c99_tests() {
         let base = filename.trim_end_matches(".fast").to_string();
         let c99_exe = std::env::temp_dir().join(format!("fastlang_c99_{}_c99.exe", base));
         let _ = fs::remove_file(&c99_exe);
+        if filename == "16_modular_headers_and_imports.fast" {
+            // Remove any stale runtime header from earlier runs: the modular
+            // C99 backend must not emit one.
+            let _ = fs::remove_file(std::env::temp_dir().join("lib/fast_runtime.h"));
+        }
 
         let c99 = Command::new(fast_bin)
             .arg(&path)
@@ -718,6 +723,28 @@ fn run_all_c99_tests() {
                 String::from_utf8_lossy(&c99.stderr)
             ));
             continue;
+        }
+
+        if filename == "16_modular_headers_and_imports.fast" {
+            let lib_dir = std::env::temp_dir().join("lib");
+            let runtime_absent = !lib_dir.join("fast_runtime.h").exists();
+            let main_c_path =
+                std::env::temp_dir().join("fastlang_c99_16_modular_headers_and_imports_c99.c");
+            let main_c_clean = fs::read_to_string(&main_c_path)
+                .map(|c| !c.contains("fast_runtime.h"))
+                .unwrap_or(false);
+            let probe_ok = lib_dir.join("tests_c99_helpers_probe_mod.h").exists()
+                && lib_dir.join("tests_c99_helpers_probe_mod.c").exists();
+            let unused_absent = !lib_dir.join("tests_c99_helpers_unused_mod.h").exists()
+                && !lib_dir.join("tests_c99_helpers_unused_mod.c").exists();
+            if !(runtime_absent && main_c_clean && probe_ok && unused_absent) {
+                failed += 1;
+                logs.push_str(&format!(
+                    "FAILED: {} modular emission check failed (runtime_absent={}, main_c_clean={}, probe_ok={}, unused_absent={})\n",
+                    filename, runtime_absent, main_c_clean, probe_ok, unused_absent
+                ));
+                continue;
+            }
         }
 
         let c99_stdout = Command::new(&c99_exe)

@@ -180,7 +180,7 @@ impl Parser {
                     type_node,
                     ..
                 } => {
-                    for (name, _) in assignments {
+                    for (name, _, _) in assignments {
                         meta.fields.insert(name.clone(), type_node.clone());
                     }
                 }
