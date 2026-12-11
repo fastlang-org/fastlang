@@ -1,4 +1,60 @@
-pub fn generate_runtime_header() -> String {
+use std::collections::BTreeSet;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CppRuntimeHelper {
+    FnPtr,
+    ArrayString,
+    StrBuf,
+    Copy,
+    Equality,
+    MatchEq,
+    Iterator,
+    Spread,
+    TypeDefault,
+    Primitive,
+}
+
+impl CppRuntimeHelper {
+    pub fn dependencies(self) -> &'static [Self] {
+        match self {
+            Self::ArrayString => &[Self::Primitive],
+            Self::StrBuf | Self::Equality | Self::Iterator | Self::Spread => &[Self::ArrayString],
+            Self::Copy | Self::FnPtr | Self::MatchEq | Self::TypeDefault | Self::Primitive => &[],
+        }
+    }
+}
+
+pub fn detect_runtime_helpers(code: &str) -> BTreeSet<CppRuntimeHelper> {
+    let mut used = BTreeSet::new();
+    let patterns = [
+        ("fastlang_fn_ptr", CppRuntimeHelper::FnPtr),
+        ("fastlang_array_", CppRuntimeHelper::ArrayString),
+        ("fastlang_empty_array_t", CppRuntimeHelper::ArrayString),
+        ("fast_std::array", CppRuntimeHelper::ArrayString),
+        ("fast_std::str", CppRuntimeHelper::ArrayString),
+        ("fastlang_string_create", CppRuntimeHelper::ArrayString),
+        ("fastlang_as_str", CppRuntimeHelper::ArrayString),
+        ("fastlang_as_ustr", CppRuntimeHelper::ArrayString),
+        ("fastlang_strbuf", CppRuntimeHelper::StrBuf),
+        ("fastlang_copy", CppRuntimeHelper::Copy),
+        ("fastlang_eq(", CppRuntimeHelper::Equality),
+        ("fastlang_ne(", CppRuntimeHelper::Equality),
+        ("fastlang_match_eq", CppRuntimeHelper::MatchEq),
+        ("fastlang_get_iter", CppRuntimeHelper::Iterator),
+        ("fastlang_spread_acc", CppRuntimeHelper::Spread),
+        ("fastlang_type_default", CppRuntimeHelper::TypeDefault),
+        ("fastlang_unit_t", CppRuntimeHelper::Primitive),
+        ("fastlang_undefined_t", CppRuntimeHelper::Primitive),
+    ];
+    for (needle, helper) in patterns {
+        if code.contains(needle) {
+            used.insert(helper);
+        }
+    }
+    used
+}
+
+fn full_runtime_header() -> String {
     r#"#pragma once
 #include <cstdint>
 #include <cstdio>
@@ -682,4 +738,115 @@ inline T fastlang_type_default() {
     return fastlang_type_default_helper<T>::get();
 }
 "#.to_string()
+}
+
+fn remove_section(output: &mut String, start: &str, end: &str) {
+    if let Some(start_index) = output.find(start)
+        && let Some(end_relative) = output[start_index..].find(end)
+    {
+        let end_index = start_index + end_relative;
+        output.replace_range(start_index..end_index, "");
+    }
+}
+
+pub fn generate_runtime_header(used: &BTreeSet<CppRuntimeHelper>) -> String {
+    if used.is_empty() {
+        return String::new();
+    }
+    let mut expanded = used.clone();
+    let mut pending: Vec<_> = used.iter().copied().collect();
+    while let Some(helper) = pending.pop() {
+        for dependency in helper.dependencies() {
+            if expanded.insert(*dependency) {
+                pending.push(*dependency);
+            }
+        }
+    }
+
+    let mut output = full_runtime_header();
+    if !expanded.contains(&CppRuntimeHelper::FnPtr) {
+        remove_section(
+            &mut output,
+            "template <typename Ret, typename... Args>\nstruct fastlang_fn_ptr {",
+            "using type = const char*;",
+        );
+    }
+    if !expanded.contains(&CppRuntimeHelper::StrBuf) {
+        remove_section(
+            &mut output,
+            "struct fastlang_strbuf {",
+            "template <typename T>\ninline void fastlang_array_free",
+        );
+    }
+    if !expanded.contains(&CppRuntimeHelper::Primitive) {
+        remove_section(
+            &mut output,
+            "struct fastlang_unit_t {",
+            "template <typename T, typename = void>\nstruct has_copy",
+        );
+    }
+    if !expanded.contains(&CppRuntimeHelper::Copy) {
+        remove_section(
+            &mut output,
+            "template <typename T, typename = void>\nstruct has_copy",
+            "namespace fast_std {\ntemplate <typename T>\nbool fastlang_array_partial_equal",
+        );
+    }
+    if !expanded.contains(&CppRuntimeHelper::Equality) {
+        remove_section(
+            &mut output,
+            "template <typename A, typename B>\ninline bool fastlang_eq",
+            "#ifndef FASTLANG_HAS_DISPLAY_DEFINED",
+        );
+    }
+    if !expanded.contains(&CppRuntimeHelper::ArrayString) {
+        remove_section(
+            &mut output,
+            "#ifndef FASTLANG_ALLOC_DEFINED",
+            "using type = const char*;",
+        );
+        remove_section(
+            &mut output,
+            "template <typename T>\ninline T* fastlang_array_alloc",
+            "\nstruct fastlang_unit_t",
+        );
+        remove_section(
+            &mut output,
+            "namespace fast_std {\ntemplate <typename T>\nbool fastlang_array_partial_equal",
+            "template <typename T, typename = void>\nstruct has_tag_member",
+        );
+    }
+    if !expanded.contains(&CppRuntimeHelper::MatchEq) {
+        remove_section(
+            &mut output,
+            "template <typename T, typename = void>\nstruct has_tag_member",
+            "namespace fast_std {\n    template <typename T> struct iterator;",
+        );
+    }
+    if !expanded.contains(&CppRuntimeHelper::Iterator) {
+        remove_section(
+            &mut output,
+            "namespace fast_std {\n    template <typename T> struct iterator;",
+            "template <typename T = void>\nstruct fastlang_spread_acc",
+        );
+    }
+    if !expanded.contains(&CppRuntimeHelper::Spread) {
+        remove_section(
+            &mut output,
+            "template <typename T = void>\nstruct fastlang_spread_acc",
+            "template<typename T, typename = void>\nstruct fastlang_type_default_helper",
+        );
+    }
+    if !expanded.contains(&CppRuntimeHelper::TypeDefault)
+        && let Some(start) = output
+            .find("template<typename T, typename = void>\nstruct fastlang_type_default_helper")
+    {
+        output.truncate(start);
+    }
+    output = output.replace(
+        "#pragma once\n",
+        "#ifndef FASTLANG_RUNTIME_HPP\n#define FASTLANG_RUNTIME_HPP\n",
+    );
+    output.push_str("\n#endif // FASTLANG_RUNTIME_HPP\n");
+    output
 }

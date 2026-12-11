@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::rc::Rc;
 
-use crate::backend::cpp::runtime::generate_runtime_header;
+use crate::backend::cpp::runtime::{CppRuntimeHelper, generate_runtime_header};
 use crate::backend::cranelift::aot::CraneliftAotBackend;
 use crate::backend::*;
 use crate::frontend::parser::ast::*;
@@ -1583,18 +1583,8 @@ fn main() {
         }
     }
 
-    // Write build/clib/fast_runtime.h only for C++ backend
-    if backend == "cpp" {
-        let runtime_header = generate_runtime_header();
-        let runtime_path = clib_dir.join("fast_runtime.h");
-        let should_write = match std::fs::read_to_string(&runtime_path) {
-            Ok(content) => content != runtime_header,
-            Err(_) => true,
-        };
-        if should_write {
-            let _ = std::fs::write(&runtime_path, &runtime_header);
-        }
-    }
+    // Runtime headers are emitted after code generation discovers actual helper use.
+    let _ = std::fs::remove_file(clib_dir.join("fast_runtime.h"));
 
     // Collect only C sources/objects required by C imports in the loaded program.
     let mut clib_c_files = Vec::new();
@@ -1846,6 +1836,13 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        if !c99_output
+            .lib_files
+            .iter()
+            .any(|(name, _)| name == "runtime.h")
+        {
+            let _ = fs::remove_file(lib_dir.join("runtime.h"));
+        }
         let c_path = format!("{}.c", out_path_base);
         if let Err(e) = fs::write(&c_path, &c99_output.main_c) {
             eprintln!("Failed to write {}: {}", c_path, e);
@@ -1946,6 +1943,9 @@ fn main() {
     ];
     let mut base_std_headers = Vec::new();
     let mut other_module_headers = Vec::new();
+    let mut runtime_helpers = std::collections::BTreeSet::<CppRuntimeHelper>::new();
+    let mut module_runtime_helpers =
+        HashMap::<String, std::collections::BTreeSet<CppRuntimeHelper>>::new();
 
     for module in &program.modules {
         let raw_ns = module
@@ -1991,6 +1991,16 @@ fn main() {
         codegen.simple_enum_types = accumulated_simple_enum_types.clone();
         codegen.enum_variant_defs = accumulated_enum_variant_defs.clone();
         let module_cpp = codegen.generate(&filtered_ast, false, false);
+        if codegen
+            .c_includes
+            .iter()
+            .any(|include| include.contains("clib/fmt.h"))
+        {
+            codegen
+                .runtime_helpers
+                .insert(CppRuntimeHelper::ArrayString);
+        }
+        module_runtime_helpers.insert(module.name.clone(), codegen.runtime_helpers.clone());
 
         accumulated_struct_field_types.extend(codegen.struct_field_types.clone());
         accumulated_namespaces.extend(codegen.namespaces.clone());
@@ -2017,8 +2027,10 @@ fn main() {
 
         let safe_name = module.name.replace('/', "_") + ".hpp";
         let mut header_content = String::new();
-        header_content.push_str("#pragma once\n");
-        header_content.push_str("#include <clib/fast_runtime.h>\n");
+        header_content.push_str("#pragma once\n#include <cstddef>\n#include <cstdint>\n#include <cstdio>\n#include <cstdlib>\n#include <cstring>\n#include <new>\n#include <utility>\n#include <initializer_list>\n#include <type_traits>\n");
+        if !codegen.runtime_helpers.is_empty() {
+            header_content.push_str("#include <lib/runtime.hpp>\n");
+        }
         for inc in &codegen.c_includes {
             header_content.push_str(&format!("{}\n", inc));
         }
@@ -2030,7 +2042,12 @@ fn main() {
             header_content.push_str(&format!("#include <lib/{}>\n", dep_safe));
         }
         header_content.push_str(&format!("namespace {} {{\n", cpp_namespace));
-        header_content.push_str("using ::fastlang_as_str;\n");
+        if codegen
+            .runtime_helpers
+            .contains(&CppRuntimeHelper::ArrayString)
+        {
+            header_content.push_str("using ::fastlang_as_str;\n");
+        }
         if !base_std_names.contains(&module.name.as_str()) {
             header_content.push_str("using namespace fast_std;\n");
         }
@@ -2066,7 +2083,6 @@ fn main() {
     // Generate build/lib/fast_std.hpp (core prelude: std/types, std/error, std)
     let mut fast_std_content = String::new();
     fast_std_content.push_str("#pragma once\n");
-    fast_std_content.push_str("#include <clib/fast_runtime.h>\n");
     let core_prelude = ["std_types.hpp", "std_error.hpp", "std.hpp"];
     for h in &core_prelude {
         if lib_dir.join(h).exists() || base_std_headers.contains(&h.to_string()) {
@@ -2108,21 +2124,57 @@ fn main() {
         )
     };
     let main_cpp = main_codegen.generate(&pruned_main_ast, false, !is_module_project);
+    if main_codegen
+        .c_includes
+        .iter()
+        .any(|include| include.contains("clib/fmt.h"))
+    {
+        main_codegen
+            .runtime_helpers
+            .insert(CppRuntimeHelper::ArrayString);
+    }
+    runtime_helpers.extend(main_codegen.runtime_helpers.iter().copied());
+    let needs_loaded_modules = !program.main_deps.is_empty()
+        || main_cpp.contains("std_fmt")
+        || main_cpp.contains("fast_print");
+    if needs_loaded_modules {
+        for helpers in module_runtime_helpers.values() {
+            runtime_helpers.extend(helpers.iter().copied());
+        }
+    }
+    let needs_std_modules = program
+        .main_deps
+        .iter()
+        .any(|dep| dep.module == "std" || dep.module.starts_with("std/"))
+        || main_cpp.contains("std_fmt")
+        || main_cpp.contains("fast_print");
+    let runtime_path = lib_dir.join("runtime.hpp");
+    let runtime_header = generate_runtime_header(&runtime_helpers);
+    if runtime_header.is_empty() {
+        let _ = fs::remove_file(&runtime_path);
+    } else if fs::read_to_string(&runtime_path).ok().as_deref() != Some(&runtime_header) {
+        let _ = fs::write(&runtime_path, &runtime_header);
+    }
 
     let mut final_cpp = String::new();
-    final_cpp.push_str("#include <clib/fast_runtime.h>\n");
+    final_cpp.push_str("#include <cstddef>\n#include <cstdint>\n#include <cstdio>\n#include <cstdlib>\n#include <cstring>\n#include <exception>\n#include <new>\n#include <utility>\n#include <initializer_list>\n#include <type_traits>\n");
+    if !runtime_helpers.is_empty() {
+        final_cpp.push_str("#include <lib/runtime.hpp>\n");
+    }
 
-    if envs.contains_key("std") || envs.contains_key("std/types") || !base_std_headers.is_empty() {
+    if needs_std_modules {
         final_cpp.push_str("#include <lib/fast_std.hpp>\n");
     }
 
-    // Include all other loaded modules directly in final_cpp
-    for module in &program.modules {
-        let safe_name = module.name.replace('/', "_") + ".hpp";
-        if module.name != "std" && module.name != "std/types" && module.name != "std/error" {
-            let inc_line = format!("#include <lib/{}>\n", safe_name);
-            if !final_cpp.contains(&inc_line) {
-                final_cpp.push_str(&inc_line);
+    // Include loaded modules only when the entry point depends on imported symbols.
+    if needs_loaded_modules {
+        for module in &program.modules {
+            let safe_name = module.name.replace('/', "_") + ".hpp";
+            if module.name != "std" && module.name != "std/types" && module.name != "std/error" {
+                let inc_line = format!("#include <lib/{}>\n", safe_name);
+                if !final_cpp.contains(&inc_line) {
+                    final_cpp.push_str(&inc_line);
+                }
             }
         }
     }
@@ -2139,8 +2191,12 @@ fn main() {
         final_cpp.push_str(&format!("{}\n", inc));
     }
 
-    if envs.contains_key("std") || !base_std_headers.is_empty() {
-        final_cpp.push_str("\nusing namespace fast_std;\nusing ::fastlang_as_str;\n\n");
+    if needs_std_modules {
+        final_cpp.push_str("\nusing namespace fast_std;\n");
+        if runtime_helpers.contains(&CppRuntimeHelper::ArrayString) {
+            final_cpp.push_str("using ::fastlang_as_str;\n");
+        }
+        final_cpp.push('\n');
     }
 
     final_cpp.push_str(&main_cpp);

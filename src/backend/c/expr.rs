@@ -59,9 +59,18 @@ impl C99Generator {
                 operator,
                 right,
             } => {
-                if matches!(operator.as_str(), "==" | "!=")
-                    && (matches!(&**left, Expr::Label(_)) || matches!(&**right, Expr::Label(_)))
-                {
+                let string_equality = matches!(operator.as_str(), "==" | "!=")
+                    && (matches!(&**left, Expr::Label(_))
+                        || matches!(&**right, Expr::Label(_))
+                        || self
+                            .expr_type(left)
+                            .is_some_and(|ty| matches!(ty, BaseType::Str))
+                        || self
+                            .expr_type(right)
+                            .is_some_and(|ty| matches!(ty, BaseType::Str)));
+                if string_equality {
+                    self.runtime_helpers
+                        .insert(crate::backend::c::runtime::C99RuntimeHelper::StrEq);
                     let left_code = self.visit_expr(left)?;
                     let right_code = self.visit_expr(right)?;
                     let comparison = if operator == "==" { "!= 0" } else { "== 0" };

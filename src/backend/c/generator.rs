@@ -1,6 +1,6 @@
 //! C99 backend: clean-room MVP code generator adapted from the C++ backend layout.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::backend::c::decl::is_primitive_type_name;
 use crate::backend::c::types;
@@ -115,6 +115,7 @@ pub struct C99Generator {
     pub fn_label_states: Option<HashMap<String, usize>>,
     pub fn_label_next: Option<usize>,
     pub fn_label_leave_body: Option<Vec<Stmt>>,
+    pub runtime_helpers: BTreeSet<crate::backend::c::runtime::C99RuntimeHelper>,
 }
 
 fn collect_body_type_names(stmts: &[Stmt], out: &mut std::collections::HashSet<String>) {
@@ -412,6 +413,7 @@ impl C99Generator {
             fn_label_states: None,
             fn_label_next: None,
             fn_label_leave_body: None,
+            runtime_helpers: BTreeSet::new(),
         }
     }
 
@@ -515,8 +517,8 @@ impl C99Generator {
             self.output
                 .push_str(&crate::backend::c::runtime::c99_source_includes(uses_exc));
             if uses_exc {
-                self.output
-                    .push_str(crate::backend::c::runtime::c99_exception_runtime());
+                self.runtime_helpers
+                    .insert(crate::backend::c::runtime::C99RuntimeHelper::Exception);
             }
             self.emit_static_prototypes_for(&safe);
             self.current_module = safe.clone();
@@ -541,8 +543,8 @@ impl C99Generator {
                 main_uses_exc,
             ));
         if main_uses_exc {
-            self.output
-                .push_str(crate::backend::c::runtime::c99_exception_runtime());
+            self.runtime_helpers
+                .insert(crate::backend::c::runtime::C99RuntimeHelper::Exception);
         }
         for dep in &used_modules {
             self.emit_line(&format!("#include \"{}.h\"", dep));
@@ -553,7 +555,18 @@ impl C99Generator {
         self.emit_structs_for("", &needed_structs);
         self.emit_fn_prototypes_for("", false);
         self.emit_bodies_for(main_ast)?;
-        let main_c = std::mem::take(&mut self.output);
+        let mut main_c = std::mem::take(&mut self.output);
+        let runtime_header = crate::backend::c::runtime::emit_runtime_header(&self.runtime_helpers);
+        if !runtime_header.is_empty() {
+            for (_, source) in lib_files
+                .iter_mut()
+                .filter(|(name, _)| name.ends_with(".c"))
+            {
+                source.insert_str(0, "#include \"lib/runtime.h\"\n");
+            }
+            main_c.insert_str(0, "#include \"lib/runtime.h\"\n");
+            lib_files.push(("runtime.h".to_string(), runtime_header));
+        }
         Ok(C99Output { main_c, lib_files })
     }
 

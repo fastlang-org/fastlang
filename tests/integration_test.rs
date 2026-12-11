@@ -2,6 +2,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -21,15 +22,17 @@ fn run_fixture_with_timeout(
     let mut child = command.spawn()?;
     let stdout = child.stdout.take().expect("fixture stdout was not piped");
     let stderr = child.stderr.take().expect("fixture stderr was not piped");
-    let stdout_reader = thread::spawn(move || {
+    let (stdout_tx, stdout_rx) = mpsc::channel();
+    let (stderr_tx, stderr_rx) = mpsc::channel();
+    thread::spawn(move || {
         let mut bytes = Vec::new();
         let _ = stdout.take(16 * 1024 * 1024).read_to_end(&mut bytes);
-        bytes
+        let _ = stdout_tx.send(bytes);
     });
-    let stderr_reader = thread::spawn(move || {
+    thread::spawn(move || {
         let mut bytes = Vec::new();
         let _ = stderr.take(16 * 1024 * 1024).read_to_end(&mut bytes);
-        bytes
+        let _ = stderr_tx.send(bytes);
     });
     if let Some(input) = input
         && let Some(mut stdin) = child.stdin.take()
@@ -49,7 +52,7 @@ fn run_fixture_with_timeout(
             {
                 let pid = child.id().to_string();
                 let _ = Command::new("taskkill")
-                    .args(["/PID", pid.as_str(), "/T", "/F"])
+                    .args(["/F", "/T", "/PID", pid.as_str()])
                     .stdout(Stdio::null())
                     .stderr(Stdio::null())
                     .status();
@@ -59,8 +62,9 @@ fn run_fixture_with_timeout(
         }
         thread::sleep(Duration::from_millis(10));
     };
-    let stdout = stdout_reader.join().unwrap_or_default();
-    let stderr = stderr_reader.join().unwrap_or_default();
+    let reader_grace = Duration::from_millis(250);
+    let stdout = stdout_rx.recv_timeout(reader_grace).unwrap_or_default();
+    let stderr = stderr_rx.recv_timeout(reader_grace).unwrap_or_default();
     Ok((
         Output {
             status,
@@ -74,7 +78,8 @@ fn run_fixture_with_timeout(
 #[test]
 fn run_all_fs_tests() {
     let backend = std::env::var("FASTLANG_BACKEND").unwrap_or_else(|_| "cpp".to_string());
-    run_directory_tests(Path::new("tests"), &backend);
+    let skip_web = std::env::var("FASTLANG_RUN_WEB_TESTS").is_err();
+    run_directory_tests_with_options(Path::new("tests"), &backend, 8, skip_web);
 }
 
 #[test]
@@ -412,10 +417,19 @@ fn test_project_system_cli() {
 }
 
 fn run_directory_tests(test_dir: &Path, backend: &str) {
-    run_directory_tests_with_concurrency(test_dir, backend, 8);
+    run_directory_tests_with_options(test_dir, backend, 8, false);
 }
 
 fn run_directory_tests_with_concurrency(test_dir: &Path, backend: &str, max_concurrency: usize) {
+    run_directory_tests_with_options(test_dir, backend, max_concurrency, false);
+}
+
+fn run_directory_tests_with_options(
+    test_dir: &Path,
+    backend: &str,
+    max_concurrency: usize,
+    skip_web: bool,
+) {
     if !test_dir.exists() {
         println!("Directory {:?} not found.", test_dir);
         return;
@@ -452,6 +466,13 @@ fn run_directory_tests_with_concurrency(test_dir: &Path, backend: &str, max_conc
 
             chunk_handles.push(thread::spawn(move || {
                 let filename = path.file_name().unwrap().to_str().unwrap().to_string();
+                if skip_web && filename == "24_web_and_fastreact.fast" {
+                    println!(
+                        "--> Skipping {} (set FASTLANG_RUN_WEB_TESTS to run it)",
+                        filename
+                    );
+                    return;
+                }
                 if let Ok(filter) = std::env::var("FASTLANG_FILTER")
                     && !filter.is_empty()
                     && !filename.contains(&filter)

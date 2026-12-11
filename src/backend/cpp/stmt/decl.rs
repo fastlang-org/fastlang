@@ -784,14 +784,14 @@ impl CodeGenerator {
                             self.emit("return 0;");
                         }
                         self.indent_level -= 1;
-                        self.emit("} catch (const fast_std::Error& __e) {");
-                        self.indent_level += 1;
-                        self.emit("std::fprintf(stderr, \"\\n[FastLang Runtime Panic] Uncaught Error: %s\\n\", fastlang_as_str(__e));");
-                        self.emit("return 1;");
-                        self.indent_level -= 1;
                         self.emit("} catch (const std::exception& __e) {");
                         self.indent_level += 1;
                         self.emit("std::fprintf(stderr, \"\\n[FastLang Runtime Panic] Fatal Exception: %s\\n\", __e.what());");
+                        self.emit("return 1;");
+                        self.indent_level -= 1;
+                        self.emit("} catch (...) {");
+                        self.indent_level += 1;
+                        self.emit("std::fprintf(stderr, \"\\n[FastLang Runtime Panic] Uncaught Error\\n\");");
                         self.emit("return 1;");
                         self.indent_level -= 1;
                         self.emit("}");

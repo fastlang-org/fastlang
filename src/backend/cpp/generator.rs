@@ -4,7 +4,7 @@ use crate::backend::cpp::stmt::{
 };
 use crate::frontend::parser::ast::*;
 use crate::middle_end::semantic::analyzer::detect_execution_mode;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::mem::{replace, take};
 pub struct CodeGenerator {
     pub(crate) output: String,
@@ -56,6 +56,7 @@ pub struct CodeGenerator {
     pub(crate) fn_label_next: Option<usize>,
     pub(crate) fn_label_return_type: Option<String>,
     pub(crate) fn_label_leave_body: Option<Vec<Stmt>>,
+    pub(crate) runtime_helpers: BTreeSet<crate::backend::cpp::runtime::CppRuntimeHelper>,
 }
 
 impl Default for CodeGenerator {
@@ -116,6 +117,7 @@ impl CodeGenerator {
             fn_label_next: None,
             fn_label_return_type: None,
             fn_label_leave_body: None,
+            runtime_helpers: BTreeSet::new(),
         }
     }
 
@@ -370,7 +372,8 @@ impl CodeGenerator {
     }
 
     pub(crate) fn emit_headers(&mut self) {
-        self.output.push_str("#include <clib/fast_runtime.h>\n\n");
+        self.output
+            .push_str("#include <cstddef>\n#include <cstdint>\n\n");
     }
 
     pub(crate) fn is_known_namespace(&self, ns: &str) -> bool {
@@ -1903,14 +1906,16 @@ impl CodeGenerator {
                 }
                 self.emit("return 0;");
                 self.indent_level -= 1;
-                self.emit("} catch (const fast_std::Error& __e) {");
-                self.indent_level += 1;
-                self.emit("std::fprintf(stderr, \"\\n[FastLang Runtime Panic] Uncaught Error: %s\\n\", fastlang_as_str(__e));");
-                self.emit("return 1;");
-                self.indent_level -= 1;
                 self.emit("} catch (const std::exception& __e) {");
                 self.indent_level += 1;
                 self.emit("std::fprintf(stderr, \"\\n[FastLang Runtime Panic] Fatal Exception: %s\\n\", __e.what());");
+                self.emit("return 1;");
+                self.indent_level -= 1;
+                self.emit("} catch (...) {");
+                self.indent_level += 1;
+                self.emit(
+                    "std::fprintf(stderr, \"\\n[FastLang Runtime Panic] Uncaught Error\\n\");",
+                );
                 self.emit("return 1;");
                 self.indent_level -= 1;
                 self.emit("}");
@@ -1919,6 +1924,11 @@ impl CodeGenerator {
             }
         }
 
-        self.output.clone()
+        let generated = self.output.clone();
+        self.runtime_helpers
+            .extend(crate::backend::cpp::runtime::detect_runtime_helpers(
+                &generated,
+            ));
+        generated
     }
 }

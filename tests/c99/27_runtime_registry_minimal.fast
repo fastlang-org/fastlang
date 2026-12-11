@@ -1,0 +1,4 @@
+// A minimal C99 translation unit should not need a runtime helper header.
+fn main() -> int32 {
+    return 0;
+}

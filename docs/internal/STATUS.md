@@ -2,7 +2,7 @@
 
 ## Last Verified
 
-- Unit A2: FS `114/114`, C99 suite passed, Examples `7/7` (`40.15s`, serialized), Clippy `290`. C99 fixture-level counts were not printed by the runner.
+- Unit R1: FS `114 passed / 0 failed` (web fixture skipped by default), C99 `28/28`, Examples `7/7` (`36.91s`), Clippy `289`.
 
 ## Done
 
@@ -23,6 +23,7 @@
 - `Unit M2`: removed the `machine` keyword/declaration and its parser, semantic, interpreter, and backend support; migrated Suite 09 to function-local labels; C99 label comparisons use `Expr::Label` and the pure-C99 `__fl_str_eq` helper.
 - `Unit A1`: unified built-in attribute validation/lowering before semantic analysis and codegen; normalized inline/instance/deprecated/must-use/extend/override/sealed/abstract metadata; flattened `#[extend(Base)]` fields base-first and inherited impl methods; rejected cycles, non-struct bases, field collisions, missing overrides, sealed overrides, and unimplemented inherited abstract methods; rewrote `Base::method(this)` super calls to flattened base helpers.
 - `Unit A2`: completed `init`-by-convention construction (`Type(...)` and `new Type(...)`, including overloads) across interpreter, C++, and C99; kept free `init` ordinary; migrated standard-library errors and examples to `struct`/`#[extend]`; added 20-second compiler and 30-second executable fixture guards with Windows process-tree termination. Serialized examples-only test compilation to avoid parallel C++ compiler resource contention.
+- `Unit R1`: added dependency-aware C99 and C++ runtime helper registries; emit `build/lib/runtime.h` / `runtime.hpp` only when required and include them from generated translation units; registered C++ interpolation/spread and `fmt.h` runtime needs; verified C99 `std::fmt` + `std::error` multi-TU linking; bounded test-output reader waits, terminated Windows compiler process trees, and made the web fixture opt-in via `FASTLANG_RUN_WEB_TESTS`.
 
 ## Decided, Not Started
 

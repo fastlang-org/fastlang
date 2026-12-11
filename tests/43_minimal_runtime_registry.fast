@@ -1,0 +1,4 @@
+// A minimal C++ translation unit needs no generated runtime helper header.
+fn main() -> int32 {
+    return 0;
+}

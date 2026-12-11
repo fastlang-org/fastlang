@@ -1,0 +1,8 @@
+// String equality uses the pure-C99 runtime helper registry.
+fn main() -> int32 {
+    bool equal = "runtime" == "runtime";
+    if (equal) {
+        return 0;
+    }
+    return 1;
+}

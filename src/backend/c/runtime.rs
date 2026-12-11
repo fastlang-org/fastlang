@@ -1,86 +1,136 @@
-//! C99 standard includes and the per-translation-unit exception runtime.
-//!
-//! There is no shared `fast_runtime.h`: generated headers carry only the
-//! standard includes their declarations need, generated sources add the
-//! remaining standard includes, and the setjmp/longjmp exception block is
-//! emitted only into translation units that actually use try/catch/throw.
+//! C99 demand-driven runtime helper registry.
 
-/// Standard includes every generated header needs (fixed-width ints, bool,
-/// size_t/NULL for declarations).
-pub fn c99_header_includes() -> &'static str {
-    "#include <stdint.h>\n#include <stdbool.h>\n#include <stddef.h>\n"
+use std::collections::BTreeSet;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum C99RuntimeHelper {
+    StrEq,
+    Exception,
 }
 
-/// Standard includes for a generated source file. `<setjmp.h>` is included
-/// only when the translation unit uses try/catch/throw.
-pub fn c99_source_includes(uses_exceptions: bool) -> String {
-    let mut out = String::from("#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n");
-    out.push_str(c99_label_runtime());
-    if uses_exceptions {
-        out.push_str("#include <setjmp.h>\n");
-    }
-    out
-}
-
-/// Pure C99 string comparison used by label-name equality without relying on
-/// `strcmp` or `<string.h>` for this operation.
-pub fn c99_label_runtime() -> &'static str {
-    r#"static inline int __fl_str_eq(const char *a, const char *b) {
+impl C99RuntimeHelper {
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::StrEq => {
+                r#"static inline int __fl_str_eq(const char *a, const char *b) {
     if (a == b) return 1;
     if (a == NULL || b == NULL) return 0;
     while (*a && *b) { if (*a++ != *b++) return 0; }
     return *a == *b;
 }
 "#
-}
-
-/// Exception runtime block emitted directly into a translation unit that
-/// uses try/catch/throw. Requires the includes from
-/// [`c99_source_includes`] with `uses_exceptions == true`.
-pub fn c99_exception_runtime() -> &'static str {
-    r#"/* Exception runtime (setjmp/longjmp based try/catch/throw) */
-
+            }
+            Self::Exception => {
+                r#"/* Exception runtime (setjmp/longjmp based try/catch/throw) */
 #define FAST_EXC_MAX_DEPTH 32
-
-#if defined(__GNUC__) || defined(__clang__)
-#define FAST_UNUSED __attribute__((unused))
-#else
-#define FAST_UNUSED
-#endif
-
-static FAST_UNUSED jmp_buf __fast_exc_bufs[FAST_EXC_MAX_DEPTH];
-static FAST_UNUSED int __fast_exc_depth = 0;
-static FAST_UNUSED void* __fast_exc_vals[FAST_EXC_MAX_DEPTH];
-static FAST_UNUSED const char* __fast_exc_types[FAST_EXC_MAX_DEPTH];
-
+static jmp_buf __fast_exc_bufs[FAST_EXC_MAX_DEPTH];
+static int __fast_exc_depth = 0;
+static void* __fast_exc_vals[FAST_EXC_MAX_DEPTH];
+static const char* __fast_exc_types[FAST_EXC_MAX_DEPTH];
 typedef struct {
     const char* labelname;
     int32_t limit;
     int32_t count;
 } __fast_label_limit_error;
-static FAST_UNUSED __fast_label_limit_error __fast_label_limit_errors[FAST_EXC_MAX_DEPTH];
-
+static __fast_label_limit_error __fast_label_limit_errors[FAST_EXC_MAX_DEPTH];
+static inline void __fast_runtime_keep_exception_state(void) {
+    (void)__fast_exc_bufs;
+    (void)__fast_exc_depth;
+    (void)__fast_exc_vals;
+    (void)__fast_exc_types;
+    (void)__fast_label_limit_errors;
+}
 static inline int __fast_exc_push(void) {
-    if (__fast_exc_depth >= FAST_EXC_MAX_DEPTH) {
-        return -1;
-    }
+    if (__fast_exc_depth >= FAST_EXC_MAX_DEPTH) return -1;
     return __fast_exc_depth++;
 }
-
 static inline void __fast_exc_pop(void) {
-    if (__fast_exc_depth > 0) {
-        __fast_exc_depth--;
-    }
+    if (__fast_exc_depth > 0) __fast_exc_depth--;
 }
-
-/* Uncaught exception handler: prints error and exits with code 1.
- * Matches C++ backend behavior: "[FastLang Runtime Panic] Uncaught Error: ..." */
 static inline void __fast_exc_uncaught(const char* type_name, void* val) {
     (void)type_name;
     (void)val;
     fprintf(stderr, "\n[FastLang Runtime Panic] Uncaught Error\n");
     exit(1);
 }
-
 "#
+            }
+        }
+    }
+
+    pub fn dependencies(self) -> &'static [Self] {
+        match self {
+            Self::StrEq | Self::Exception => &[],
+        }
+    }
+
+    fn includes(self) -> &'static [&'static str] {
+        match self {
+            Self::StrEq => &["<stddef.h>"],
+            Self::Exception => &["<stdint.h>", "<stdio.h>", "<stdlib.h>", "<setjmp.h>"],
+        }
+    }
+}
+
+/// Includes needed by declarations in generated module headers.
+pub fn c99_header_includes() -> &'static str {
+    "#include <stdint.h>\n#include <stdbool.h>\n#include <stddef.h>\n"
+}
+
+/// Standard includes needed by generated source bodies. Runtime helpers are
+/// emitted separately in `runtime.h` when referenced.
+pub fn c99_source_includes(_uses_exceptions: bool) -> String {
+    "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n".to_string()
+}
+
+/// Legacy API retained while generator call sites are migrated.
+pub fn c99_label_runtime() -> &'static str {
+    C99RuntimeHelper::StrEq.code()
+}
+
+/// Legacy API retained while generator call sites are migrated.
+pub fn c99_exception_runtime() -> &'static str {
+    C99RuntimeHelper::Exception.code()
+}
+
+/// Emit only registered helpers and their transitive dependencies.
+pub fn emit_runtime_header(used: &BTreeSet<C99RuntimeHelper>) -> String {
+    if used.is_empty() {
+        return String::new();
+    }
+
+    fn visit(
+        helper: C99RuntimeHelper,
+        visited: &mut BTreeSet<C99RuntimeHelper>,
+        includes: &mut BTreeSet<&'static str>,
+        body: &mut String,
+    ) {
+        if !visited.insert(helper) {
+            return;
+        }
+        for dependency in helper.dependencies() {
+            visit(*dependency, visited, includes, body);
+        }
+        includes.extend(helper.includes());
+        body.push_str(helper.code());
+        body.push('\n');
+    }
+
+    let mut visited = BTreeSet::new();
+    let mut includes = BTreeSet::new();
+    let mut body = String::new();
+    for helper in used {
+        visit(*helper, &mut visited, &mut includes, &mut body);
+    }
+
+    let mut output = String::from("#ifndef FASTLANG_RUNTIME_H\n#define FASTLANG_RUNTIME_H\n\n");
+    for include in includes {
+        output.push_str("#include ");
+        output.push_str(include);
+        output.push('\n');
+    }
+    output.push('\n');
+    output.push_str(&body);
+    output.push_str("\n#endif\n");
+    output
 }

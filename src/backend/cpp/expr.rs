@@ -62,6 +62,8 @@ impl CodeGenerator {
                 }
                 let has_spread = elements.iter().any(|e| matches!(e, Expr::Spread(_)));
                 if has_spread {
+                    self.runtime_helpers
+                        .insert(crate::backend::cpp::runtime::CppRuntimeHelper::Spread);
                     let first = elements
                         .iter()
                         .find(|e| !matches!(e, Expr::Spread(_)))
@@ -1270,6 +1272,8 @@ impl CodeGenerator {
                 )
             }
             Expr::ForeignBlock { kind, chunks } => {
+                self.runtime_helpers
+                    .insert(crate::backend::cpp::runtime::CppRuntimeHelper::StrBuf);
                 let old_out = take(&mut self.output);
                 let old_indent = self.indent_level;
                 self.indent_level += 1;

@@ -1,0 +1,10 @@
+// Reachable std::fmt declarations are emitted and linked as module translation units.
+import std::fmt::*;
+import std::error::*;
+
+fn main() -> int32 {
+    Error err;
+    err.code = 7;
+    println("linked std error code: ", err.code); // EXPECT: linked std error code: 7
+    return 0;
+}
