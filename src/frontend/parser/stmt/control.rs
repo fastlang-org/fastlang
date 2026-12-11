@@ -214,7 +214,7 @@ impl Parser {
 
         self.consume(TokenKind::SemiColon, "Expected ';' after goto statement")?;
 
-        Ok(Stmt::GotoStmt(Expr::Identifier(target)))
+        Ok(Stmt::GotoStmt(Expr::Label(target)))
     }
     //todo : remove this
 

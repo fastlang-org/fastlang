@@ -3742,3 +3742,120 @@ enum Result<T,E = char[]> {
 fn add<T>(a : T , b : T) -> T {return a +b;}
 #[generic(T : void*)]
 fn add<V>(a : V , b : T) -> T {return a +b;}
+(v , _) := divide(0,1);
+int i = 0;
+for _ in range(0,10) {
+    i++;
+}
+for ele,_ in range(0,10) {
+    i++;
+}
+for ele in range(0,10) {
+    i++;
+}
+macro _for_in_ &for *[ele : ident , ind : ident?] &in *[ arr : ident] &[->]? {body : block} -> {
+    in {
+         $iter := arr-.iter();
+         ele := $iter-.next();
+         usize ind = 0; 
+    }
+    return in {
+        while(!($iter.is_done_iter())){
+            body;
+            ele = $iter-.next();
+            i++;
+        }
+    }
+}
+
+macro _for_in_ &for *[ele : ident , ind : ident?] &in *[ arr : ident] &[->]? {body : block} -> {
+    in {
+         $iter := arr-.iter();
+         ele := $iter-.next();
+        {{
+            if(ind.is_Some()){
+                in {
+                    usize ind = 0;
+                    }
+            }
+        }} 
+    }
+    return in {
+        while(!($iter.is_done_iter())){
+            body;
+            ele = $iter-.next();
+            {{
+                if(ind.is_Some()){
+                    in {
+                        i++;
+                    }
+                }
+            }}
+        }
+    }
+}
+
+fn counterMachine() -> {
+    int32 count = 0;
+    int32 max_limit = 5;
+    @step1 -> {
+        count = count + 1;
+        if (count >= max_limit) {
+            goto -> @finish;
+        }
+        goto -> @step1;
+    } [2]; // limit set to 2 so it breaches and triggers error handler
+    @step2 -> {
+        count = count + 1;
+        if (count >= max_limit) {
+            goto -> @finish;
+        }
+        goto -> @step2;
+    } [];
+    @finish -> {
+        leave;
+    } [1];
+    handle -> {
+        fn leave() -> int32 {
+            return count;
+        }
+        fn error(e: labelLimitError) -> int32 {
+            println("Handled limit error on label: ", e.labelname);
+            if (e.labelname == @step1) {
+                goto -> @step2;
+            } else {
+                goto -> @finish;
+            }
+        }
+    }
+}
+fn counterMachine() -> int {
+    try {
+    int32 count = 0;
+    int32 max_limit = 5;
+    @step1 -> {
+        count = count + 1;
+        if (count >= max_limit) {
+            goto -> @finish;
+        }
+        goto -> @step1;
+    } [2]; // limit set to 2 so it breaches and triggers error handler
+    @step2 -> {
+        count = count + 1;
+        if (count >= max_limit) {
+            goto -> @finish;
+        }
+        goto -> @step2;
+    } [];
+    @finish -> {
+        return count;
+    } [1];
+    } catch (e : labelLimitError) {
+            println("Handled limit error on label: ", e.labelname);
+            if (e.labelname == @step1) {
+                goto -> @step2;
+            } else {
+                goto -> @finish;
+            }
+    }
+}

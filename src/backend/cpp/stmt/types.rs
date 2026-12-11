@@ -89,13 +89,7 @@ pub(crate) fn type_to_cpp(t: &BaseType) -> String {
                 "void".to_string()
             }
         }
-        BaseType::Machine { name, .. } => {
-            if !name.is_empty() {
-                format!("__machine_type_{}", name)
-            } else {
-                "fastlang_fn_ptr<void>".to_string()
-            }
-        }
+
         BaseType::Class { name, generics, .. } | BaseType::Struct { name, generics, .. } => {
             let padded = pad_generic_args(name, generics);
             if padded.is_empty() {

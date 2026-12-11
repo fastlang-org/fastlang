@@ -539,7 +539,7 @@ impl Parser {
     pub(crate) fn parse_exported_stmt(&mut self) -> Result<Decl, String> {
         self.advance(); // consume 'export' or 'public'
 
-        // After export/public, we expect a valid exportable statement (fn, block, class, struct, enum, micro, blueprint, machine, define, or var)
+        // After export/public, we expect a valid exportable statement (fn, block, class, struct, enum, micro, blueprint, define, or var)
         let sealed_macro = if self.peek().kind == TokenKind::Hash
             && self.peek_ahead(1).map(|t| &t.kind) == Some(&TokenKind::LBracket)
             && self.peek_ahead(2).map(|t| &t.kind)
@@ -567,7 +567,6 @@ impl Parser {
             TokenKind::TypeEnum => self.parse_enum_decl()?,
             TokenKind::TypeMacro => self.parse_macro_decl_inner(sealed_macro, true)?,
             TokenKind::TypeBluePrint => self.parse_blueprint_decl()?,
-            TokenKind::TypeMachine => self.parse_machine_decl()?,
             TokenKind::TypeBlock => self.parse_block_scope_decl()?,
             TokenKind::Define => self.parse_define_stmt(true)?,
             TokenKind::Impl => self.parse_impl_decl()?,
@@ -585,7 +584,7 @@ impl Parser {
             _ if self.is_var_decl_start() => self.parse_var_decl(ScopeType::Global)?,
             kind => {
                 return Err(format!(
-                    "Syntax Error: Cannot make '{:?}' public, only fn, block, class, struct, enum, blueprint, machine, define, micro, impl, and variables can be public",
+                    "Syntax Error: Cannot make '{:?}' public, only fn, block, class, struct, enum, blueprint, define, micro, impl, and variables can be public",
                     kind
                 ));
             }
@@ -614,9 +613,7 @@ impl Parser {
             Decl::NamespaceDecl { visibility, .. } => {
                 *visibility = Visibility::Public;
             }
-            Decl::MachineDecl { visibility, .. } => {
-                *visibility = Visibility::Public;
-            }
+
             Decl::DefineDecl { visibility, .. } => {
                 *visibility = Visibility::Public;
             }
@@ -630,7 +627,6 @@ impl Parser {
                         | Decl::BlueprintDecl { visibility, .. }
                         | Decl::EnumDecl { visibility, .. }
                         | Decl::MacroDecl { visibility, .. }
-                        | Decl::MachineDecl { visibility, .. }
                         | Decl::DefineDecl { visibility, .. }
                         | Decl::VarDecl { visibility, .. }
                         | Decl::DestructureDecl { visibility, .. } => {

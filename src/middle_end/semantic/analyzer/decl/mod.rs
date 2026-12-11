@@ -139,20 +139,14 @@ impl SemanticAnalyzer {
                 statements,
             } => self.visit_block_decl(visibility, name, return_type, statements),
 
-            Decl::MachineDecl {
-                visibility,
-                name,
-                labels,
-                handle_block,
-                ..
-            } => self.visit_machine_decl(visibility, name, labels, handle_block),
-
             Decl::FnDecl {
                 visibility,
                 name,
                 params,
                 return_type,
                 body,
+                labels,
+                handle_block,
                 is_virtual,
                 is_abstract,
                 is_prototype,
@@ -165,6 +159,8 @@ impl SemanticAnalyzer {
                 params,
                 return_type,
                 body,
+                labels,
+                handle_block,
                 *is_virtual,
                 *is_abstract,
                 *is_prototype,

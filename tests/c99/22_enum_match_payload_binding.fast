@@ -1,0 +1,40 @@
+import std::fmt::*;
+
+enum Status {
+    Pending(int32, bool),
+    Complete,
+}
+
+enum AppEvent {
+    Click { int32 x; int32 y; },
+    Close,
+}
+
+fn main() -> int32 {
+    Status status = Status::Pending(404, true);
+    match (status) -> {
+        Status::Pending(code, _) => {
+            println("pending: ", code); // EXPECT: pending: 404
+        }
+        Status::Complete => {
+            println("complete");
+        }
+        _ => {
+            println("unknown");
+        }
+    }
+
+    AppEvent event = AppEvent::Click { x = 15, y = 25 };
+    match (event) -> {
+        AppEvent::Click { x, y } => {
+            println("click: ", x, ",", y); // EXPECT: click: 15,25
+        }
+        AppEvent::Close => {
+            println("close");
+        }
+        _ => {
+            println("unknown event");
+        }
+    }
+    return 0;
+}

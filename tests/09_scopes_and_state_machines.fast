@@ -1,28 +1,28 @@
-// Comprehensive Suite 09: Scopes, State Machines, Labels, Goto, and Lifecycle Handles
+// Comprehensive Suite 09: Scopes, Function Labels, Goto, and Lifecycle Handles
 import std::fmt::*;
 import std::error::*;
 
-machine CounterMachine -> {
+int32 counter_count = 0;
+int32 counter_max_limit = 5;
+
+fn CounterMachine() -> int32 {
     @init -> {
-        this {
-            int32 count = 0;
-            int32 max_limit = 5;
-        }
-        int32 init_local = 100; // strictly local variable to @init
+        counter_count = 0;
+        counter_max_limit = 5;
         goto -> @step1;
     } [1];
 
     @step1 -> {
-        this.count = this.count + 1;
-        if (this.count >= this.max_limit) {
+        counter_count = counter_count + 1;
+        if (counter_count >= counter_max_limit) {
             goto -> @finish;
         }
         goto -> @step1;
-    } [2]; // limit set to 2 so it breaches and triggers error handler
+    } [2];
 
     @step2 -> {
-        this.count = this.count + 1;
-        if (this.count >= this.max_limit) {
+        counter_count = counter_count + 1;
+        if (counter_count >= counter_max_limit) {
             goto -> @finish;
         }
         goto -> @step2;
@@ -33,11 +33,8 @@ machine CounterMachine -> {
     } [1];
 
     handle -> {
-        fn call() -> int32 {
-            goto -> @init;
-        }
         fn leave() -> int32 {
-            return this.count;
+            return counter_count;
         }
         fn error(e: labelLimitError) -> int32 {
             println("Handled limit error on label: ", e.labelname);
@@ -50,8 +47,8 @@ machine CounterMachine -> {
     }
 }
 
-// State Machine testing label named after a foreign scope (@cpp)
-machine ForeignLabelMachine -> {
+// Function labels may use names that resemble foreign scopes (@cpp).
+fn ForeignLabelMachine() -> int32 {
     @start -> {
         goto -> @cpp;
     } [1];
@@ -66,25 +63,21 @@ machine ForeignLabelMachine -> {
     } [1];
 
     handle -> {
-        fn call() -> int32 {
-            goto -> @start;
-        }
         fn leave() -> int32 {
             return 1;
         }
     }
 }
 
-// State Machine with vertical sequential continue and implicit leave (from legacy test 86)
-machine StepperMachine -> {
+// Sequential continue and implicit leave: the final label is not reached.
+fn StepperMachine() -> int32 {
     @first -> {
         println("At @first");
-        continue; // Must jump sequentially to @second
+        continue;
     } [1];
 
     @second -> {
         println("At @second");
-        // No goto, break, or continue here -> must implicitly leave, NO fallthrough to @third!
     } [1];
 
     @third -> {
@@ -97,9 +90,6 @@ machine StepperMachine -> {
     } [1];
 
     handle -> {
-        fn call() -> int32 {
-            goto -> @first;
-        }
         fn leave() -> int32 {
             println("Implicit leave executed cleanly");
             return 42;
@@ -160,5 +150,3 @@ fn main() -> int32 {
     println("ALL 09_SCOPES TESTS PASSED"); // EXPECT: ALL 09_SCOPES TESTS PASSED
     return 0;
 }
-
-

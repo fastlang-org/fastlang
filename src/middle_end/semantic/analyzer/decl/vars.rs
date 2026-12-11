@@ -1,6 +1,23 @@
 use super::super::*;
 use std::rc::Rc;
 
+pub(crate) fn diagnostic_type_name(ty: &BaseType) -> String {
+    match ty {
+        BaseType::Float(Size::S32) => "float".to_string(),
+        BaseType::Tuple(fields) => {
+            let entries = fields
+                .iter()
+                .map(|(label, ty)| match label {
+                    Some(label) => format!("{}: {}", label, diagnostic_type_name(ty)),
+                    None => diagnostic_type_name(ty),
+                })
+                .collect::<Vec<_>>();
+            format!("({})", entries.join(", "))
+        }
+        _ => ty.as_str(),
+    }
+}
+
 impl SemanticAnalyzer {
     pub(crate) fn visit_destructure_decl(
         &mut self,
@@ -461,6 +478,17 @@ impl SemanticAnalyzer {
             ));
         }
         let declared_type = type_node.as_str();
+        if assign_op != ":="
+            && !matches!(type_node, BaseType::Tuple(_) | BaseType::Unknown)
+            && matches!(BaseType::from_str(&expr_type), BaseType::Tuple(_))
+        {
+            let tuple_display = diagnostic_type_name(&BaseType::from_str(&expr_type));
+            let target_display = diagnostic_type_name(type_node);
+            return Err(format!(
+                "Semantic Error: cannot assign tuple `{}` to `{}`; destructure it: `(r, ok) := f()` or use `.get_or(default)`; at binding `{}`",
+                tuple_display, target_display, name
+            ));
+        }
         self.record_type_dependencies(type_node);
 
         // Propagate deps recorded under the var name into the containing function context.
@@ -618,83 +646,11 @@ impl SemanticAnalyzer {
 
                     // Allow -> operator for any type (it's used as "default init" syntax)
                     // Allow := operator (inferred type)
-                    // Type-directed single-value unpacking: declared type
-                    // matches the first element of a tuple-returning call.
-                    let tuple_unpack_ok = !matches!(type_node, BaseType::Tuple(_))
-                        && match value {
-                            Expr::Call { callee, args, .. } => match &**callee {
-                                Expr::Identifier(fname) => self
-                                    .fn_overloads
-                                    .get(fname)
-                                    .and_then(|sigs| {
-                                        sigs.iter()
-                                            .find(|s| s.params.len() == args.len())
-                                            .or_else(|| sigs.first())
-                                    })
-                                    .map(|sig| match &sig.return_type {
-                                        BaseType::Tuple(fields) => fields
-                                            .first()
-                                            .map(|(_, t)| {
-                                                self.types_are_compatible(
-                                                    &declared_type,
-                                                    &t.as_str(),
-                                                )
-                                            })
-                                            .unwrap_or(false),
-                                        _ => false,
-                                    })
-                                    .unwrap_or(false),
-                                Expr::PropertyAccess { object, property } => {
-                                    let obj_type =
-                                        self.visit_expression(object).unwrap_or_default();
-                                    let obj_base = BaseType::from_str(&obj_type);
-                                    let bp_name = obj_base
-                                        .blueprint_name()
-                                        .map(|s| s.to_string())
-                                        .unwrap_or_else(|| obj_type.clone());
-                                    let obj_generics: Vec<BaseType> = match &obj_base {
-                                        BaseType::Enum { generics, .. }
-                                        | BaseType::Blueprint { generics, .. }
-                                        | BaseType::Struct { generics, .. }
-                                        | BaseType::Class { generics, .. } => generics.clone(),
-                                        _ => Vec::new(),
-                                    };
-                                    self.current_env
-                                        .borrow()
-                                        .lookup_blueprint(&bp_name)
-                                        .and_then(|bp| {
-                                            let sig = bp.methods.get(property)?.clone();
-                                            let mut generic_map = std::collections::HashMap::new();
-                                            for (pname, concrete) in
-                                                bp.generics.iter().zip(obj_generics.iter())
-                                            {
-                                                generic_map.insert(pname.clone(), concrete.clone());
-                                            }
-                                            Some(sig.return_type.substitute_generics(&generic_map))
-                                        })
-                                        .map(|ret| match &ret {
-                                            BaseType::Tuple(fields) => fields
-                                                .first()
-                                                .map(|(_, t)| {
-                                                    self.types_are_compatible(
-                                                        &declared_type,
-                                                        &t.as_str(),
-                                                    )
-                                                })
-                                                .unwrap_or(false),
-                                            _ => false,
-                                        })
-                                        .unwrap_or(false)
-                                }
-                                _ => false,
-                            },
-                            _ => false,
-                        };
+
                     if assign_op != "->"
                         && assign_op != ":="
                         && declared_type != "unknown"
                         && expr_type != "default"
-                        && !tuple_unpack_ok
                         && !self.types_are_compatible(&declared_type, &expr_type)
                     {
                         return Err(format!(

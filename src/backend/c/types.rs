@@ -1,6 +1,28 @@
 //! C99 type mapping for FastLang `BaseType`.
 
-use crate::frontend::parser::ast::{BaseType, Size};
+use crate::frontend::parser::ast::{BaseType, Expr, Size};
+
+/// Infers a parameter's C type from its default expression when the source
+/// omitted an explicit type (`name := expression`).
+pub fn parameter_type(param: &crate::frontend::parser::ast::Param) -> BaseType {
+    if !matches!(param.type_node, BaseType::Unknown | BaseType::Auto) {
+        return param.type_node.clone();
+    }
+    let Some(default) = &param.default_value else {
+        return param.type_node.clone();
+    };
+    if let Expr::Call { callee, .. } = default
+        && let Expr::PropertyAccess { object, property } = &**callee
+        && property == "default"
+        && let Expr::Identifier(name) = &**object
+    {
+        if name.len() == 1 && name.chars().next().is_some_and(char::is_uppercase) {
+            return BaseType::GenericParam(name.clone());
+        }
+        return BaseType::from_str(name);
+    }
+    crate::frontend::parser::ast::type_from_expr(default)
+}
 
 /// Maps a FastLang `BaseType` to a C99 type spelling.
 ///
@@ -46,9 +68,7 @@ pub fn c_type(bt: &BaseType) -> Result<String, String> {
                 Ok(stripped.to_string())
             }
         }
-        // Enums are unsupported in C99; they require tagged unions or C enums
-        // with payload support, neither of which is implemented yet.
-        BaseType::Enum { .. } => Err(unsupported("enum type")),
+        BaseType::Enum { name, .. } => Ok(name.clone()),
         BaseType::Type(inner) => c_type(inner),
         // Generic parameters, function types, and other complex types are
         // unsupported in C99.

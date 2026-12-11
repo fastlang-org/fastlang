@@ -294,7 +294,6 @@ impl Parser {
             | TokenKind::TypeEnum
             | TokenKind::TypeBlock
             | TokenKind::TypeMacro
-            | TokenKind::TypeMachine
             | TokenKind::Del => {
                 if !matches!(
                     scope,
@@ -333,7 +332,6 @@ impl Parser {
                     TokenKind::TypeEnum => self.parse_enum_decl().map(Stmt::Declaration),
                     TokenKind::TypeBlock => self.parse_block_scope_decl().map(Stmt::Declaration),
                     TokenKind::TypeMacro => self.parse_macro_decl().map(Stmt::Declaration),
-                    TokenKind::TypeMachine => self.parse_machine_decl().map(Stmt::Declaration),
                     TokenKind::Del => self.parse_del_stmt(),
                     _ => unreachable!(),
                 }

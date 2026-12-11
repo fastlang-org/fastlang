@@ -274,25 +274,7 @@ impl Parser {
             BaseType::Block { .. } => {
                 allowed_handle.push(HandleMethods::Display);
             }
-            BaseType::Machine { .. } => {
-                allowed_handle.push(HandleMethods::Call);
 
-                allowed_handle.push(HandleMethods::Break);
-                allowed_handle.push(HandleMethods::Continue);
-
-                allowed_handle.push(HandleMethods::Display);
-
-                allowed_handle.push(HandleMethods::Throw);
-
-                allowed_handle.push(HandleMethods::Error);
-
-                allowed_handle.push(HandleMethods::Leave);
-                allowed_handle.push(HandleMethods::Yield);
-
-                allowed_handle.push(HandleMethods::Drop);
-                allowed_handle.push(HandleMethods::Return);
-                allowed_handle.push(HandleMethods::IsDone);
-            }
             BaseType::Fn { .. } | BaseType::Method { .. } => {
                 allowed_handle.push(HandleMethods::Break);
                 allowed_handle.push(HandleMethods::Continue);
@@ -470,6 +452,8 @@ impl Parser {
                     params: method_params,
                     return_type,
                     body,
+                    labels: Vec::new(),
+                    handle_block: Vec::new(),
                 });
             } else {
                 return Err(format!(

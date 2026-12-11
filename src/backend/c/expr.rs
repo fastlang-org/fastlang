@@ -23,6 +23,13 @@ impl C99Generator {
             Expr::LiteralUChar(c) => Ok(format!("'{}'", *c as u8 as char)),
             Expr::LiteralVoid => Ok("((void)0)".to_string()),
             Expr::LiteralUndefined => Ok("((void*)0)".to_string()),
+            Expr::Label(name) => {
+                let label = name
+                    .trim_start_matches('@')
+                    .replace('\\', "\\\\")
+                    .replace('"', "\\\"");
+                Ok(format!("\"{}\"", label))
+            }
             Expr::Identifier(name) => Ok(name.clone()),
             Expr::This => Ok("this".to_string()),
             Expr::Super => Err(self.unsupported_with_context("super")),
@@ -52,6 +59,17 @@ impl C99Generator {
                 operator,
                 right,
             } => {
+                if matches!(operator.as_str(), "==" | "!=")
+                    && (matches!(&**left, Expr::Label(_)) || matches!(&**right, Expr::Label(_)))
+                {
+                    let left_code = self.visit_expr(left)?;
+                    let right_code = self.visit_expr(right)?;
+                    let comparison = if operator == "==" { "!= 0" } else { "== 0" };
+                    return Ok(format!(
+                        "(__fl_str_eq({}, {}) {})",
+                        left_code, right_code, comparison
+                    ));
+                }
                 // Struct operator overloading: lower to a mangled handle call.
                 if let Some(lowered) = self.try_struct_binary_op(left, operator, right)? {
                     return Ok(lowered);
@@ -110,7 +128,12 @@ impl C99Generator {
                 namespace,
                 property,
             } => {
-                // `ns::name` -> `ns__name`
+                if let Expr::Identifier(variant) = &**property
+                    && let Some(constructor) =
+                        self.enum_variant_constructor(namespace, variant, Vec::new())?
+                {
+                    return Ok(constructor);
+                }
                 let prop = self.visit_expr(property)?;
                 Ok(format!("{}__{}", namespace, prop))
             }
@@ -179,6 +202,35 @@ impl C99Generator {
             }
 
             Expr::Instantiate { target, args } => {
+                // Enum struct-payload constructor: `Enum::Variant{field = value}`.
+                if let Some((enum_name, variant_name)) = enum_variant_path(target)
+                    && let Some(object) = args.first().and_then(|arg| match arg {
+                        Expr::ObjectLiteral(stmts) => Some(stmts),
+                        _ => None,
+                    })
+                {
+                    let mut values = Vec::new();
+                    for stmt in object {
+                        match stmt {
+                            Stmt::Declaration(Decl::VarDecl { name, value, .. })
+                            | Stmt::ReassignStmt {
+                                target: Expr::Identifier(name),
+                                value,
+                                ..
+                            } => values.push((name.clone(), value.clone())),
+                            Stmt::ExpressionStmt(Expr::Identifier(name)) => {
+                                values.push((name.clone(), Expr::Identifier(name.clone())));
+                            }
+                            _ => {}
+                        }
+                    }
+                    if let Some(constructor) =
+                        self.enum_variant_constructor(enum_name, variant_name, values)?
+                    {
+                        return Ok(constructor);
+                    }
+                }
+
                 // Struct/blueprint instantiation: `Name{...}` -> compound
                 // literal with designated initializers (incl. `...src` spread).
                 let name = expr_name(target);
@@ -273,6 +325,78 @@ impl C99Generator {
         }
     }
 
+    fn enum_variant_constructor(
+        &mut self,
+        enum_name: &str,
+        variant_name: &str,
+        values: Vec<(String, Expr)>,
+    ) -> Result<Option<String>, String> {
+        let Some(def) = self.enums.iter().find(|def| def.name == enum_name).cloned() else {
+            return Ok(None);
+        };
+        let Some(variant) = def
+            .variants
+            .iter()
+            .find(|variant| variant.name == variant_name)
+            .cloned()
+        else {
+            return Ok(None);
+        };
+
+        let initializers = match &variant.payload {
+            EnumVariantPayload::None => {
+                if !values.is_empty() {
+                    return Err(format!(
+                        "enum variant `{}::{}` does not accept payload values",
+                        enum_name, variant_name
+                    ));
+                }
+                Vec::new()
+            }
+            EnumVariantPayload::Tuple(field_types) => {
+                if values.len() != field_types.len() {
+                    return Err(format!(
+                        "enum variant `{}::{}` expects {} payload values, got {}",
+                        enum_name,
+                        variant_name,
+                        field_types.len(),
+                        values.len()
+                    ));
+                }
+                values
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (_, value))| Ok((index.to_string(), self.visit_expr(&value)?)))
+                    .collect::<Result<Vec<_>, String>>()?
+            }
+            EnumVariantPayload::Struct(fields) => {
+                let mut initializers = Vec::new();
+                for (field_name, value) in values {
+                    if !fields.iter().any(|field| field.name == field_name) {
+                        return Err(format!(
+                            "unknown payload field `{}::{}`",
+                            variant_name, field_name
+                        ));
+                    }
+                    initializers.push((field_name, self.visit_expr(&value)?));
+                }
+                initializers
+            }
+        };
+
+        let mut initializer_list = vec![format!(".tag = {}_{}", enum_name, variant_name)];
+        initializer_list.extend(
+            initializers
+                .into_iter()
+                .map(|(field, value)| format!(".{}_{} = {}", variant_name, field, value)),
+        );
+        Ok(Some(format!(
+            "(({}){{{}}})",
+            enum_name,
+            initializer_list.join(", ")
+        )))
+    }
+
     /// Handles function/method calls, including println/print lowering.
     fn visit_call(&mut self, callee: &Expr, args: &[Expr]) -> Result<String, String> {
         // Compile-time guard: @compile intrinsics must not reach the backend.
@@ -310,10 +434,17 @@ impl C99Generator {
             } else {
                 format!("&{}", obj_code)
             };
+            let method_sig = self
+                .fns
+                .iter()
+                .find(|signature| {
+                    signature.is_method
+                        && signature.impl_target.as_deref() == Some(type_name.as_str())
+                        && signature.base_name == *property
+                })
+                .cloned();
             let mut arg_codes = vec![this_arg];
-            for a in args {
-                arg_codes.push(self.visit_expr(a)?);
-            }
+            arg_codes.extend(self.visit_call_args(args, method_sig.as_ref(), 1)?);
             return Ok(format!("{}({})", method_c, arg_codes.join(", ")));
         }
 
@@ -323,31 +454,45 @@ impl C99Generator {
             property,
         } = callee
         {
-            let prop = self.visit_expr(property)?;
-            let mut arg_codes = Vec::new();
-            for a in args {
-                arg_codes.push(self.visit_expr(a)?);
+            if let Expr::Identifier(variant) = &**property
+                && self.enums.iter().any(|def| {
+                    def.name == *namespace && def.variants.iter().any(|item| item.name == *variant)
+                })
+            {
+                let values = args
+                    .iter()
+                    .enumerate()
+                    .map(|(index, value)| (index.to_string(), value.clone()))
+                    .collect();
+                if let Some(constructor) =
+                    self.enum_variant_constructor(namespace, variant, values)?
+                {
+                    return Ok(constructor);
+                }
             }
+            let prop = self.visit_expr(property)?;
             // File-module functions are collected with bare C names (no
             // namespace prefix); resolve by property name + arity first so
             // qualified calls to imported modules link correctly.
             if let Expr::Identifier(prop_name) = &**property
-                && let Some(c_name) = self.resolve_call_target(prop_name, args.len())
+                && let Some(signature) = self.resolve_fn_sig(prop_name, args.len()).cloned()
             {
-                return Ok(format!("{}({})", c_name, arg_codes.join(", ")));
+                let arg_codes = self.visit_call_args(args, Some(&signature), 0)?;
+                return Ok(format!("{}({})", signature.c_name, arg_codes.join(", ")));
+            }
+            let mut arg_codes = Vec::new();
+            for a in args {
+                arg_codes.push(self.visit_expr(a)?);
             }
             return Ok(format!("{}__{}({})", namespace, prop, arg_codes.join(", ")));
         }
 
         // Regular function call (with overload resolution by arity).
         if let Expr::Identifier(name) = callee
-            && let Some(c_name) = self.resolve_call_target(name, args.len())
+            && let Some(signature) = self.resolve_fn_sig(name, args.len()).cloned()
         {
-            let mut arg_codes = Vec::new();
-            for a in args {
-                arg_codes.push(self.visit_expr(a)?);
-            }
-            return Ok(format!("{}({})", c_name, arg_codes.join(", ")));
+            let arg_codes = self.visit_call_args(args, Some(&signature), 0)?;
+            return Ok(format!("{}({})", signature.c_name, arg_codes.join(", ")));
         }
         let callee_code = self.visit_expr(callee)?;
         let mut arg_codes = Vec::new();
@@ -355,12 +500,6 @@ impl C99Generator {
             arg_codes.push(self.visit_expr(a)?);
         }
         Ok(format!("{}({})", callee_code, arg_codes.join(", ")))
-    }
-
-    /// Resolves a free function call to its mangled C name by name + arity.
-    pub(crate) fn resolve_call_target(&self, name: &str, arg_count: usize) -> Option<String> {
-        self.resolve_fn_sig(name, arg_count)
-            .map(|f| f.c_name.clone())
     }
 
     /// Finds the function signature matching a call by name and argument count.
@@ -386,20 +525,58 @@ impl C99Generator {
                 .filter(|f| f.base_name == name && f.impl_target.is_none() && !f.is_method)
                 .collect();
         }
+        candidates.retain(|signature| {
+            let minimum = signature
+                .default_values
+                .iter()
+                .take_while(|default| default.is_none())
+                .count();
+            arg_count >= minimum && arg_count <= signature.params.len()
+        });
         if candidates.is_empty() {
             return None;
+        }
+        if let Some(exact) = candidates
+            .iter()
+            .find(|signature| signature.params.len() == arg_count)
+        {
+            return Some(exact);
         }
         if candidates.len() == 1 {
             return Some(candidates[0]);
         }
-        let by_count: Vec<&&crate::backend::c::generator::FnSig> = candidates
+        None
+    }
+
+    fn visit_call_args(
+        &mut self,
+        args: &[Expr],
+        signature: Option<&crate::backend::c::generator::FnSig>,
+        parameter_offset: usize,
+    ) -> Result<Vec<String>, String> {
+        let mut codes = args
             .iter()
-            .filter(|f| f.params.len() == arg_count)
-            .collect();
-        if by_count.len() == 1 {
-            return Some(by_count[0]);
+            .map(|arg| self.visit_expr(arg))
+            .collect::<Result<Vec<_>, _>>()?;
+        let Some(signature) = signature else {
+            return Ok(codes);
+        };
+        let expected = signature.params.len().saturating_sub(parameter_offset);
+        for arg_index in args.len()..expected {
+            let param_index = arg_index + parameter_offset;
+            let default = signature
+                .default_values
+                .get(param_index)
+                .and_then(Option::as_ref)
+                .ok_or_else(|| {
+                    format!(
+                        "C99 call to `{}` is missing required argument `{}`",
+                        signature.base_name, signature.params[param_index].0
+                    )
+                })?;
+            codes.push(self.visit_expr(default)?);
         }
-        Some(candidates[0])
+        Ok(codes)
     }
 
     /// Lowers println/print to a printf call with canonical argument casts so
@@ -548,14 +725,23 @@ impl C99Generator {
                         let idx = names.iter().position(|n| n == property)?;
                         Some(fields[idx].1.clone())
                     }
-                    BaseType::Struct { name, .. }
-                    | BaseType::Class { name, .. }
-                    | BaseType::Blueprint { name, .. } => {
+                    BaseType::Struct { name, fields, .. }
+                    | BaseType::Class { name, fields, .. } => {
+                        fields.get(property).cloned().or_else(|| {
+                            self.structs.iter().find(|s| &s.name == name).and_then(|s| {
+                                s.fields
+                                    .iter()
+                                    .find(|(field_name, _)| field_name == property)
+                                    .map(|(_, field_type)| field_type.clone())
+                            })
+                        })
+                    }
+                    BaseType::Blueprint { name, .. } => {
                         self.structs.iter().find(|s| &s.name == name).and_then(|s| {
                             s.fields
                                 .iter()
-                                .find(|(fname, _)| fname == property)
-                                .map(|(_, ft)| ft.clone())
+                                .find(|(field_name, _)| field_name == property)
+                                .map(|(_, field_type)| field_type.clone())
                         })
                     }
                     _ => None,
@@ -648,7 +834,9 @@ enum PrintfCat {
 
 /// Maps a FastLang type to a printf category.
 fn base_type_printf_cat(bt: &BaseType) -> PrintfCat {
-    if types::is_string(bt) {
+    if types::is_string(bt)
+        || matches!(bt, BaseType::Array { base_type, .. } if **base_type == BaseType::Char)
+    {
         PrintfCat::Str
     } else if types::is_float(bt) {
         PrintfCat::Float
@@ -677,6 +865,19 @@ fn call_name(callee: &Expr) -> Option<String> {
                 None
             }
         }
+        _ => None,
+    }
+}
+
+fn enum_variant_path(expr: &Expr) -> Option<(&str, &str)> {
+    match expr {
+        Expr::NamespaceAccess {
+            namespace,
+            property,
+        } => match property.as_ref() {
+            Expr::Identifier(variant) => Some((namespace.as_str(), variant.as_str())),
+            _ => None,
+        },
         _ => None,
     }
 }

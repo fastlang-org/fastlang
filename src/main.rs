@@ -121,6 +121,17 @@ pub fn locate_semantic_error_in_source(source: &str, err_msg: &str) -> (usize, u
         }
     }
 
+    if err_msg.contains("cannot assign tuple")
+        && let Some(target) = quoted.last()
+    {
+        for (idx, line) in lines.iter().enumerate() {
+            if line.contains(*target) && line.contains('=') {
+                let pos = line.find(*target).unwrap_or(0);
+                return (idx + 1, pos + 1);
+            }
+        }
+    }
+
     if err_msg.contains("declared but never used") && !quoted.is_empty() {
         let var_name = quoted[0];
         for (idx, line) in lines.iter().enumerate() {
@@ -818,13 +829,6 @@ fn prune_decl_for_reachability(
             Some(decl.clone())
         }
 
-        Decl::MachineDecl { name, .. } => {
-            if !reachable.contains(name) {
-                return None;
-            }
-            Some(decl.clone())
-        }
-
         Decl::ObjectDecl { name, .. } => {
             if !reachable.contains(name) {
                 return None;
@@ -1050,6 +1054,8 @@ fn main() {
                 params: Vec::new(),
                 return_type: BaseType::Int(crate::frontend::parser::ast::Size::S32),
                 body: main_body,
+                labels: Vec::new(),
+                handle_block: Vec::new(),
             }));
         }
     }
@@ -1833,7 +1839,6 @@ fn main() {
     }
     initial_codegen.scan_declarations(&program.main_ast);
 
-    let mut accumulated_machine_types = initial_codegen.machine_types;
     let mut accumulated_primitive_impl_methods = initial_codegen.primitive_impl_methods;
     let mut accumulated_property_access_types = initial_codegen.property_access_types;
     let mut accumulated_type_own_members = initial_codegen.type_own_members;
@@ -1890,7 +1895,7 @@ fn main() {
             .collect();
 
         let mut codegen = cpp::generator::CodeGenerator::new();
-        codegen.machine_types = accumulated_machine_types.clone();
+
         codegen.primitive_impl_methods = accumulated_primitive_impl_methods.clone();
         codegen.property_access_types = accumulated_property_access_types.clone();
         codegen.type_own_members = accumulated_type_own_members.clone();
@@ -1905,7 +1910,7 @@ fn main() {
         codegen.simple_enum_types = accumulated_simple_enum_types.clone();
         codegen.enum_variant_defs = accumulated_enum_variant_defs.clone();
         let module_cpp = codegen.generate(&filtered_ast, false, false);
-        accumulated_machine_types.extend(codegen.machine_types.clone());
+
         accumulated_struct_field_types.extend(codegen.struct_field_types.clone());
         accumulated_namespaces.extend(codegen.namespaces.clone());
         accumulated_type_aliases.extend(codegen.type_aliases.clone());
@@ -1997,7 +2002,7 @@ fn main() {
     }
 
     let mut main_codegen = cpp::generator::CodeGenerator::new();
-    main_codegen.machine_types = accumulated_machine_types;
+
     main_codegen.primitive_impl_methods = accumulated_primitive_impl_methods;
     main_codegen.property_access_types = accumulated_property_access_types;
     main_codegen.type_own_members = accumulated_type_own_members;

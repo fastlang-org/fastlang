@@ -5,12 +5,200 @@ use crate::frontend::parser::ast::*;
 use crate::middle_end::semantic::analyzer::detect_execution_mode;
 
 impl CodeGenerator {
+    fn emit_fn_state_machine(&mut self, labels: &[Decl], handles: &[Decl], return_type: &BaseType) {
+        let states: std::collections::HashMap<String, usize> = labels
+            .iter()
+            .enumerate()
+            .filter_map(|(index, label)| match label {
+                Decl::LabelDecl { name, .. } => {
+                    Some((name.trim_start_matches('@').to_string(), index + 1))
+                }
+                _ => None,
+            })
+            .collect();
+        if states.is_empty() {
+            return;
+        }
+        let ret_cpp = type_to_cpp(return_type);
+        let leave_body = handles.iter().find_map(|handle| match handle {
+            Decl::FnDecl { name, body, .. } if name == "leave" => Some(body.clone()),
+            _ => None,
+        });
+        self.fn_label_leave_body = leave_body.clone();
+        let error_handler = handles.iter().find_map(|handle| match handle {
+            Decl::FnDecl {
+                name, params, body, ..
+            } if name == "error" => Some((
+                params
+                    .first()
+                    .map(|param| type_to_cpp(&param.type_node))
+                    .unwrap_or_else(|| "fast_std::Error".to_string()),
+                params
+                    .first()
+                    .map(|param| param.name.clone())
+                    .unwrap_or_else(|| "__label_error".to_string()),
+                body.as_slice(),
+            )),
+            _ => None,
+        });
+        for label in labels {
+            if let Decl::LabelDecl {
+                name,
+                max_runs: Some(_),
+                ..
+            } = label
+            {
+                self.emit(&format!(
+                    "size_t __run_count_{} = 0;",
+                    name.trim_start_matches('@')
+                ));
+            }
+        }
+        self.emit("size_t __target_state = 1;");
+        self.emit("while (true) {");
+        self.indent_level += 1;
+        self.emit("try {");
+        self.indent_level += 1;
+        self.emit("switch (__target_state) {");
+        self.indent_level += 1;
+        for (index, label) in labels.iter().enumerate() {
+            let Decl::LabelDecl {
+                name,
+                max_runs,
+                body,
+            } = label
+            else {
+                continue;
+            };
+            let state = index + 1;
+            let clean = name.trim_start_matches('@');
+            self.emit(&format!("case {}: {{", state));
+            self.indent_level += 1;
+            if let Some(limit) = max_runs {
+                let limit_expr = self.visit_expression(limit);
+                self.emit(&format!("if (++__run_count_{} > {}) throw fast_std::labelLimitError(fastlang_string_create_from_ptr(\"{}\"), {}, __run_count_{});", clean, limit_expr, name, limit_expr, clean));
+            }
+            self.fn_label_states = Some(states.clone());
+            self.fn_label_next = Some(if index + 1 < labels.len() {
+                index + 2
+            } else {
+                0
+            });
+            self.fn_label_return_type = Some(ret_cpp.clone());
+            for statement in body {
+                self.visit_statement(statement);
+            }
+            if let Some(leave_body) = &leave_body {
+                for statement in leave_body {
+                    self.visit_statement(statement);
+                }
+            }
+            if ret_cpp == "void" {
+                self.emit("return;");
+            } else {
+                self.emit("return {};");
+            }
+            self.indent_level -= 1;
+            self.emit("}");
+        }
+        self.emit(if ret_cpp == "void" {
+            "default: return;"
+        } else {
+            "default: return {};"
+        });
+        self.indent_level -= 1;
+        self.emit("}");
+        self.indent_level -= 1;
+        if let Some((error_type, error_name, error_body)) = error_handler {
+            let catch_type = if error_type == "Error" {
+                "fast_std::Error".to_string()
+            } else {
+                error_type
+            };
+            self.emit(&format!(
+                "}} catch (const {}& {}) {{",
+                catch_type, error_name
+            ));
+            self.indent_level += 1;
+            self.fn_label_states = Some(states.clone());
+            self.fn_label_return_type = Some(ret_cpp.clone());
+            for statement in error_body {
+                self.emit_error_handler_stmt(statement, labels);
+            }
+            self.indent_level -= 1;
+            self.emit("}");
+        } else {
+            self.emit("} catch (...) { throw; }");
+        }
+        self.fn_label_states = None;
+        self.fn_label_next = None;
+        self.fn_label_return_type = None;
+        self.fn_label_leave_body = None;
+        self.indent_level -= 1;
+        self.emit("}");
+    }
+
+    pub(crate) fn emit_error_handler_stmt(&mut self, stmt: &Stmt, labels: &[Decl]) {
+        match stmt {
+            Stmt::GotoStmt(expr) => {
+                let raw_name = match expr {
+                    Expr::Label(name) | Expr::Identifier(name) => name.clone(),
+                    _ => self.visit_expression(expr),
+                };
+                let clean = raw_name.replace('@', "").replace('\"', "");
+                let state_id = labels
+                    .iter()
+                    .position(|label| {
+                        matches!(label, Decl::LabelDecl { name, .. } if name.trim_start_matches('@') == clean)
+                    })
+                    .map(|index| index + 1);
+                if let Some(state) = state_id {
+                    self.emit(&format!("__target_state = {};", state));
+                    self.emit("continue;");
+                } else {
+                    self.emit(&format!("goto {};", clean));
+                }
+            }
+            Stmt::IfStmt {
+                condition,
+                then_block,
+                else_block,
+            } => {
+                let condition = self.visit_expression(condition);
+                self.emit(&format!("if ({}) {{", condition));
+                self.indent_level += 1;
+                for statement in then_block {
+                    self.emit_error_handler_stmt(statement, labels);
+                }
+                self.indent_level -= 1;
+                if let Some(else_block) = else_block {
+                    self.emit("} else {");
+                    self.indent_level += 1;
+                    for statement in else_block {
+                        self.emit_error_handler_stmt(statement, labels);
+                    }
+                    self.indent_level -= 1;
+                }
+                self.emit("}");
+            }
+            Stmt::Block(statements) => {
+                self.emit("{");
+                self.indent_level += 1;
+                for statement in statements {
+                    self.emit_error_handler_stmt(statement, labels);
+                }
+                self.indent_level -= 1;
+                self.emit("}");
+            }
+            _ => self.visit_statement(stmt),
+        }
+    }
+
     pub(crate) fn visit_declaration(&mut self, decl: &Decl) {
         match decl {
             Decl::EnumDecl { .. } => self.visit_enum_decl(decl),
             Decl::ClassDecl { .. } => self.visit_class_decl(decl),
             Decl::StructDecl { .. } => self.visit_struct_decl(decl),
-            Decl::MachineDecl { .. } => self.visit_machine_decl(decl),
 
             Decl::VarDecl {
                 name,
@@ -97,53 +285,6 @@ impl CodeGenerator {
                 } else {
                     self.visit_expression(value)
                 };
-
-                // Type-directed single-value unpacking: `int x = divide(..)`
-                // where divide returns a tuple extracts the first element.
-                if !matches!(type_node, BaseType::Tuple(_))
-                    && cpp_type != "auto"
-                    && let Expr::Call { callee, .. } = value
-                {
-                    let tuple_ret: Option<String> = match &**callee {
-                        Expr::Identifier(callee_name) => {
-                            self.fn_return_types.get(callee_name).cloned()
-                        }
-                        Expr::PropertyAccess { object, property } => {
-                            let obj_ty = match &**object {
-                                Expr::Identifier(obj_name) => self.vars.get(obj_name).cloned(),
-                                _ => self.resolve_expr_type_name(object),
-                            };
-                            obj_ty.and_then(|obj_ty| {
-                                let base = obj_ty
-                                    .split('<')
-                                    .next()
-                                    .unwrap_or(&obj_ty)
-                                    .rsplit("::")
-                                    .next()
-                                    .unwrap_or(&obj_ty);
-                                self.method_return_types
-                                    .get(&format!("{}::{}", base, property))
-                                    .cloned()
-                                    .or_else(|| {
-                                        if property == "get" && obj_ty.contains("Option") {
-                                            Some("__fl_tuple_val_T_ok_bool".to_string())
-                                        } else {
-                                            None
-                                        }
-                                    })
-                            })
-                        }
-                        _ => None,
-                    };
-                    if let Some(ret_name) = tuple_ret
-                        && let Some(fields) = self
-                            .tuple_fields
-                            .get(ret_name.split('<').next().unwrap_or(&ret_name))
-                        && let Some(first) = fields.first()
-                    {
-                        val_code = format!("({}).{}", val_code, first);
-                    }
-                }
 
                 if (matches!(type_node, BaseType::Address(_)) || cpp_type.ends_with('&'))
                     && val_code.starts_with('&')
@@ -395,6 +536,8 @@ impl CodeGenerator {
                 params,
                 return_type,
                 body,
+                labels,
+                handle_block,
                 is_virtual,
                 is_abstract,
                 is_prototype: _,
@@ -494,7 +637,7 @@ impl CodeGenerator {
                     return;
                 }
 
-                if body.is_empty() {
+                if body.is_empty() && labels.is_empty() {
                     return;
                 }
 
@@ -560,7 +703,12 @@ impl CodeGenerator {
                     }
                 }
 
-                let error_handle = if let Some(handles) = self.function_handles.get(name) {
+                let error_handle = if let Some(handle) = handle_block
+                    .iter()
+                    .find(|decl| matches!(decl, Decl::FnDecl { name, .. } if name == "error"))
+                {
+                    Some(handle.clone())
+                } else if let Some(handles) = self.function_handles.get(name) {
                     handles
                         .iter()
                         .find(|h| {
@@ -575,7 +723,9 @@ impl CodeGenerator {
                     None
                 };
 
-                if let Some(Decl::FnDecl {
+                if !labels.is_empty() {
+                    self.emit_fn_state_machine(labels, handle_block, return_type);
+                } else if let Some(Decl::FnDecl {
                     params: err_params,
                     body: err_body,
                     ..

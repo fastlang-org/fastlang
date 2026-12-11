@@ -145,14 +145,13 @@ impl CodeGenerator {
                 }
             }
             Expr::Identifier(name) => {
-                if name.starts_with('@') {
-                    format!("fastlang_string_create_from_ptr(\"{}\")", name)
-                } else {
-                    cpp_safe_name(self.extern_symbols.get(name).map_or(name, String::as_str))
-                }
+                cpp_safe_name(self.extern_symbols.get(name).map_or(name, String::as_str))
+            }
+            Expr::Label(name) => {
+                format!("fastlang_string_create_from_ptr(\"{}\")", name)
             }
             Expr::This => {
-                if self.in_primitive_impl || self.in_machine {
+                if self.in_primitive_impl {
                     "__this".to_string()
                 } else {
                     "this".to_string()
@@ -677,7 +676,7 @@ impl CodeGenerator {
                             }
                         }
                     }
-                    Expr::Identifier(name) if name.starts_with('@') => cpp_safe_name(name),
+                    Expr::Label(name) => cpp_safe_name(name),
                     _ => self.visit_expression(callee),
                 };
 
@@ -698,9 +697,7 @@ impl CodeGenerator {
                     _ => callee_code,
                 };
 
-                if self.machine_types.contains(&safe_callee) {
-                    format!("{}{}()({})", safe_callee, gen_code, args_code.join(", "))
-                } else if self.pointer_vars.contains(&safe_callee) {
+                if self.pointer_vars.contains(&safe_callee) {
                     format!("(*{}){}({})", safe_callee, gen_code, args_code.join(", "))
                 } else {
                     format!("{}{}({})", safe_callee, gen_code, args_code.join(", "))
@@ -1344,7 +1341,7 @@ impl CodeGenerator {
 
     /// Resolves an expression's C++ type name with generic substitution
     /// through field/method chains (e.g. `prev.ptr->get_next()`).
-    pub(crate) fn resolve_expr_type_name(&mut self, expr: &Expr) -> Option<String> {
+    pub fn resolve_expr_type_name(&mut self, expr: &Expr) -> Option<String> {
         fn split_generic_args(ty: &str) -> (String, Vec<String>) {
             let ty = ty.trim().trim_end_matches('*').trim_end_matches('&').trim();
             if let Some(open) = ty.find('<')

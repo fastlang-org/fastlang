@@ -19,6 +19,8 @@ pub struct FnSig {
     pub ret: BaseType,
     /// Parameters as (name, type); instance methods include `this` first.
     pub params: Vec<(String, BaseType)>,
+    /// Default expressions aligned with `params`; implicit `this` has no default.
+    pub default_values: Vec<Option<Expr>>,
     /// True when this is an `impl` method lowered to `Target__method`.
     pub is_method: bool,
     /// The struct/blueprint this method belongs to, if any.
@@ -55,6 +57,20 @@ pub struct StructDef {
     pub module: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct EnumDef {
+    pub name: String,
+    pub variants: Vec<EnumVariantDef>,
+    pub module: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnumVariantDef {
+    pub name: String,
+    pub tag: i128,
+    pub payload: EnumVariantPayload,
+}
+
 /// C99 code generator.
 pub struct C99Generator {
     pub output: String,
@@ -63,6 +79,8 @@ pub struct C99Generator {
     pub fns: Vec<FnSig>,
     /// Struct typedefs to emit before functions.
     pub structs: Vec<StructDef>,
+    /// Flat tagged enum definitions emitted as C structs.
+    pub enums: Vec<EnumDef>,
     /// Extern prototypes to emit verbatim, tagged by owning module.
     pub extern_protos: Vec<(String, String)>,
     /// Variable name -> declared type (for println inference / method calls).
@@ -94,6 +112,9 @@ pub struct C99Generator {
     /// When true, only `#[inline]` function definitions are emitted
     /// (used while generating module headers).
     pub header_inline_only: bool,
+    pub fn_label_states: Option<HashMap<String, usize>>,
+    pub fn_label_next: Option<usize>,
+    pub fn_label_leave_body: Option<Vec<Stmt>>,
 }
 
 fn collect_body_type_names(stmts: &[Stmt], out: &mut std::collections::HashSet<String>) {
@@ -375,6 +396,7 @@ impl C99Generator {
             indent: 0,
             fns: Vec::new(),
             structs: Vec::new(),
+            enums: Vec::new(),
             extern_protos: Vec::new(),
             var_types: HashMap::new(),
             ns_prefix: String::new(),
@@ -389,6 +411,9 @@ impl C99Generator {
             try_indices: Vec::new(),
             current_module: String::new(),
             header_inline_only: false,
+            fn_label_states: None,
+            fn_label_next: None,
+            fn_label_leave_body: None,
         }
     }
 
@@ -461,6 +486,7 @@ impl C99Generator {
             }
             self.emit_line("");
             self.emit_extern_protos_for(&safe);
+            self.emit_enums_for(&safe)?;
             self.emit_structs_for(&safe, &needed_structs);
             self.emit_fn_prototypes_for(&safe, true);
             self.header_inline_only = true;
@@ -525,11 +551,48 @@ impl C99Generator {
         }
         self.emit_line("");
         self.emit_extern_protos_for("");
+        self.emit_enums_for("")?;
         self.emit_structs_for("", &needed_structs);
         self.emit_fn_prototypes_for("", false);
         self.emit_bodies_for(main_ast)?;
         let main_c = std::mem::take(&mut self.output);
         Ok(C99Output { main_c, lib_files })
+    }
+
+    fn emit_enums_for(&mut self, module: &str) -> Result<(), String> {
+        let enums = self.enums.clone();
+        for def in enums.iter().filter(|def| def.module == module) {
+            self.emit_line(&format!("typedef struct {} {{", def.name));
+            self.indent_level_inc();
+            self.emit_line("int32_t tag;");
+            for variant in &def.variants {
+                match &variant.payload {
+                    EnumVariantPayload::None => {}
+                    EnumVariantPayload::Tuple(tuple_types) => {
+                        for (index, ty) in tuple_types.iter().enumerate() {
+                            let c_ty = types::c_type(ty)?;
+                            self.emit_line(&format!("{} {}_{};", c_ty, variant.name, index));
+                        }
+                    }
+                    EnumVariantPayload::Struct(fields) => {
+                        for field in fields {
+                            let c_ty = types::c_type(&field.type_node)?;
+                            self.emit_line(&format!("{} {}_{};", c_ty, variant.name, field.name));
+                        }
+                    }
+                }
+            }
+            self.indent_level_dec();
+            self.emit_line(&format!("}} {};", def.name));
+            for variant in &def.variants {
+                self.emit_line(&format!(
+                    "#define {}_{} {}",
+                    def.name, variant.name, variant.tag
+                ));
+            }
+            self.emit_line("");
+        }
+        Ok(())
     }
 
     fn emit_structs_for(
@@ -678,7 +741,27 @@ impl C99Generator {
             stmts.iter().any(|stmt| match stmt {
                 Stmt::TryCatchStmt { .. } | Stmt::ThrowStmt(_) => true,
                 Stmt::Splice(s) | Stmt::Block(s) | Stmt::ThisBlock(s) => walk_stmts(s),
-                Stmt::Declaration(Decl::FnDecl { body, .. }) => walk_stmts(body),
+                Stmt::Declaration(Decl::FnDecl {
+                    body,
+                    labels,
+                    handle_block,
+                    ..
+                }) => {
+                    walk_stmts(body)
+                        || !labels.is_empty()
+                        || labels.iter().any(|label| {
+                            matches!(
+                                label,
+                                Decl::LabelDecl {
+                                    max_runs: Some(_),
+                                    ..
+                                }
+                            )
+                        })
+                        || handle_block.iter().any(
+                            |decl| matches!(decl, Decl::FnDecl { name, .. } if name == "error"),
+                        )
+                }
                 Stmt::Declaration(Decl::BlockDecl { statements, .. }) => walk_stmts(statements),
                 Stmt::IfStmt {
                     then_block,
@@ -717,10 +800,49 @@ impl C99Generator {
         }
         let mut bodies = Vec::new();
         self.collect_fn_bodies(ast, &mut bodies);
+        fn declaration_has_labels(decl: &Decl) -> bool {
+            match decl {
+                Decl::FnDecl {
+                    labels,
+                    body,
+                    handle_block,
+                    ..
+                } => {
+                    !labels.is_empty()
+                        || statements_have_labels(body)
+                        || handle_block.iter().any(declaration_has_labels)
+                }
+                Decl::NamespaceDecl { decls, .. } => decls.iter().any(declaration_has_labels),
+                Decl::ImplDecl {
+                    methods,
+                    handle_block,
+                    static_block,
+                    ..
+                } => methods
+                    .iter()
+                    .chain(handle_block)
+                    .chain(static_block)
+                    .any(declaration_has_labels),
+                Decl::StructDecl { handle_block, .. } | Decl::ClassDecl { handle_block, .. } => {
+                    handle_block.iter().any(declaration_has_labels)
+                }
+                _ => false,
+            }
+        }
+        fn statements_have_labels(stmts: &[Stmt]) -> bool {
+            stmts.iter().any(|stmt| match stmt {
+                Stmt::Declaration(decl) => declaration_has_labels(decl),
+                Stmt::Splice(inner) | Stmt::Block(inner) | Stmt::ThisBlock(inner) => {
+                    statements_have_labels(inner)
+                }
+                _ => false,
+            })
+        }
         bodies
             .iter()
             .filter(|(c_name, _)| self.needed_fns.contains(c_name))
             .any(|(_, body)| walk_stmts(body))
+            || statements_have_labels(ast)
     }
 
     /// Structs reachable from needed function signatures, transitively
@@ -1169,6 +1291,8 @@ impl C99Generator {
                 params,
                 return_type,
                 body,
+                labels,
+                handle_block,
                 is_prototype,
                 generics,
                 is_inline,
@@ -1184,6 +1308,8 @@ impl C99Generator {
                     return_type,
                     params,
                     body,
+                    labels,
+                    handle_block,
                     None,
                     *is_inline,
                     *visibility != Visibility::Public && name != "main",
@@ -1260,9 +1386,7 @@ impl C99Generator {
                 }
                 self.emit_methods(name, handle_block)
             }
-            Decl::MachineDecl { .. } => {
-                Err("not supported by C99 backend yet: machine".to_string())
-            }
+
             // Compile-time constructs and type declarations have no executable
             // bodies; skip them silently.
             Decl::CompileDecl { .. }
@@ -1307,6 +1431,8 @@ impl C99Generator {
                         return_type,
                         params,
                         body,
+                        &[],
+                        &[],
                         Some(target),
                         is_inline,
                         false,
@@ -1319,6 +1445,194 @@ impl C99Generator {
         result
     }
 
+    fn emit_fn_state_machine(
+        &mut self,
+        labels: &[Decl],
+        handles: &[Decl],
+        return_type: &BaseType,
+    ) -> Result<(), String> {
+        let ret = types::c_type(return_type)?;
+        let states: HashMap<String, usize> = labels
+            .iter()
+            .enumerate()
+            .filter_map(|(index, decl)| match decl {
+                Decl::LabelDecl { name, .. } => {
+                    Some((name.trim_start_matches('@').to_string(), index + 1))
+                }
+                _ => None,
+            })
+            .collect();
+        let leave_body = handles.iter().find_map(|decl| match decl {
+            Decl::FnDecl { name, body, .. } if name == "leave" => Some(body.clone()),
+            _ => None,
+        });
+        let error_handler = handles.iter().find_map(|decl| match decl {
+            Decl::FnDecl {
+                name, params, body, ..
+            } if name == "error" => Some((params.first().cloned(), body.clone())),
+            _ => None,
+        });
+        self.fn_label_leave_body = leave_body.clone();
+        for decl in labels {
+            if let Decl::LabelDecl {
+                name,
+                max_runs: Some(_),
+                ..
+            } = decl
+            {
+                self.emit_line(&format!(
+                    "volatile size_t __run_count_{} = 0;",
+                    name.trim_start_matches('@')
+                ));
+            }
+        }
+        self.emit_line("size_t __target_state = 1;");
+        self.emit_line("for (;;) {");
+        self.indent_level_inc();
+        self.emit_line("int __label_exc_idx = __fast_exc_push();");
+        self.emit_line("if (__label_exc_idx < 0) {");
+        self.indent_level_inc();
+        self.emit_line("__fast_exc_uncaught(\"labelLimitError\", NULL);");
+        if ret == "void" {
+            self.emit_line("return;");
+        } else {
+            self.emit_line(&format!("return ({}){{0}};", ret));
+        }
+        self.indent_level_dec();
+        self.emit_line("}");
+        self.emit_line("if (setjmp(__fast_exc_bufs[__label_exc_idx]) == 0) {");
+        self.indent_level_inc();
+        self.try_depth += 1;
+        self.emit_line("switch (__target_state) {");
+        self.indent_level_inc();
+        for (index, decl) in labels.iter().enumerate() {
+            let Decl::LabelDecl {
+                name,
+                max_runs,
+                body,
+            } = decl
+            else {
+                continue;
+            };
+            let clean = name.trim_start_matches('@');
+            self.emit_line(&format!("case {}: {{", index + 1));
+            self.indent_level_inc();
+            self.fn_label_states = Some(states.clone());
+            self.fn_label_next = Some(if index + 1 < labels.len() {
+                index + 2
+            } else {
+                0
+            });
+            if let Some(limit) = max_runs {
+                let value = self.visit_expr(limit)?;
+                self.emit_line(&format!("if (++__run_count_{} > {}) {{", clean, value));
+                self.indent_level_inc();
+                let escaped = clean.replace('\\', "\\\\").replace('"', "\\\"");
+                self.emit_line(&format!(
+                    "__fast_label_limit_errors[__label_exc_idx].labelname = \"{}\";",
+                    escaped
+                ));
+                self.emit_line(&format!(
+                    "__fast_label_limit_errors[__label_exc_idx].limit = (int32_t)({});",
+                    value
+                ));
+                self.emit_line(&format!(
+                    "__fast_label_limit_errors[__label_exc_idx].count = (int32_t)__run_count_{};",
+                    clean
+                ));
+                self.emit_line("__fast_exc_vals[__label_exc_idx] = (void*)&__fast_label_limit_errors[__label_exc_idx];");
+                self.emit_line("__fast_exc_types[__label_exc_idx] = \"labelLimitError\";");
+                self.emit_line("longjmp(__fast_exc_bufs[__label_exc_idx], 1);");
+                self.indent_level_dec();
+                self.emit_line("}");
+            }
+            for statement in body {
+                self.visit_stmt(statement)?;
+            }
+            if let Some(leave_body) = &leave_body {
+                for statement in leave_body {
+                    self.visit_stmt(statement)?;
+                }
+            }
+            self.emit_try_pops();
+            if ret == "void" {
+                self.emit_line("return;");
+            } else {
+                self.emit_line(&format!("return ({}){{0}};", ret));
+            }
+            self.indent_level_dec();
+            self.emit_line("}");
+        }
+        self.emit_line("default: break;");
+        self.indent_level_dec();
+        self.emit_line("}");
+        self.try_depth -= 1;
+        self.emit_line("__fast_exc_pop();");
+        if ret == "void" {
+            self.emit_line("return;");
+        } else {
+            self.emit_line(&format!("return ({}){{0}};", ret));
+        }
+        self.indent_level_dec();
+        self.emit_line("} else {");
+        self.indent_level_inc();
+        self.emit_line("__fast_exc_pop();");
+        if let Some((param, handler_body)) = error_handler {
+            if let Some(param) = param {
+                self.emit_line(&format!(
+                    "__fast_label_limit_error {} = __fast_label_limit_errors[__label_exc_idx];",
+                    param.name
+                ));
+                let fields = HashMap::from([
+                    (
+                        "labelname".to_string(),
+                        BaseType::Array {
+                            base_type: Box::new(BaseType::Char),
+                            size: Box::new(None),
+                        },
+                    ),
+                    ("limit".to_string(), BaseType::Int(Size::S32)),
+                    ("count".to_string(), BaseType::Int(Size::S32)),
+                ]);
+                self.var_types.insert(
+                    param.name,
+                    BaseType::Class {
+                        name: "labelLimitError".to_string(),
+                        fields: Box::new(fields),
+                        methods: Box::default(),
+                        constructor: None,
+                        generics: Vec::new(),
+                    },
+                );
+            }
+            self.fn_label_states = Some(states);
+            self.fn_label_next = None;
+            for statement in &handler_body {
+                self.visit_stmt(statement)?;
+            }
+            if ret == "void" {
+                self.emit_line("return;");
+            } else {
+                self.emit_line(&format!("return ({}){{0}};", ret));
+            }
+        } else {
+            self.emit_line("__fast_exc_uncaught(__fast_exc_types[__label_exc_idx], __fast_exc_vals[__label_exc_idx]);");
+            if ret == "void" {
+                self.emit_line("return;");
+            } else {
+                self.emit_line(&format!("return ({}){{0}};", ret));
+            }
+        }
+        self.indent_level_dec();
+        self.emit_line("}");
+        self.indent_level_dec();
+        self.emit_line("}");
+        self.fn_label_states = None;
+        self.fn_label_next = None;
+        self.fn_label_leave_body = None;
+        Ok(())
+    }
+
     /// Emits a full function definition.
     #[allow(clippy::too_many_arguments)]
     fn emit_fn_definition(
@@ -1327,6 +1641,8 @@ impl C99Generator {
         return_type: &BaseType,
         params: &[Param],
         body: &[Stmt],
+        labels: &[Decl],
+        handle_block: &[Decl],
         impl_target: Option<&str>,
         is_inline: bool,
         is_static: bool,
@@ -1355,7 +1671,8 @@ impl C99Generator {
             param_names.push("this".to_string());
         }
         for p in params {
-            let ct = types::c_type(&p.type_node)
+            let param_type = self.inferred_parameter_type(p);
+            let ct = types::c_type(&param_type)
                 .map_err(|e| format!("{} (in function `{}`, param `{}`)", e, c_name, p.name))?;
             let pname = if p.name.is_empty() {
                 format!("arg{}", param_strs.len())
@@ -1364,7 +1681,7 @@ impl C99Generator {
             };
             param_strs.push(format!("{} {}", ct, pname));
             param_names.push(pname.clone());
-            self.var_types.insert(pname, p.type_node.clone());
+            self.var_types.insert(pname, param_type);
         }
         let param_str = if param_strs.is_empty() {
             "void".to_string()
@@ -1382,12 +1699,17 @@ impl C99Generator {
         self.indent_level_inc();
         // Register param types for println inference.
         for p in params {
-            self.var_types.insert(p.name.clone(), p.type_node.clone());
+            let param_type = self.inferred_parameter_type(p);
+            self.var_types.insert(p.name.clone(), param_type);
         }
         let saved_ret = self.current_return_type.replace(return_type.clone());
         let saved_fn = std::mem::replace(&mut self.current_fn_name, c_name.to_string());
-        for s in body {
-            self.visit_stmt(s)?;
+        if labels.is_empty() {
+            for s in body {
+                self.visit_stmt(s)?;
+            }
+        } else {
+            self.emit_fn_state_machine(labels, handle_block, return_type)?;
         }
         self.current_fn_name = saved_fn;
         self.current_return_type = saved_ret;

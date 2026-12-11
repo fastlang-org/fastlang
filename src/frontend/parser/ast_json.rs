@@ -336,6 +336,7 @@ pub fn expr_to_json(expr: &Expr) -> Value {
         Expr::LiteralUChar(v) => json!({ "type": "LiteralUChar", "value": v }),
         Expr::LiteralBool(v) => json!({ "type": "LiteralBool", "value": v }),
         Expr::Identifier(v) => json!({ "type": "Identifier", "name": v }),
+        Expr::Label(v) => json!({ "type": "Label", "name": v }),
         Expr::BinaryOp {
             left,
             operator,

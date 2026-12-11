@@ -989,9 +989,16 @@ impl Parser {
                 }
             }
             TokenKind::LabelName(name) => {
-                let val: String = name.clone();
+                let val = name.clone();
+                let is_namespace = self
+                    .peek_ahead(1)
+                    .is_some_and(|token| token.kind == TokenKind::DoubleColon);
                 self.advance();
-                Ok(Expr::Identifier(val))
+                if is_namespace {
+                    Ok(Expr::Identifier(val))
+                } else {
+                    Ok(Expr::Label(val))
+                }
             }
             // --- Unary: !expr ---
             TokenKind::Not => {

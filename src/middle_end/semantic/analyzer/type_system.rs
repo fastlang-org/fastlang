@@ -1217,7 +1217,6 @@ pub(crate) fn extract_type_args_from_str(s: &str) -> (String, Vec<BaseType>) {
         "struct::",
         "class::",
         "enum::",
-        "machine::",
         "block::",
         "object::",
     ] {

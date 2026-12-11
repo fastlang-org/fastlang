@@ -177,7 +177,7 @@ impl SemanticAnalyzer {
             .as_ref()
             .map(
                 |s|
-                    matches!(s.kind, SymbolKind::Variable { ref type_node, .. } if matches!(type_node, BaseType::Block { .. } | BaseType::Machine { .. }))
+                    matches!(s.kind, SymbolKind::Variable { ref type_node, .. } if matches!(type_node, BaseType::Block { .. }))
             )
             .unwrap_or(false);
 

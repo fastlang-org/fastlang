@@ -1,4 +1,5 @@
 // Standard Library: Unified Collections (List, HashSet, HashMap)
+import std::error::*;
 
 public class node<T> -> {
     private -> {
@@ -50,7 +51,10 @@ public impl list_iter<T> -> {
             return this.current.is_None();
         }
         fn next() -> T {
-            mutRef<node<T>> c = this.current.get();
+            (c, ok) := this.current.get();
+            if (!ok) {
+                throw new Error("Cannot advance an exhausted list iterator");
+            }
             T val = c.get_value();
             this.current = c.get_next();
             return val;
@@ -116,7 +120,7 @@ public class list<T> -> {
           Some(h) => {
             mutRef<node<T>> temp = h;
             while (temp.get_next().is_Some()) -> {
-              mutRef<node<T>> next = temp.get_next().get();
+              mutRef<node<T>> next = temp.get_next().get_or();
               int32 cmp = compare(temp.get_value(), next.get_value());
               if (cmp > 0) {
                 temp.set_next(Some(next));
@@ -124,7 +128,7 @@ public class list<T> -> {
                 temp = next;
               }
               else {
-                temp = temp.get_next().get();
+                temp = temp.get_next().get_or();
               }
             }
           },
@@ -136,7 +140,7 @@ public class list<T> -> {
           Some(h) => {
             mutRef<node<T>> temp = h;
             while (temp.get_next().is_Some()) -> {
-              temp = temp.get_next().get();
+              temp = temp.get_next().get_or();
               if (temp.get_value() == item) {
                 return true;
               }
@@ -158,7 +162,7 @@ public class list<T> -> {
             }
             mutRef<node<T>> prev = h;
             while (prev.get_next().is_Some()) -> {
-              mutRef<node<T>> curr = prev.get_next().get();
+              mutRef<node<T>> curr = prev.get_next().get_or();
               if (curr.get_value() == item) {
                 found = true;
                 prev.set_next(curr.get_next());
@@ -180,7 +184,11 @@ public class list<T> -> {
       fn as_array() -> T[] {
         T arr[] = new T[this.length];
         for (usize i = 0; i < this.length; i++) -> {
-          arr[i] = this.pop().get();
+          (popped, ok) := this.pop().get();
+          if (!ok) {
+            throw new Error("List changed while converting to an array");
+          }
+          arr[i] = popped;
         }
         return arr;
       }
@@ -192,7 +200,7 @@ public class list<T> -> {
             result = result + temp.get_value().as_str();
             this.current = temp.get_next();
             while (this.current.is_Some()) -> {
-              temp = this.current.get();
+              temp = this.current.get_or();
               result = result + ", " + temp.get_value().as_str();
               this.current = temp.get_next();
             }
@@ -353,7 +361,7 @@ public class HashMap<K, V> -> {
                         return;
                     }
                     while (temp.get_next().is_Some()) -> {
-                        temp = temp.get_next().get();
+                        temp = temp.get_next().get_or();
                         KeyValuePair<K, V> item = temp.get_value();
                         if (item.get_key() == key) {
                             item.set_value(value);
@@ -380,7 +388,7 @@ public class HashMap<K, V> -> {
                         return Some(kv.get_value());
                     }
                     while (temp.get_next().is_Some()) -> {
-                        temp = temp.get_next().get();
+                        temp = temp.get_next().get_or();
                         KeyValuePair<K, V> item = temp.get_value();
                         if (item.get_key() == key) {
                             return Some(item.get_value());
@@ -417,7 +425,7 @@ public class HashMap<K, V> -> {
                     }
                     mutRef<node<KeyValuePair<K, V>>> prev = h;
                     while (prev.get_next().is_Some()) -> {
-                        mutRef<node<KeyValuePair<K, V>>> curr = prev.get_next().get();
+                        mutRef<node<KeyValuePair<K, V>>> curr = prev.get_next().get_or();
                         KeyValuePair<K, V> curr_kv = curr.get_value();
                         if (curr_kv.get_key() == key) {
                             prev.set_next(curr.get_next());

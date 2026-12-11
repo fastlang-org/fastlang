@@ -1,0 +1,46 @@
+import std::fmt::*;
+import std::error::*;
+
+fn sequential() -> int32 {
+    @first -> {
+        println("first");
+        continue;
+    } [1];
+    @cpp -> {
+        int32 local = 7;
+        println("cpp label: ", local);
+    } [1];
+    @unreachable -> {
+        println("ERROR: fell through");
+    } [1];
+    handle -> {
+        fn leave() -> int32 { return 42; }
+    }
+}
+
+fn recover_limit() -> int32 {
+    @step1 -> {
+        goto -> @step1;
+    } [1];
+    @step2 -> {
+        println("recovered");
+        return 9;
+    } [1];
+    handle -> {
+        fn error(e: labelLimitError) -> int32 {
+            if (e.labelname == @step1) {
+                goto -> @step2;
+            }
+            return 0;
+        }
+    }
+}
+
+fn main() -> int32 {
+    println("sequential result: ", sequential()); // EXPECT: first
+    // EXPECT: cpp label: 7
+    // EXPECT: sequential result: 42
+    println("limit result: ", recover_limit()); // EXPECT: recovered
+    // EXPECT: limit result: 9
+    return 0;
+}

@@ -1,0 +1,10 @@
+// Fail test: C99 must reject silent tuple narrowing during semantic analysis.
+// EXPECT_ERROR: cannot assign tuple `(res: float, ok: bool)` to `float`
+fn divide(x: float, y: float) -> (res: float, ok: bool) {
+    return (x / y, true);
+}
+
+fn main() -> int32 {
+    float r = divide(1.0, 2.0);
+    return 0;
+}

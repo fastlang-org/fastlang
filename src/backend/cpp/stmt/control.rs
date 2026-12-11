@@ -7,7 +7,29 @@ use crate::middle_end::semantic::analyzer::has_compile_directive;
 
 impl CodeGenerator {
     pub(crate) fn format_param(&mut self, param: &Param) -> String {
-        let cpp_t = type_to_cpp(&param.type_node);
+        let cpp_t = if matches!(param.type_node, BaseType::Unknown | BaseType::Auto) {
+            if let Some(default) = &param.default_value {
+                let generic_default_type = match default {
+                    Expr::Call { callee, .. } => match &**callee {
+                        Expr::PropertyAccess { object, property } if property == "default" => {
+                            match &**object {
+                                Expr::Identifier(type_name) => Some(type_name.clone()),
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                generic_default_type
+                    .or_else(|| self.extract_cpp_type_from_expr(default))
+                    .unwrap_or_else(|| type_to_cpp(&type_from_expr(default)))
+            } else {
+                "auto".to_string()
+            }
+        } else {
+            type_to_cpp(&param.type_node)
+        };
         if param.is_variadic {
             let base_pack_type = if cpp_t.is_empty() || cpp_t == "any" || cpp_t == "auto" {
                 "__Args".to_string()
@@ -66,52 +88,7 @@ impl CodeGenerator {
             }
             Stmt::ReassignStmt { target, value, op } => {
                 let target_code = self.visit_expression(target);
-                let mut val_code = self.visit_expression(value);
-                // Type-directed single-value unpacking for reassignments:
-                // `x = opt.get();` extracts the tuple's first element.
-                if op == "="
-                    && let Expr::Call { callee, .. } = value
-                {
-                    let tuple_ret: Option<String> = match &**callee {
-                        Expr::Identifier(callee_name) => {
-                            self.fn_return_types.get(callee_name).cloned()
-                        }
-                        Expr::PropertyAccess { object, property } => {
-                            let obj_ty = match &**object {
-                                Expr::Identifier(obj_name) => self.vars.get(obj_name).cloned(),
-                                _ => self.resolve_expr_type_name(object),
-                            };
-                            obj_ty.and_then(|obj_ty| {
-                                let base = obj_ty
-                                    .split('<')
-                                    .next()
-                                    .unwrap_or(&obj_ty)
-                                    .rsplit("::")
-                                    .next()
-                                    .unwrap_or(&obj_ty);
-                                self.method_return_types
-                                    .get(&format!("{}::{}", base, property))
-                                    .cloned()
-                                    .or_else(|| {
-                                        if property == "get" && obj_ty.contains("Option") {
-                                            Some("__fl_tuple_val_T_ok_bool".to_string())
-                                        } else {
-                                            None
-                                        }
-                                    })
-                            })
-                        }
-                        _ => None,
-                    };
-                    if let Some(ret_name) = tuple_ret
-                        && let Some(fields) = self
-                            .tuple_fields
-                            .get(ret_name.split('<').next().unwrap_or(&ret_name))
-                        && let Some(first) = fields.first()
-                    {
-                        val_code = format!("({}).{}", val_code, first);
-                    }
-                }
+                let val_code = self.visit_expression(value);
 
                 let target_type = if let Expr::Identifier(var_name) = target {
                     self.vars.get(var_name).cloned()
@@ -841,8 +818,21 @@ impl CodeGenerator {
                 self.emit("break;");
             }
             Stmt::LeaveStmt => {
-                self.emit("this->__state = -1;");
-                self.emit("return leave();");
+                if let Some(ret) = self.fn_label_return_type.clone() {
+                    if let Some(body) = self.fn_label_leave_body.clone() {
+                        for statement in body {
+                            self.visit_statement(&statement);
+                        }
+                    }
+                    self.emit(if ret == "void" {
+                        "return;"
+                    } else {
+                        "return {};"
+                    });
+                } else {
+                    self.emit("this->__state = -1;");
+                    self.emit("return leave();");
+                }
             }
             Stmt::YieldStmt(expr) => {
                 self.yield_counter += 1;
@@ -859,11 +849,21 @@ impl CodeGenerator {
             }
             Stmt::GotoStmt(expr) => {
                 let raw_name = match expr {
+                    Expr::Label(name) => name.clone(),
                     Expr::Identifier(name) => name.clone(),
                     _ => self.visit_expression(expr),
                 };
                 let safe_name = raw_name.replace("@", "").replace("\"", "");
-                self.emit(&format!("goto {};", safe_name));
+                if let Some(state) = self
+                    .fn_label_states
+                    .as_ref()
+                    .and_then(|states| states.get(&safe_name))
+                {
+                    self.emit(&format!("__target_state = {};", state));
+                    self.emit("continue;");
+                } else if self.fn_label_states.is_none() {
+                    self.emit(&format!("goto {};", safe_name));
+                }
             }
             Stmt::CallStmt(expr) => {
                 if let Expr::Call { callee, .. } = expr {
@@ -877,7 +877,20 @@ impl CodeGenerator {
                 self.emit(&format!("{};", expr_code));
             }
             Stmt::ContinueStmt => {
-                self.emit("continue;");
+                if let (Some(next), Some(ret)) = (self.fn_label_next, &self.fn_label_return_type) {
+                    if next == 0 {
+                        self.emit(if ret == "void" {
+                            "return;"
+                        } else {
+                            "return {};"
+                        });
+                    } else {
+                        self.emit(&format!("__target_state = {};", next));
+                        self.emit("continue;");
+                    }
+                } else {
+                    self.emit("continue;");
+                }
             }
             Stmt::ThrowStmt(expr) => {
                 let expr_code = self.visit_expression(expr);

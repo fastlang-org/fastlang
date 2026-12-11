@@ -15,10 +15,23 @@ pub fn c99_header_includes() -> &'static str {
 /// only when the translation unit uses try/catch/throw.
 pub fn c99_source_includes(uses_exceptions: bool) -> String {
     let mut out = String::from("#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n");
+    out.push_str(c99_label_runtime());
     if uses_exceptions {
         out.push_str("#include <setjmp.h>\n");
     }
     out
+}
+
+/// Pure C99 string comparison used by label-name equality without relying on
+/// `strcmp` or `<string.h>` for this operation.
+pub fn c99_label_runtime() -> &'static str {
+    r#"static inline int __fl_str_eq(const char *a, const char *b) {
+    if (a == b) return 1;
+    if (a == NULL || b == NULL) return 0;
+    while (*a && *b) { if (*a++ != *b++) return 0; }
+    return *a == *b;
+}
+"#
 }
 
 /// Exception runtime block emitted directly into a translation unit that
@@ -39,6 +52,13 @@ static FAST_UNUSED jmp_buf __fast_exc_bufs[FAST_EXC_MAX_DEPTH];
 static FAST_UNUSED int __fast_exc_depth = 0;
 static FAST_UNUSED void* __fast_exc_vals[FAST_EXC_MAX_DEPTH];
 static FAST_UNUSED const char* __fast_exc_types[FAST_EXC_MAX_DEPTH];
+
+typedef struct {
+    const char* labelname;
+    int32_t limit;
+    int32_t count;
+} __fast_label_limit_error;
+static FAST_UNUSED __fast_label_limit_error __fast_label_limit_errors[FAST_EXC_MAX_DEPTH];
 
 static inline int __fast_exc_push(void) {
     if (__fast_exc_depth >= FAST_EXC_MAX_DEPTH) {

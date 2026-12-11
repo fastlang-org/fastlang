@@ -1,0 +1,11 @@
+import std::fmt::*;
+
+fn choose(value := 7) -> int32 {
+    return value;
+}
+
+fn main() -> int32 {
+    println("default value: ", choose()); // EXPECT: default value: 7
+    println("explicit value: ", choose(9)); // EXPECT: explicit value: 9
+    return 0;
+}

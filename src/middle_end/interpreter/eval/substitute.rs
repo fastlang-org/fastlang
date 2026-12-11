@@ -88,6 +88,7 @@ pub fn substitute_expr(expr: &Expr, param_map: &HashMap<String, Expr>) -> Expr {
         Expr::LiteralUChar(c) => Expr::LiteralUChar(*c),
         Expr::LiteralVoid => Expr::LiteralVoid,
         Expr::LiteralUndefined => Expr::LiteralUndefined,
+        Expr::Label(name) => Expr::Label(name.clone()),
         Expr::Super => Expr::Super,
         Expr::This => Expr::This,
         Expr::Global => Expr::Global,

@@ -1,21 +1,15 @@
-// Test 87: Nested labels should be rejected with Syntax Error
+// Nested labels are not allowed inside a function-local label.
 import std::fmt::*;
 
-machine BadMachine -> {
+fn bad() {
     @outer -> {
         print("In outer");
         @inner -> {
             print("In inner");
         }
     }
-
-    handle -> {
-        fn call() -> void {
-            goto @outer;
-        }
-    }
 }
 
 fn main() -> void {
-    BadMachine();
+    bad();
 }

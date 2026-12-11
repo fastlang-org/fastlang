@@ -5,6 +5,8 @@ use crate::frontend::parser::parser::Parser;
 impl Parser {
     pub(crate) fn parse_fn_decl(&mut self) -> Result<Decl, String> {
         let mut statement_block: Vec<Stmt> = Vec::new();
+        let mut labels: Vec<Decl> = Vec::new();
+        let mut handle_block: Vec<Decl> = Vec::new();
         let mut params: Vec<Param> = Vec::new();
         let mut return_type: BaseType = BaseType::Unknown;
 
@@ -112,6 +114,39 @@ impl Parser {
             self.consume(TokenKind::LBrace, "Expected '{' to open function body")?;
             self.fn_body_depth += 1;
             while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
+                if matches!(
+                    &self.peek().kind,
+                    TokenKind::LabelName(label)
+                        if !label.eq_ignore_ascii_case("@compile")
+                            && !label.eq_ignore_ascii_case("@sys")
+                            && !label.eq_ignore_ascii_case("@dependency")
+                ) {
+                    let label = self.parse_label_decl(ScopeType::Label)?;
+                    if let Decl::LabelDecl { name: label_name, .. } = &label
+                        && labels.iter().any(|existing| matches!(existing, Decl::LabelDecl { name: old, .. } if old == label_name))
+                    {
+                        return Err(format!("Syntax Error: duplicate label '{}' in function '{}'", label_name, name));
+                    }
+                    labels.push(label);
+                    continue;
+                }
+                if self.peek().kind == TokenKind::Handle {
+                    self.advance();
+                    if !handle_block.is_empty() {
+                        return Err("Syntax Error: a function may contain only one handle block"
+                            .to_string());
+                    }
+                    let fn_type = BaseType::Fn {
+                        name: Some(name.clone()),
+                        params: params.iter().map(|param| param.type_node.clone()).collect(),
+                        return_type: Box::new(return_type.clone()),
+                        mode: ExecutionMode::Runtime,
+                    };
+                    let allowed = self.get_allowed_handle(&fn_type)?;
+                    let mut used = Vec::new();
+                    handle_block = self.parse_handle_body(&mut used, allowed)?;
+                    continue;
+                }
                 let stmt_start = self.current;
                 match self.parse_statement(ScopeType::Fn) {
                     Ok(Some(stmt)) => {
@@ -179,6 +214,8 @@ impl Parser {
             params,
             return_type,
             body: statement_block,
+            labels,
+            handle_block,
         })
     }
 

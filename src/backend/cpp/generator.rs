@@ -9,7 +9,7 @@ use std::mem::{replace, take};
 pub struct CodeGenerator {
     pub(crate) output: String,
     pub(crate) indent_level: usize,
-    pub(crate) machine_types: HashSet<String>,
+
     pub(crate) enum_types: HashSet<String>,
     pub(crate) payload_enum_types: HashSet<String>,
     pub(crate) simple_enum_types: HashSet<String>,
@@ -32,7 +32,7 @@ pub struct CodeGenerator {
     pub(crate) current_primitive_target: Option<String>,
     pub(crate) yield_counter: usize,
     pub(crate) in_class_or_scope: bool,
-    pub(crate) in_machine: bool,
+
     pub(crate) current_block_vars: Option<HashSet<String>>,
     pub(crate) variadic_packs: HashSet<String>,
     pub(crate) target_impl_methods: HashMap<String, Vec<Decl>>,
@@ -52,6 +52,10 @@ pub struct CodeGenerator {
     pub(crate) type_aliases: HashMap<String, String>,
     pub(crate) foreign_types: HashSet<String>,
     pub(crate) in_static_block: bool,
+    pub(crate) fn_label_states: Option<HashMap<String, usize>>,
+    pub(crate) fn_label_next: Option<usize>,
+    pub(crate) fn_label_return_type: Option<String>,
+    pub(crate) fn_label_leave_body: Option<Vec<Stmt>>,
 }
 
 impl Default for CodeGenerator {
@@ -65,7 +69,7 @@ impl CodeGenerator {
         CodeGenerator {
             output: String::new(),
             indent_level: 0,
-            machine_types: HashSet::new(),
+
             enum_types: HashSet::new(),
             used_enums: HashSet::from(["Option".to_string(), "Result".to_string()]),
             payload_enum_types: HashSet::new(),
@@ -89,7 +93,7 @@ impl CodeGenerator {
             current_primitive_target: None,
             yield_counter: 0,
             in_class_or_scope: false,
-            in_machine: false,
+
             current_block_vars: None,
             variadic_packs: HashSet::new(),
             target_impl_methods: HashMap::new(),
@@ -108,6 +112,10 @@ impl CodeGenerator {
             type_aliases: HashMap::new(),
             foreign_types: HashSet::new(),
             in_static_block: false,
+            fn_label_states: None,
+            fn_label_next: None,
+            fn_label_return_type: None,
+            fn_label_leave_body: None,
         }
     }
 
@@ -601,14 +609,6 @@ impl CodeGenerator {
                 } else {
                     self.simple_enum_types.insert(name.clone());
                 }
-                self.target_handle_methods
-                    .entry(name.clone())
-                    .or_default()
-                    .extend(handle_block.clone());
-            } else if let Stmt::Declaration(Decl::MachineDecl {
-                name, handle_block, ..
-            }) = stmt
-            {
                 self.target_handle_methods
                     .entry(name.clone())
                     .or_default()
@@ -1657,19 +1657,12 @@ impl CodeGenerator {
             }
         }
 
-        for stmt in ast {
-            if let Stmt::Declaration(Decl::MachineDecl { name, .. }) = stmt {
-                self.machine_types.insert(name.clone());
-            }
-        }
-
-        // 1. Emit all top-level types (Enums, Structs, Classes, Machines, Arrays) first
+        // 1. Emit all top-level types (Enums, Structs, Classes, Arrays) first
         for stmt in ast {
             match &stmt {
                 Stmt::Declaration(Decl::ClassDecl { .. })
                 | Stmt::Declaration(Decl::StructDecl { .. })
-                | Stmt::Declaration(Decl::ArrayDecl { .. })
-                | Stmt::Declaration(Decl::MachineDecl { .. }) => {
+                | Stmt::Declaration(Decl::ArrayDecl { .. }) => {
                     self.visit_statement(stmt);
                 }
                 Stmt::Declaration(Decl::EnumDecl { variants, .. }) => {
@@ -1972,7 +1965,6 @@ impl CodeGenerator {
                         | Stmt::Declaration(Decl::VarDecl { .. })
                         | Stmt::Declaration(Decl::DestructureDecl { .. })
                         | Stmt::Declaration(Decl::BlockDecl { .. })
-                        | Stmt::Declaration(Decl::MachineDecl { .. })
                         | Stmt::Declaration(Decl::EnumDecl { .. })
                         | Stmt::Declaration(Decl::BlueprintDecl { .. })
                         | Stmt::Declaration(Decl::ImplDecl { .. })

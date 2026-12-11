@@ -409,6 +409,8 @@ impl Interpreter {
                             params: params.clone(),
                             return_type: return_type.clone(),
                             body: br_body,
+                            labels: Vec::new(),
+                            handle_block: Vec::new(),
                             visibility: visibility.clone(),
                             is_virtual: *is_virtual,
                             is_abstract: *is_abstract,

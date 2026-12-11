@@ -12,8 +12,9 @@ fn main() -> int32 {
     println("none v: ", v2); // EXPECT: none v: 0
     println("none ok: ", ok2); // EXPECT: none ok: false
 
-    int32 single = none_val.get();
-    println("single: ", single); // EXPECT: single: 0
+    int32 single = none_val.get_or();
+    println("single default: ", single); // EXPECT: single default: 0
+    println("single explicit: ", none_val.get_or(7)); // EXPECT: single explicit: 7
 
     println("is_Some: ", some_val.is_Some()); // EXPECT: is_Some: true
     println("is_None: ", none_val.is_None()); // EXPECT: is_None: true
@@ -33,7 +34,8 @@ fn main() -> int32 {
     (emsg, emok) := err_res.get_err();
     println("err msg: ", emsg); // EXPECT: err msg: boom
     println("err is_Err: ", err_res.is_Err()); // EXPECT: err is_Err: true
-    println("err get_or: ", err_res.get_or(99)); // EXPECT: err get_or: 99
+    println("err get_or default: ", err_res.get_or()); // EXPECT: err get_or default: 0
+    println("err get_or explicit: ", err_res.get_or(99)); // EXPECT: err get_or explicit: 99
 
     // Explicit custom error type
     Result<int32, int32> custom_err = Err(404);

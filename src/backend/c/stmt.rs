@@ -5,6 +5,28 @@ use crate::backend::c::types;
 use crate::frontend::parser::ast::*;
 use crate::middle_end::semantic::handle_resolver::op_to_handle;
 
+fn pattern_field_bindings(stmts: &[Stmt]) -> Vec<(String, String)> {
+    let mut bindings = Vec::new();
+    for stmt in stmts {
+        match stmt {
+            Stmt::Declaration(Decl::VarDecl { name, .. }) => {
+                bindings.push((name.clone(), name.clone()));
+            }
+            Stmt::ReassignStmt {
+                target: Expr::Identifier(field),
+                value: Expr::Identifier(binding),
+                ..
+            } => bindings.push((field.clone(), binding.clone())),
+            Stmt::ExpressionStmt(Expr::Identifier(name))
+            | Stmt::CallStmt(Expr::Identifier(name)) => {
+                bindings.push((name.clone(), name.clone()));
+            }
+            _ => {}
+        }
+    }
+    bindings
+}
+
 impl C99Generator {
     /// Emits a single statement.
     pub(crate) fn visit_stmt(&mut self, stmt: &Stmt) -> Result<(), String> {
@@ -171,9 +193,73 @@ impl C99Generator {
                 Ok(())
             }
             Stmt::ContinueStmt => {
-                // Pop try buffers before continuing (control-flow exit).
                 self.emit_try_pops();
-                self.emit_line("continue;");
+                if let Some(next) = self.fn_label_next {
+                    if next == 0 {
+                        if let Some(body) = self.fn_label_leave_body.clone() {
+                            for statement in body {
+                                self.visit_stmt(&statement)?;
+                            }
+                        }
+                        if let Some(ret) = self.current_return_type.clone() {
+                            let c_type = types::c_type(&ret)?;
+                            if c_type == "void" {
+                                self.emit_line("return;");
+                            } else {
+                                self.emit_line(&format!("return ({}){{0}};", c_type));
+                            }
+                        }
+                    } else {
+                        self.emit_line(&format!("__target_state = {};", next));
+                        self.emit_line("continue;");
+                    }
+                } else {
+                    self.emit_line("continue;");
+                }
+                Ok(())
+            }
+            Stmt::GotoStmt(expr) => {
+                let target = match expr {
+                    Expr::Label(name) => name.trim_start_matches('@').to_string(),
+                    Expr::Identifier(name) => name.trim_start_matches('@').to_string(),
+                    _ => return Err(self.unsupported_with_context("non-identifier goto target")),
+                };
+                match self
+                    .fn_label_states
+                    .as_ref()
+                    .and_then(|states| states.get(&target).copied())
+                {
+                    Some(state) => {
+                        self.emit_try_pops();
+                        self.emit_line(&format!("__target_state = {};", state));
+                        self.emit_line("continue;");
+                        Ok(())
+                    }
+                    None if self.fn_label_states.is_some() => Err(format!(
+                        "Semantic Error: unknown function label '@{}'",
+                        target
+                    )),
+                    None => {
+                        Err(self
+                            .unsupported_with_context("goto outside a function label dispatcher"))
+                    }
+                }
+            }
+            Stmt::LeaveStmt => {
+                self.emit_try_pops();
+                if let Some(body) = self.fn_label_leave_body.clone() {
+                    for statement in body {
+                        self.visit_stmt(&statement)?;
+                    }
+                }
+                if let Some(ret) = self.current_return_type.clone() {
+                    let c_type = types::c_type(&ret)?;
+                    if c_type == "void" {
+                        self.emit_line("return;");
+                    } else {
+                        self.emit_line(&format!("return ({}){{0}};", c_type));
+                    }
+                }
                 Ok(())
             }
             Stmt::ExpressionStmt(e) => {
@@ -247,6 +333,178 @@ impl C99Generator {
                 self.emit_line("longjmp(__fast_exc_bufs[__fast_exc_depth - 1], 1);");
                 Ok(())
             }
+            Stmt::SwitchStmt {
+                condition, cases, ..
+            } => {
+                let condition_code = self.visit_expr(condition)?;
+                let condition_type = self.expr_type(condition);
+                let enum_name = condition_type.as_ref().and_then(|ty| match ty {
+                    BaseType::Enum { name, .. } => Some(name.clone()),
+                    _ => None,
+                });
+                let match_temp = if let Some(name) = &enum_name {
+                    self.label_counter += 1;
+                    let temp = format!("__match_val_{}", self.label_counter);
+                    self.emit_line(&format!("{} {} = {};", name, temp, condition_code));
+                    Some(temp)
+                } else {
+                    None
+                };
+                let switch_code = match &match_temp {
+                    Some(temp) => format!("{}.tag", temp),
+                    None => condition_code,
+                };
+                self.emit_line(&format!("switch ({}) {{", switch_code));
+                self.indent_level_inc();
+                for case in cases {
+                    let Stmt::CaseStmt { option, body, .. } = case else {
+                        continue;
+                    };
+                    let is_default = matches!(option, Expr::Identifier(name) if name == "void");
+                    let (variant, tuple_bindings, struct_bindings) = match option {
+                        Expr::Call { callee, args, .. } => {
+                            let variant = match &**callee {
+                                Expr::NamespaceAccess { property, .. } => match &**property {
+                                    Expr::Identifier(name) => name.clone(),
+                                    _ => String::new(),
+                                },
+                                Expr::Identifier(name) => name.clone(),
+                                _ => String::new(),
+                            };
+                            (variant, args.as_slice(), Vec::new())
+                        }
+                        Expr::Instantiate { target, args } => {
+                            let variant = match &**target {
+                                Expr::NamespaceAccess { property, .. } => match &**property {
+                                    Expr::Identifier(name) => name.clone(),
+                                    _ => String::new(),
+                                },
+                                _ => String::new(),
+                            };
+                            let fields = args
+                                .first()
+                                .and_then(|arg| match arg {
+                                    Expr::ObjectLiteral(stmts) => {
+                                        Some(pattern_field_bindings(stmts))
+                                    }
+                                    _ => None,
+                                })
+                                .unwrap_or_default();
+                            (variant, &[][..], fields)
+                        }
+                        Expr::NamespaceAccess { property, .. } => {
+                            let variant = match &**property {
+                                Expr::Identifier(name) => name.clone(),
+                                _ => String::new(),
+                            };
+                            (variant, &[][..], Vec::new())
+                        }
+                        _ => (String::new(), &[][..], Vec::new()),
+                    };
+
+                    if is_default {
+                        self.emit_line("default: {");
+                    } else {
+                        let tag = enum_name
+                            .as_deref()
+                            .map(|name| format!("{}_{}", name, variant))
+                            .unwrap_or_else(|| variant.clone());
+                        self.emit_line(&format!("case {}: {{", tag));
+                    }
+                    self.indent_level_inc();
+
+                    if !is_default && let Some(enum_name) = enum_name.as_deref() {
+                        let enum_variant = self
+                            .enums
+                            .iter()
+                            .find(|def| def.name == enum_name)
+                            .and_then(|def| {
+                                def.variants
+                                    .iter()
+                                    .find(|item| item.name == variant)
+                                    .cloned()
+                            });
+                        let Some(match_temp) = match_temp.as_deref() else {
+                            return Err(
+                                self.unsupported_with_context("payload binding in non-enum match")
+                            );
+                        };
+                        if let Some(enum_variant) = enum_variant {
+                            match &enum_variant.payload {
+                                EnumVariantPayload::None => {}
+                                EnumVariantPayload::Tuple(payload_types) => {
+                                    if !tuple_bindings.is_empty()
+                                        && tuple_bindings.len() != payload_types.len()
+                                    {
+                                        return Err(format!(
+                                            "C99 match pattern for `{}::{}` expects {} payload bindings, got {}",
+                                            enum_name,
+                                            variant,
+                                            payload_types.len(),
+                                            tuple_bindings.len()
+                                        ));
+                                    }
+                                    for (index, (binding, payload_type)) in
+                                        tuple_bindings.iter().zip(payload_types).enumerate()
+                                    {
+                                        let Expr::Identifier(name) = binding else {
+                                            return Err(self.unsupported_with_context(
+                                                "non-identifier enum payload pattern",
+                                            ));
+                                        };
+                                        if name == "_" {
+                                            continue;
+                                        }
+                                        let c_type = types::c_type(payload_type)?;
+                                        self.emit_line(&format!(
+                                            "{} {} = {}.{}_{};",
+                                            c_type, name, match_temp, variant, index
+                                        ));
+                                        self.emit_line(&format!("(void){};", name));
+                                        self.var_types.insert(name.clone(), payload_type.clone());
+                                    }
+                                }
+                                EnumVariantPayload::Struct(payload_fields) => {
+                                    for (field_name, binding_name) in &struct_bindings {
+                                        let Some(field) = payload_fields
+                                            .iter()
+                                            .find(|field| field.name == *field_name)
+                                        else {
+                                            return Err(format!(
+                                                "unknown match payload field `{}::{}`",
+                                                variant, field_name
+                                            ));
+                                        };
+                                        if binding_name == "_" {
+                                            continue;
+                                        }
+                                        let c_type = types::c_type(&field.type_node)?;
+                                        self.emit_line(&format!(
+                                            "{} {} = {}.{}_{};",
+                                            c_type, binding_name, match_temp, variant, field_name
+                                        ));
+                                        self.emit_line(&format!("(void){};", binding_name));
+                                        self.var_types
+                                            .insert(binding_name.clone(), field.type_node.clone());
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    for case_stmt in body {
+                        self.visit_stmt(case_stmt)?;
+                    }
+                    if !is_default {
+                        self.emit_line("break;");
+                    }
+                    self.indent_level_dec();
+                    self.emit_line("}");
+                }
+                self.indent_level_dec();
+                self.emit_line("}");
+                Ok(())
+            }
             Stmt::TryCatchStmt { try_block, catches } => self.emit_try_catch(try_block, catches),
             // All other statement kinds are outside the C99 subset; emit a
             // clean error naming the unsupported feature.
@@ -283,20 +541,7 @@ impl C99Generator {
                 if is_uninit {
                     self.emit_line(&format!("{} {};", ct, name));
                 } else {
-                    let mut val = self.visit_expr(value)?;
-                    // Type-directed single-value unpacking: `int x = divide(..)`
-                    // where divide returns a tuple extracts the first element.
-                    if !matches!(type_node, BaseType::Tuple(_))
-                        && assign_op != ":="
-                        && let Expr::Call { callee, args, .. } = value
-                        && let Expr::Identifier(callee_name) = &**callee
-                        && let Some(sig) = self.resolve_fn_sig(callee_name, args.len())
-                        && let BaseType::Tuple(fields) = &sig.ret
-                        && let Some((first_label, _)) = fields.first()
-                    {
-                        let first = first_label.clone().unwrap_or_else(|| "_0".to_string());
-                        val = format!("({}).{}", val, first);
-                    }
+                    let val = self.visit_expr(value)?;
                     self.emit_line(&format!("{} {} = {};", ct, name, val));
                 }
                 Ok(())
@@ -318,7 +563,6 @@ impl C99Generator {
             }
             // All other local declaration kinds are outside the C99 subset;
             // emit a clean error naming the unsupported feature.
-            Decl::MachineDecl { .. } => Err(self.unsupported_with_context("machine")),
             _ => Err(self.unsupported_with_context(&format!("local declaration {:?}", decl))),
         }
     }
@@ -358,7 +602,7 @@ impl C99Generator {
     }
 
     /// Emits `__fast_exc_pop()` for each active try block (for control-flow exits).
-    fn emit_try_pops(&mut self) {
+    pub(crate) fn emit_try_pops(&mut self) {
         for _ in 0..self.try_depth {
             self.emit_line("__fast_exc_pop();");
         }

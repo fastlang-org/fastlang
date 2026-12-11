@@ -248,14 +248,7 @@ fn sweep_decl(decl: &mut Decl) {
             }
             sweep_compile_time_nodes(body);
         }
-        Decl::MachineDecl {
-            labels,
-            handle_block,
-            ..
-        } => {
-            sweep_decl_list(labels);
-            sweep_decl_list(handle_block);
-        }
+
         Decl::DefineDecl { attributes, .. } => attributes.clear(),
         Decl::NamespaceDecl { decls, .. } | Decl::CompileDecl { decls, .. } => {
             sweep_decl_list(decls)
@@ -358,6 +351,7 @@ fn sweep_expr(expr: &mut Expr) {
         | Expr::LiteralVoid
         | Expr::LiteralUndefined
         | Expr::Identifier(_)
+        | Expr::Label(_)
         | Expr::Super
         | Expr::This
         | Expr::Global
@@ -692,14 +686,7 @@ fn check_decl(decl: &Decl, generic: bool) -> Result<(), String> {
             }
             check_stmts(body, false, generic)
         }
-        Decl::MachineDecl {
-            labels,
-            handle_block,
-            ..
-        } => {
-            check_decl_list(labels, generic)?;
-            check_decl_list(handle_block, generic)
-        }
+
         Decl::NamespaceDecl { decls, .. } => check_decl_list(decls, generic),
         Decl::ObjectDecl { .. }
         | Decl::FnAliasDecl { .. }
@@ -844,6 +831,7 @@ fn check_expr(expr: &Expr, generic: bool) -> Result<(), String> {
         | Expr::LiteralVoid
         | Expr::LiteralUndefined
         | Expr::Identifier(_)
+        | Expr::Label(_)
         | Expr::Super
         | Expr::This
         | Expr::Global

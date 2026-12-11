@@ -31,7 +31,6 @@ pub struct ScopeContext {
     pub in_generic_template: bool,
     pub current_type_name: Option<String>,
     pub current_context: Option<String>,
-    pub current_machine: Option<String>,
 }
 
 impl ScopeContext {
@@ -40,10 +39,7 @@ impl ScopeContext {
     }
 
     pub fn is_member_context(&self) -> bool {
-        self.in_class
-            || self.in_struct
-            || self.current_type_name.is_some()
-            || self.current_machine.is_some()
+        self.in_class || self.in_struct || self.current_type_name.is_some()
     }
 }
 
@@ -86,7 +82,7 @@ pub struct SemanticAnalyzer {
     pub macro_overloads: HashMap<String, Vec<(Vec<Param>, BaseType, Vec<Stmt>)>>,
     pub macro_aliases: HashMap<String, String>,
     pub fn_aliases: HashMap<String, String>,
-    pub machine_labels: HashMap<String, HashMap<String, HashMap<String, BaseType>>>,
+
     pub class_hierarchy: HashMap<String, String>,
     pub target_backend: String,
     /// Methods that use `this` (instance methods), keyed as "Type::method".
@@ -125,7 +121,7 @@ impl SemanticAnalyzer {
             macro_overloads: HashMap::new(),
             macro_aliases: HashMap::new(),
             fn_aliases: HashMap::new(),
-            machine_labels: HashMap::new(),
+
             class_hierarchy: HashMap::new(),
             instance_methods: HashSet::new(),
             forward_prototypes: Vec::new(),

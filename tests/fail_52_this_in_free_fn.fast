@@ -1,4 +1,4 @@
-// Fail Test: `this` used inside a free fn (outside impl/handle/struct/class/blueprint/machine)
+// Fail Test: `this` used inside a free fn (outside impl/handle/struct/class/blueprint)
 fn main() -> int32 {
     int32 x = this;
     return 0;

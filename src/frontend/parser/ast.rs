@@ -98,13 +98,6 @@ pub enum BaseType {
         name: String,
         fields: Box<HashMap<String, BaseType>>,
     },
-    Machine {
-        name: String,
-        fields: Box<HashMap<String, BaseType>>,
-        methods: Box<HashMap<String, FnType>>,
-        labels: Box<HashMap<String, BaseType>>,
-        mode: ExecutionMode,
-    },
 
     Method {
         name: Option<String>,
@@ -316,8 +309,7 @@ impl BaseType {
             | BaseType::Class { name, .. }
             | BaseType::Enum { name, .. }
             | BaseType::Block { name, .. }
-            | BaseType::Label { name, .. }
-            | BaseType::Machine { name, .. } => Some(name.as_str()),
+            | BaseType::Label { name, .. } => Some(name.as_str()),
             _ => None,
         }
     }
@@ -329,7 +321,7 @@ impl BaseType {
             BaseType::Class { name, .. } => name.clone(),
             BaseType::Enum { name, .. } => name.clone(),
             BaseType::Block { name, .. } => name.clone(),
-            BaseType::Machine { name, .. } => name.clone(),
+
             BaseType::Label { name, .. } => name.clone(),
             BaseType::Object => "object".to_string(),
             BaseType::Number => "number".to_string(),
@@ -352,7 +344,7 @@ impl BaseType {
             BaseType::UStr => "ustr".to_string(),
             BaseType::Bool => "bool".to_string(),
             BaseType::Block { name, .. } => format!("block<{}>", name),
-            BaseType::Machine { name, .. } => format!("machine<{}>", name),
+
             BaseType::Label { name, .. } => format!("label<{}>", name),
             BaseType::Void => "void".to_string(),
             BaseType::RawPointer(t) => format!("{}*", t.as_str()),
@@ -933,7 +925,6 @@ impl BaseType {
                 | BaseType::Struct { .. }
                 | BaseType::Enum { .. }
                 | BaseType::Blueprint { .. }
-                | BaseType::Machine { .. }
                 | BaseType::Block { .. }
         )
     }
@@ -944,8 +935,7 @@ impl BaseType {
             | BaseType::Class { name, .. }
             | BaseType::Struct { name, .. }
             | BaseType::Enum { name, .. }
-            | BaseType::Block { name, .. }
-            | BaseType::Machine { name, .. } => Some(name.as_str()),
+            | BaseType::Block { name, .. } => Some(name.as_str()),
             BaseType::RawPointer(inner) | BaseType::Address(inner) => inner.blueprint_name(),
             _ => None,
         }
@@ -964,7 +954,7 @@ impl BaseType {
                     g.collect_type_dependencies(out);
                 }
             }
-            BaseType::Block { name, .. } | BaseType::Machine { name, .. } => {
+            BaseType::Block { name, .. } => {
                 if !name.is_empty() && !out.contains(name) {
                     out.push(name.clone());
                 }
@@ -1291,7 +1281,6 @@ pub enum ScopeType {
     Global,
     Label,
     Handle,
-    Machine,
 }
 #[derive(Debug, Clone, PartialEq)]
 pub struct Param {
@@ -1696,6 +1685,7 @@ pub enum Expr {
     ArrayLiteral(Vec<Expr>),
     Spread(Box<Expr>),
     Identifier(String),
+    Label(String),
     Super,
     This,
     Global,
@@ -2280,6 +2270,8 @@ pub enum Decl {
         params: Vec<Param>,
         return_type: BaseType,
         body: Vec<Stmt>,
+        labels: Vec<Decl>,
+        handle_block: Vec<Decl>,
     },
     FnAliasDecl {
         visibility: Visibility,
@@ -2313,16 +2305,6 @@ pub enum Decl {
         glob: bool,
     },
 
-    /// `machine Name -> { @label -> { ... } ... handle -> { fn call() ... fn leave() ... } }`
-    /// Pure state machine: @init label runs once, other labels are states,
-    /// data is stored as `this.field` assignments within labels.
-    MachineDecl {
-        visibility: Visibility,
-        name: String,
-        return_type: BaseType,
-        labels: Vec<Decl>,
-        handle_block: Vec<Decl>,
-    },
     DefineDecl {
         attributes: Vec<Attribute>,
         visibility: Visibility,
@@ -2392,7 +2374,7 @@ impl Decl {
                 }
             }
             Decl::MacroDecl { .. } => Some("macro"),
-            Decl::MachineDecl { .. } => Some("machine"),
+
             Decl::NamespaceDecl { .. } => Some("module"),
             Decl::CompileDecl { .. } => Some("compile"),
             Decl::ExternBlockDecl { .. } | Decl::ExternFnDecl { .. } => Some("extern"),
@@ -2771,7 +2753,7 @@ impl Stmt {
 
 impl Decl {
     /// Returns true if the declaration references `this` in its own body.
-    /// Nested type declarations (struct/class/blueprint/impl/enum/machine)
+    /// Nested type declarations (struct/class/blueprint/impl/enum)
     /// have their own `this` and are not descended into.
     pub fn uses_this(&self) -> bool {
         match self {

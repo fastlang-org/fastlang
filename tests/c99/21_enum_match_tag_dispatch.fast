@@ -1,0 +1,22 @@
+import std::fmt::*;
+
+enum Signal {
+    Stop,
+    Go,
+}
+
+fn main() -> int32 {
+    Signal signal = Signal::Go;
+    match (signal) -> {
+        Signal::Stop => {
+            println("stop");
+        }
+        Signal::Go => {
+            println("go"); // EXPECT: go
+        }
+        _ => {
+            println("unknown");
+        }
+    }
+    return 0;
+}

@@ -1,6 +1,6 @@
 //! Declaration collection and emission for the C99 backend.
 
-use crate::backend::c::generator::{C99Generator, FnSig, StructDef};
+use crate::backend::c::generator::{C99Generator, EnumDef, EnumVariantDef, FnSig, StructDef};
 use crate::backend::c::types;
 use crate::frontend::parser::ast::*;
 
@@ -37,6 +37,27 @@ pub(crate) fn is_primitive_type_name(name: &str) -> bool {
 }
 
 impl C99Generator {
+    pub(crate) fn inferred_parameter_type(&self, param: &Param) -> BaseType {
+        let inferred = types::parameter_type(param);
+        if !matches!(inferred, BaseType::Unknown | BaseType::Auto) {
+            return inferred;
+        }
+        let Some(Expr::Call { callee, args, .. }) = param.default_value.as_ref() else {
+            return inferred;
+        };
+        let function_name = match &**callee {
+            Expr::Identifier(name) => name.as_str(),
+            Expr::NamespaceAccess { property, .. } => match &**property {
+                Expr::Identifier(name) => name.as_str(),
+                _ => return inferred,
+            },
+            _ => return inferred,
+        };
+        self.resolve_fn_sig(function_name, args.len())
+            .map(|signature| signature.ret.clone())
+            .unwrap_or(inferred)
+    }
+
     /// Phase A: walks top-level declarations collecting structs, function
     /// signatures, and extern prototypes.
     pub(crate) fn collect_decls(&mut self, ast: &[Stmt]) -> Result<(), String> {
@@ -234,7 +255,11 @@ impl C99Generator {
                 }
                 let sig_params: Vec<(String, BaseType)> = params
                     .iter()
-                    .map(|p| (p.name.clone(), p.type_node.clone()))
+                    .map(|p| (p.name.clone(), self.inferred_parameter_type(p)))
+                    .collect();
+                let default_values = params
+                    .iter()
+                    .map(|param| param.default_value.clone())
                     .collect();
                 self.register_tuple_structs(return_type);
                 for p in params {
@@ -249,6 +274,7 @@ impl C99Generator {
                     ns: self.ns_prefix.clone(),
                     ret: return_type.clone(),
                     params: sig_params,
+                    default_values,
                     is_method: false,
                     impl_target: None,
                     is_inline: *is_inline,
@@ -298,7 +324,6 @@ impl C99Generator {
             | Decl::DefineDecl { .. }
             | Decl::CompileDecl { .. }
             | Decl::MacroDecl { .. } => {}
-            Decl::MachineDecl { .. } => return Err(unsupported("machine")),
             // Blueprint declarations are skipped during collection; if a
             // blueprint type is actually used in generated code, `c_type`
             // will emit a clean error. This allows unused blueprint
@@ -310,12 +335,37 @@ impl C99Generator {
                     self.unsupported_types.insert(name.clone());
                 }
             }
-            // Enum declarations are skipped during collection; if an enum
-            // type is actually used in generated code, `c_type` will emit a
-            // clean error. This allows unused enum declarations (e.g. std
-            // prelude types) to be ignored.
-            Decl::EnumDecl { name, .. } => {
-                self.unsupported_types.insert(name.clone());
+            Decl::EnumDecl {
+                name,
+                variants,
+                generics,
+                ..
+            } => {
+                if !generics.is_empty() {
+                    self.unsupported_types.insert(name.clone());
+                    return Ok(());
+                }
+                let mut next_tag = 0_i128;
+                let enum_variants = variants
+                    .iter()
+                    .map(|variant| {
+                        let tag = match variant.discriminant.as_ref() {
+                            Some(Expr::LiteralInt(value)) => *value,
+                            _ => next_tag,
+                        };
+                        next_tag = tag.saturating_add(1);
+                        EnumVariantDef {
+                            name: variant.name.clone(),
+                            tag,
+                            payload: variant.payload.clone(),
+                        }
+                    })
+                    .collect();
+                self.enums.push(EnumDef {
+                    name: name.clone(),
+                    variants: enum_variants,
+                    module: self.current_module.clone(),
+                });
             }
             // All other declaration kinds are compile-time constructs or
             // outside the C99 subset; emit a clean error.
@@ -346,6 +396,7 @@ impl C99Generator {
                 }
                 let is_instance = m.is_instance_method();
                 let mut sig_params: Vec<(String, BaseType)> = Vec::new();
+                let mut default_values = Vec::new();
                 if is_instance {
                     let struct_ty = BaseType::Struct {
                         name: target.to_string(),
@@ -357,9 +408,11 @@ impl C99Generator {
                         "this".to_string(),
                         BaseType::RawPointer(Box::new(struct_ty)),
                     ));
+                    default_values.push(None);
                 }
                 for p in params {
-                    sig_params.push((p.name.clone(), p.type_node.clone()));
+                    sig_params.push((p.name.clone(), self.inferred_parameter_type(p)));
+                    default_values.push(p.default_value.clone());
                 }
                 self.register_tuple_structs(return_type);
                 for p in params {
@@ -372,6 +425,7 @@ impl C99Generator {
                     ns: self.ns_prefix.clone(),
                     ret: return_type.clone(),
                     params: sig_params,
+                    default_values,
                     is_method: true,
                     impl_target: Some(target.to_string()),
                     is_inline: *is_inline,

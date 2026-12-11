@@ -56,10 +56,12 @@ fn main() -> int32 {
     println("r.res: ", r.res); // EXPECT: r.res: 0
     println("r.ok: ", r.ok); // EXPECT: r.ok: false
 
-    int x = divide(10, 0);
+    (x, x_ok) := divide(10, 0);
     println("x: ", x); // EXPECT: x: 0
-    int y = divide(10, 2);
+    if (x_ok) return 1;
+    (y, y_ok) := divide(10, 2);
     println("y: ", y); // EXPECT: y: 5
+    if (!y_ok) return 1;
 
     Cat cat;
     cat.age = 3;

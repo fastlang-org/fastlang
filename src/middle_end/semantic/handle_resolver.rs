@@ -220,29 +220,7 @@ pub fn build_blueprint_from_base_type(
                 }
             }
         }
-        BaseType::Machine {
-            fields, methods, ..
-        } => {
-            for (f_name, f_type) in fields.as_ref() {
-                bp.fields.insert(f_name.clone(), f_type.clone());
-            }
-            for (m_name, fn_type) in methods.as_ref() {
-                let hk = HandleMethods::from_str(m_name.as_str());
-                let sig = FnSignature {
-                    name: fn_type.name.clone(),
-                    generics: fn_type.generics.clone(),
-                    params: fn_type.params.clone(),
-                    return_type: fn_type.return_type.clone(),
-                    is_virtual: false,
-                    is_abstract: false,
-                };
-                if hk != HandleMethods::NotFound {
-                    bp.define_handle(hk, sig);
-                } else {
-                    bp.methods.insert(m_name.clone(), sig);
-                }
-            }
-        }
+
         BaseType::Block { methods, .. } => {
             for (m_name, fn_type) in methods.as_ref() {
                 let hk = HandleMethods::from_str(m_name.as_str());

@@ -73,6 +73,7 @@ impl SemanticAnalyzer {
             Expr::LiteralBool(_) => Ok("bool".to_string()),
             Expr::LiteralVoid => Ok("void".to_string()),
             Expr::LiteralUndefined => Ok("undefined".to_string()),
+            Expr::Label(_) => Ok("str".to_string()),
 
             Expr::ArrayLiteral(elements) => {
                 if elements.is_empty() {
@@ -262,9 +263,7 @@ impl SemanticAnalyzer {
                         }
                     }
                 }
-                if name.starts_with('@') {
-                    return Ok("str".to_string());
-                }
+
                 if self.scope.in_struct || self.scope.in_class {
                     return Ok("unknown".to_string());
                 }
@@ -280,21 +279,6 @@ impl SemanticAnalyzer {
                 property,
             } => {
                 if namespace.starts_with('@') {
-                    if let Some(ref m_name) = self.scope.current_machine {
-                        let clean_lbl = namespace.replace("@", "");
-                        if let Some(labels_map) = self.machine_labels.get(m_name) {
-                            if let Some(vars_map) = labels_map
-                                .get(&clean_lbl)
-                                .or_else(|| labels_map.get(namespace))
-                            {
-                                if let Expr::Identifier(prop_name) = &**property {
-                                    if let Some(t_node) = vars_map.get(prop_name) {
-                                        return Ok(t_node.as_str());
-                                    }
-                                }
-                            }
-                        }
-                    }
                     if let Expr::Identifier(prop_name) = &**property {
                         if let Some(info) = self.current_env.borrow().lookup(prop_name) {
                             return Ok(info.type_str());
@@ -1009,7 +993,11 @@ impl SemanticAnalyzer {
                                             &sig.params,
                                             &call_generics,
                                             &ufcs_arg_types,
-                                            &self.fn_generic_defaults.get(property).cloned().unwrap_or_default(),
+                                            &self
+                                                .fn_generic_defaults
+                                                .get(property)
+                                                .cloned()
+                                                .unwrap_or_default(),
                                         );
                                         let resolved_ret =
                                             sig.return_type.substitute_generics(&generic_map);
@@ -1302,7 +1290,11 @@ impl SemanticAnalyzer {
                                     params,
                                     &call_generics,
                                     &arg_types,
-                                    &self.fn_generic_defaults.get(name).cloned().unwrap_or_default(),
+                                    &self
+                                        .fn_generic_defaults
+                                        .get(name)
+                                        .cloned()
+                                        .unwrap_or_default(),
                                 );
                                 let resolved_ret = return_type.substitute_generics(&generic_map);
 
@@ -1475,7 +1467,11 @@ impl SemanticAnalyzer {
                                             &sig.params,
                                             &call_generics,
                                             &arg_types,
-                                            &self.fn_generic_defaults.get(name).cloned().unwrap_or_default(),
+                                            &self
+                                                .fn_generic_defaults
+                                                .get(name)
+                                                .cloned()
+                                                .unwrap_or_default(),
                                         );
                                         let resolved_ret =
                                             sig.return_type.substitute_generics(&generic_map);
@@ -1513,7 +1509,11 @@ impl SemanticAnalyzer {
                                 params,
                                 &call_generics,
                                 &arg_types,
-                                &self.fn_generic_defaults.get(name).cloned().unwrap_or_default(),
+                                &self
+                                    .fn_generic_defaults
+                                    .get(name)
+                                    .cloned()
+                                    .unwrap_or_default(),
                             );
                             let resolved_ret = return_type.substitute_generics(&generic_map);
                             return Ok(resolved_ret.as_str());
@@ -1570,7 +1570,6 @@ impl SemanticAnalyzer {
                     .scope
                     .current_type_name
                     .clone()
-                    .or_else(|| self.scope.current_machine.clone())
                     .unwrap_or_else(|| "object".to_string()))
             }
 

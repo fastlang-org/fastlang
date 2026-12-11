@@ -322,7 +322,6 @@ impl Scanner {
             "static" => Some(TokenKind::Static),
             "abstract" => Some(TokenKind::Abstract),
             "virtual" => Some(TokenKind::Virtual),
-            "machine" => Some(TokenKind::TypeMachine),
 
             // memory / instances
             "this" => Some(TokenKind::This),

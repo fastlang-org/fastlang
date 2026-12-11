@@ -225,14 +225,14 @@ pub enum TokenKind {
     Extends,     // extends
     Super,       // super
 
-    Import,      // import
-    Extern,      // extern
-    As,          // as
-    Define,      // define
-    Abstract,    // abstract
-    Virtual,     // virtual
-    TypeMachine, // machine
-    New,         // new
+    Import,   // import
+    Extern,   // extern
+    As,       // as
+    Define,   // define
+    Abstract, // abstract
+    Virtual,  // virtual
+
+    New, // new
 
     This,   // this
     Global, // global
@@ -401,7 +401,7 @@ impl TokenKind {
             TokenKind::Define => "define",
             TokenKind::Abstract => "abstract",
             TokenKind::Virtual => "virtual",
-            TokenKind::TypeMachine => "machine",
+
             TokenKind::New => "new",
             TokenKind::This => "this",
             TokenKind::Global => "global",

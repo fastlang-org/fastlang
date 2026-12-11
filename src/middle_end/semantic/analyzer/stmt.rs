@@ -1115,6 +1115,21 @@ impl SemanticAnalyzer {
             ));
         }
 
+        if op == "="
+            && !matches!(BaseType::from_str(&target_type), BaseType::Tuple(_))
+            && matches!(BaseType::from_str(&expr_type), BaseType::Tuple(_))
+        {
+            let tuple_display =
+                super::decl::vars::diagnostic_type_name(&BaseType::from_str(&expr_type));
+            let target_display =
+                super::decl::vars::diagnostic_type_name(&BaseType::from_str(&target_type));
+            return Err(format!(
+                "Semantic Error: cannot assign tuple `{}` to `{}`; destructure it: `(r, ok) := f()` or use `.get_or(default)`; at binding `{}`",
+                tuple_display,
+                target_display,
+                target.as_str()
+            ));
+        }
         if op != "=" {
             return self.verify_operator_overload(&target_type, &expr_type, op, target);
         }

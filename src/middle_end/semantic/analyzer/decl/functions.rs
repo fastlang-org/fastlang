@@ -2,6 +2,63 @@ use super::super::*;
 use super::params_match_by_type;
 use std::collections::HashMap;
 
+fn collect_goto_targets(stmts: &[Stmt], targets: &mut Vec<String>) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::GotoStmt(Expr::Label(name)) | Stmt::GotoStmt(Expr::Identifier(name)) => {
+                targets.push(name.trim_start_matches('@').to_string())
+            }
+            Stmt::Block(inner) | Stmt::ThisBlock(inner) | Stmt::Splice(inner) => {
+                collect_goto_targets(inner, targets)
+            }
+            Stmt::IfStmt {
+                then_block,
+                else_block,
+                ..
+            } => {
+                collect_goto_targets(then_block, targets);
+                if let Some(block) = else_block {
+                    collect_goto_targets(block, targets);
+                }
+            }
+            Stmt::WhileStmt {
+                body: EitherBlock::Inline(inner),
+                ..
+            }
+            | Stmt::DoWhileStmt {
+                body: EitherBlock::Inline(inner),
+                ..
+            } => collect_goto_targets(inner, targets),
+            Stmt::ForStmt { init, body, .. } => {
+                if let Some(init) = init {
+                    collect_goto_targets(std::slice::from_ref(init), targets);
+                }
+                if let EitherBlock::Inline(inner) = body {
+                    collect_goto_targets(inner, targets);
+                }
+            }
+            Stmt::ForIn { body, .. } => collect_goto_targets(body, targets),
+            Stmt::ForInStmt {
+                body: EitherBlock::Inline(inner),
+                ..
+            } => collect_goto_targets(inner, targets),
+            Stmt::LoopStmt {
+                body: EitherBlock::Inline(inner),
+                ..
+            } => collect_goto_targets(inner, targets),
+            Stmt::SwitchStmt { cases, .. } => collect_goto_targets(cases, targets),
+            Stmt::CaseStmt { body, .. } => collect_goto_targets(body, targets),
+            Stmt::TryCatchStmt { try_block, catches } => {
+                collect_goto_targets(try_block, targets);
+                for catch in catches {
+                    collect_goto_targets(&catch.body, targets);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 impl SemanticAnalyzer {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn visit_fn_decl(
@@ -11,6 +68,8 @@ impl SemanticAnalyzer {
         params: &[Param],
         return_type: &BaseType,
         body: &[Stmt],
+        labels: &[Decl],
+        handle_block: &[Decl],
         is_virtual: bool,
         is_abstract: bool,
         is_prototype: bool,
@@ -31,8 +90,34 @@ impl SemanticAnalyzer {
         for p in &mut resolved_params {
             if let Some(ref def_val) = p.default_value {
                 let inferred = self.visit_expression(def_val)?;
-                if matches!(p.type_node, BaseType::Unknown) {
-                    if let Some(bp) = self.current_env.borrow().lookup_blueprint(&inferred) {
+                if matches!(p.type_node, BaseType::Unknown | BaseType::Auto) {
+                    let generic_name = generics
+                        .iter()
+                        .find_map(|generic| match generic {
+                            BaseType::GenericParam(name) if name == &inferred => Some(name.clone()),
+                            BaseType::Blueprint { name, .. } if name == &inferred => {
+                                Some(name.clone())
+                            }
+                            _ => None,
+                        })
+                        .or_else(|| {
+                            let info = self.current_env.borrow().lookup(&inferred)?;
+                            let type_node = match info.kind {
+                                SymbolKind::Variable { type_node, .. } => type_node,
+                                _ => return None,
+                            };
+                            match type_node {
+                                BaseType::Type(inner) => match *inner {
+                                    BaseType::GenericParam(name) => Some(name),
+                                    _ => None,
+                                },
+                                BaseType::GenericParam(name) => Some(name),
+                                _ => None,
+                            }
+                        });
+                    if let Some(name) = generic_name {
+                        p.type_node = BaseType::GenericParam(name);
+                    } else if let Some(bp) = self.current_env.borrow().lookup_blueprint(&inferred) {
                         if bp.is_class {
                             p.type_node = BaseType::Class {
                                 name: inferred.clone(),
@@ -351,6 +436,87 @@ impl SemanticAnalyzer {
         self.record_type_dependencies(&resolved_fn_return);
         for s in body {
             self.visit_statement(s)?;
+        }
+
+        {
+            let label_names: std::collections::HashSet<String> = labels
+                .iter()
+                .filter_map(|decl| match decl {
+                    Decl::LabelDecl { name, .. } => Some(name.trim_start_matches('@').to_string()),
+                    _ => None,
+                })
+                .collect();
+            let mut goto_targets = Vec::new();
+            collect_goto_targets(body, &mut goto_targets);
+            for label in labels {
+                if let Decl::LabelDecl {
+                    body: label_body, ..
+                } = label
+                {
+                    collect_goto_targets(label_body, &mut goto_targets);
+                }
+            }
+            for handle in handle_block {
+                if let Decl::FnDecl {
+                    body: handle_body, ..
+                } = handle
+                {
+                    collect_goto_targets(handle_body, &mut goto_targets);
+                }
+            }
+            if let Some(target) = goto_targets
+                .iter()
+                .find(|target| !label_names.contains(*target))
+            {
+                return Err(format!(
+                    "Semantic Error: goto target '@{}' is not declared in function '{}'",
+                    target, name
+                ));
+            }
+        }
+        for label in labels {
+            if let Decl::LabelDecl {
+                name: label_name,
+                body: label_body,
+                ..
+            } = label
+            {
+                self.visit_label_decl(label_name, label_body)?;
+            }
+        }
+        for handle in handle_block {
+            if let Decl::FnDecl {
+                params: handle_params,
+                body: handle_body,
+                ..
+            } = handle
+            {
+                self.enter_scope();
+                for param in handle_params {
+                    let type_node = self.resolve_type(&param.type_node);
+                    let info = SymbolInfo {
+                        name: param.name.clone(),
+                        kind: SymbolKind::Variable {
+                            type_node,
+                            editability: Editability::NotEditable,
+                            is_array: false,
+                        },
+                        visibility: Visibility::Private,
+                        dependencies: Vec::new(),
+                        is_used: true,
+                        is_param: true,
+                        is_uninitialized: false,
+                        is_compilable: false,
+                    };
+                    self.current_env
+                        .borrow_mut()
+                        .define(param.name.clone(), info)?;
+                }
+                for statement in handle_body {
+                    self.visit_statement(statement)?;
+                }
+                self.leave_scope();
+            }
         }
 
         if name != "main"
