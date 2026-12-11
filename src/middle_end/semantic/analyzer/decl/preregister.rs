@@ -34,6 +34,31 @@ impl SemanticAnalyzer {
                 }
                 self.current_env = prev_env;
             }
+            Decl::StructDecl {
+                name,
+                generics,
+                generic_defaults,
+                visibility,
+                ..
+            } => {
+                if !generic_defaults.is_empty() {
+                    self.type_generic_defaults
+                        .insert(name.clone(), generic_defaults.iter().cloned().collect());
+                }
+                let mut blueprint = self
+                    .current_env
+                    .borrow()
+                    .lookup_blueprint(name)
+                    .unwrap_or_else(|| BlueprintData::new(name.clone()));
+                blueprint.generics = generics.iter().map(|generic| generic.as_str()).collect();
+                self.current_env
+                    .borrow_mut()
+                    .define_blueprint(name.clone(), blueprint);
+                let symbol = self.make_blueprint_symbol(name, visibility.clone());
+                self.current_env
+                    .borrow_mut()
+                    .define_or_update(name.clone(), symbol);
+            }
             Decl::CompileDecl { name, decls } => {
                 for d in decls {
                     match d {
@@ -108,7 +133,6 @@ impl SemanticAnalyzer {
                                 generics: generics.clone(),
                                 params: params.clone(),
                                 return_type: return_type.clone(),
-                                is_virtual: false,
                                 is_abstract: false,
                             };
                             let entry = self.fn_overloads.entry(f_name.clone()).or_default();
@@ -146,7 +170,7 @@ impl SemanticAnalyzer {
                                     ty: BaseType::from_impl_target(target, target_generics),
                                     fields: std::collections::HashMap::new(),
                                     methods: std::collections::HashMap::new(),
-                                    constructor: None,
+                                    constructor_overloads: Vec::new(),
                                     handles: vec![],
                                     handle_signatures: std::collections::HashMap::new(),
                                     vars: std::collections::HashMap::new(),
@@ -276,7 +300,7 @@ impl SemanticAnalyzer {
                         ty: BaseType::from_impl_target(target, target_generics),
                         fields: std::collections::HashMap::new(),
                         methods: std::collections::HashMap::new(),
-                        constructor: None,
+                        constructor_overloads: Vec::new(),
                         handles: vec![],
                         handle_signatures: std::collections::HashMap::new(),
                         vars: std::collections::HashMap::new(),
@@ -304,6 +328,23 @@ impl SemanticAnalyzer {
                                 mode: ExecutionMode::Runtime,
                             },
                         );
+                        if name == "init" && !static_block.contains(m) {
+                            let key = format!("{}::init", target);
+                            let signature = FnSignature {
+                                name: key.clone(),
+                                generics: generics.clone(),
+                                params: params.clone(),
+                                return_type: return_type.clone(),
+                                is_abstract: false,
+                            };
+                            let overloads = self.fn_overloads.entry(key).or_default();
+                            if !overloads.iter().any(|existing| {
+                                params_match_by_type(&existing.params, &signature.params)
+                                    && existing.generics == signature.generics
+                            }) {
+                                overloads.push(signature);
+                            }
+                        }
                     }
                 }
                 for h in handle_block {
@@ -356,7 +397,6 @@ impl SemanticAnalyzer {
                 params,
                 return_type,
                 body,
-                is_virtual,
                 is_abstract,
                 ..
             } => {
@@ -369,7 +409,6 @@ impl SemanticAnalyzer {
                     generics: generics.clone(),
                     params: params.clone(),
                     return_type: return_type.clone(),
-                    is_virtual: *is_virtual,
                     is_abstract: *is_abstract,
                 };
                 let entry = self.fn_overloads.entry(name.clone()).or_default();
@@ -466,52 +505,6 @@ impl SemanticAnalyzer {
                     .borrow_mut()
                     .define_or_update(name.clone(), info);
             }
-            Decl::ClassDecl {
-                visibility,
-                name,
-                generics,
-                generic_defaults,
-                extends,
-                ..
-            } => {
-                if !generic_defaults.is_empty() {
-                    self.type_generic_defaults
-                        .insert(name.clone(), generic_defaults.iter().cloned().collect());
-                }
-                let mut bp = self
-                    .current_env
-                    .borrow()
-                    .lookup_blueprint(name)
-                    .unwrap_or_else(|| BlueprintData::new(name.clone()));
-                bp.is_class = true;
-                bp.generics = generics.iter().map(|g| g.as_str()).collect();
-                self.current_env
-                    .borrow_mut()
-                    .define_blueprint(name.to_string(), bp);
-                let info = self.make_blueprint_symbol(name, visibility.clone());
-                self.current_env
-                    .borrow_mut()
-                    .define_or_update(name.clone(), info);
-                if let Some(parent) = extends {
-                    self.class_hierarchy.insert(name.clone(), parent.clone());
-                }
-            }
-            Decl::StructDecl {
-                visibility, name, ..
-            } => {
-                let bp = self
-                    .current_env
-                    .borrow()
-                    .lookup_blueprint(name)
-                    .unwrap_or_else(|| BlueprintData::new(name.clone()));
-                self.current_env
-                    .borrow_mut()
-                    .define_blueprint(name.to_string(), bp);
-                let info = self.make_blueprint_symbol(name, visibility.clone());
-                self.current_env
-                    .borrow_mut()
-                    .define_or_update(name.clone(), info);
-            }
             Decl::EnumDecl {
                 visibility,
                 name,
@@ -567,7 +560,7 @@ impl SemanticAnalyzer {
                         },
                         fields: HashMap::new(),
                         methods: HashMap::new(),
-                        constructor: None,
+                        constructor_overloads: Vec::new(),
                         handles: vec![],
                         handle_signatures: HashMap::new(),
                         vars: HashMap::new(),

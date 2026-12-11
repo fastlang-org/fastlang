@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 // ─────────────────────────────────────────────────────────────────────────────
-// BlueprintData — encapsulates composite types (Custom, Class, Struct, Enum)
+// BlueprintData — encapsulates composite types (Blueprint, Struct, Enum)
 // Constructed from TypeMetadata or directly from the AST Declaration
 // ─────────────────────────────────────────────────────────────────────────────
 #[derive(Debug, Clone)]
@@ -13,7 +13,6 @@ pub struct FnSignature {
     pub generics: Vec<BaseType>,
     pub params: Vec<Param>,
     pub return_type: BaseType,
-    pub is_virtual: bool,
     pub is_abstract: bool,
 }
 
@@ -22,18 +21,18 @@ pub struct BlueprintData {
     pub name: String,
     pub fields: HashMap<String, BaseType>,
     pub methods: HashMap<String, FnSignature>,
+    pub constructor_overloads: Vec<FnSignature>,
     pub handles: HashSet<HandleMethods>,
     pub handle_signatures: HashMap<String, FnSignature>,
     pub settings: HashSet<Setting>,
     pub generics: Vec<String>,
     pub params: Vec<Param>,
     pub variants: Vec<EnumVariant>,
-    pub is_class: bool,
     pub private_fields: HashSet<String>,
     pub private_methods: HashSet<String>,
     pub protected_fields: HashSet<String>,
     pub protected_methods: HashSet<String>,
-    /// Parent type names from `extends` / `#[extend(...)]` (for protected access).
+    /// Parent type names from `#[extend(...)]` (for protected access).
     pub parents: Vec<String>,
 }
 
@@ -43,13 +42,13 @@ impl BlueprintData {
             name: name.into(),
             fields: HashMap::new(),
             methods: HashMap::new(),
+            constructor_overloads: Vec::new(),
             handles: HashSet::new(),
             handle_signatures: HashMap::new(),
             settings: HashSet::new(),
             generics: Vec::new(),
             params: Vec::new(),
             variants: Vec::new(),
-            is_class: false,
             private_fields: HashSet::new(),
             private_methods: HashSet::new(),
             protected_fields: HashSet::new(),
@@ -86,7 +85,6 @@ impl BlueprintData {
             }
             let param_type = sig.params[0].type_node.as_str();
             let clean_p = param_type
-                .trim_start_matches("class::")
                 .trim_start_matches("struct::")
                 .trim_start_matches("blueprint::")
                 .trim_start_matches('.')
@@ -164,7 +162,6 @@ impl BlueprintData {
                     name: sig.name.clone(),
                     params: new_params,
                     return_type: new_ret,
-                    is_virtual: sig.is_virtual,
                     is_abstract: sig.is_abstract,
                     generics: sig.generics.clone(),
                 },
@@ -190,7 +187,6 @@ impl BlueprintData {
                     name: sig.name.clone(),
                     params: new_params,
                     return_type: new_ret,
-                    is_virtual: sig.is_virtual,
                     is_abstract: sig.is_abstract,
                     generics: sig.generics.clone(),
                 },
@@ -201,13 +197,13 @@ impl BlueprintData {
             name: self.name.clone(),
             fields: new_fields,
             methods: new_methods,
+            constructor_overloads: self.constructor_overloads.clone(),
             handles: self.handles.clone(),
             handle_signatures: new_handle_signatures,
             settings: self.settings.clone(),
             generics: Vec::new(),
             params: self.params.clone(),
             variants: self.variants.clone(),
-            is_class: self.is_class,
             private_fields: self.private_fields.clone(),
             private_methods: self.private_methods.clone(),
             protected_fields: self.protected_fields.clone(),
@@ -241,7 +237,7 @@ pub enum SymbolKind {
         return_type: BaseType,
         body: Vec<Stmt>,
     },
-    /// blueprint definition (class, struct, custom, enum)
+    /// composite type definition (struct, custom, enum)
     Blueprint,
     /// label
     Label,
@@ -561,9 +557,6 @@ impl Environment {
                 | BaseType::Struct {
                     name: next_name, ..
                 }
-                | BaseType::Class {
-                    name: next_name, ..
-                }
                 | BaseType::Enum {
                     name: next_name, ..
                 } = inner_base
@@ -611,7 +604,6 @@ impl Environment {
             let target_name = match &aliased {
                 BaseType::Blueprint { name, .. }
                 | BaseType::Struct { name, .. }
-                | BaseType::Class { name, .. }
                 | BaseType::Enum { name, .. } => name.clone(),
                 BaseType::Array { .. } => "array".to_string(),
                 _ => aliased.get_name(),
@@ -639,9 +631,9 @@ impl Environment {
         None
     }
 
-    /// Extract blueprint name from generic types like "class::Node" -> "Node"
+    /// Extract blueprint name from qualified composite types.
     pub fn extract_blueprint_name(type_str: &str) -> Option<&str> {
-        for prefix in &["class::", "struct::", "enum::", "blueprint::"] {
+        for prefix in &["struct::", "enum::", "blueprint::"] {
             if type_str.starts_with(prefix) {
                 return Some(type_str.trim_start_matches(prefix));
             }

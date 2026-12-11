@@ -25,7 +25,6 @@ pub(crate) use type_system::{extract_type_args_from_str, strip_wrapper};
 // ============================================================
 #[derive(Debug, Clone, Default)]
 pub struct ScopeContext {
-    pub in_class: bool,
     pub in_struct: bool,
     pub in_statement_scope: bool,
     pub in_generic_template: bool,
@@ -39,7 +38,7 @@ impl ScopeContext {
     }
 
     pub fn is_member_context(&self) -> bool {
-        self.in_class || self.in_struct || self.current_type_name.is_some()
+        self.in_struct || self.current_type_name.is_some()
     }
 }
 
@@ -83,7 +82,7 @@ pub struct SemanticAnalyzer {
     pub macro_aliases: HashMap<String, String>,
     pub fn_aliases: HashMap<String, String>,
 
-    pub class_hierarchy: HashMap<String, String>,
+    pub type_hierarchy: HashMap<String, String>,
     pub target_backend: String,
     /// Methods that use `this` (instance methods), keyed as "Type::method".
     /// Populated from `impl`/`handle` blocks; used to reject static calls
@@ -122,7 +121,7 @@ impl SemanticAnalyzer {
             macro_aliases: HashMap::new(),
             fn_aliases: HashMap::new(),
 
-            class_hierarchy: HashMap::new(),
+            type_hierarchy: HashMap::new(),
             instance_methods: HashSet::new(),
             forward_prototypes: Vec::new(),
             fn_implementations: Vec::new(),
@@ -325,15 +324,15 @@ impl SemanticAnalyzer {
             if let Some(idx) = curr.find("::") {
                 let (type_part, method_part) = curr.split_at(idx);
                 let method_name = &method_part[2..];
-                // Check if type_part has a base class
-                if let Some(base) = self.class_hierarchy.get(type_part) {
+                // Include inherited methods referenced by an extending type.
+                if let Some(base) = self.type_hierarchy.get(type_part) {
                     let base_method = format!("{}::{}", base, method_name);
                     if reachable.insert(base_method.clone()) {
                         queue.push(base_method);
                     }
                 }
-                // Check if any derived class of type_part is in reachable
-                for (derived, base) in &self.class_hierarchy {
+                // Include methods for types extending the referenced base.
+                for (derived, base) in &self.type_hierarchy {
                     if base == type_part && reachable.contains(derived) {
                         let derived_method = format!("{}::{}", derived, method_name);
                         if reachable.insert(derived_method.clone()) {
@@ -390,8 +389,7 @@ impl SemanticAnalyzer {
                 {
                     queue.push(drop_sym);
                 }
-                // If curr is a derived class, check if any virtual methods of its base were already reached
-                if let Some(base) = self.class_hierarchy.get(&curr) {
+                if let Some(base) = self.type_hierarchy.get(&curr) {
                     for sym in &reachable.clone() {
                         if let Some(idx) = sym.find("::") {
                             let (t, m) = sym.split_at(idx);

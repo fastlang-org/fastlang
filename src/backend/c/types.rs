@@ -54,9 +54,8 @@ pub fn c_type(bt: &BaseType) -> Result<String, String> {
         // Dynamic arrays lower to pointers to the element type in C99.
         BaseType::Array { base_type, .. } => Ok(format!("{}*", c_type(base_type)?)),
         BaseType::Struct { name, .. }
-        | BaseType::Class { name, .. }
         | BaseType::Block { name, .. } => Ok(name.clone()),
-        // Blueprints that refer to user-defined types (structs/classes) map
+        // Blueprints that refer to user-defined types map
         // to their name; generic parameters and unresolved blueprints are
         // not implemented yet (needs monomorphization).
         BaseType::Blueprint { name, .. } => {

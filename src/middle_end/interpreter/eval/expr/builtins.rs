@@ -221,7 +221,7 @@ impl Interpreter {
         let mut clean = type_str.trim();
         loop {
             let mut changed = false;
-            for prefix in &["blueprint::", "struct::", "class::", "enum::", "fast_std::"] {
+            for prefix in &["blueprint::", "struct::", "enum::", "fast_std::"] {
                 if clean.starts_with(prefix) {
                     clean = &clean[prefix.len()..];
                     changed = true;

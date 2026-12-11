@@ -21,7 +21,7 @@ pub struct CodeGenerator {
     pub(crate) function_handles: HashMap<String, Vec<Decl>>,
     pub(crate) struct_field_counts: HashMap<String, usize>,
     pub(crate) struct_field_types: HashMap<String, HashMap<String, String>>,
-    pub(crate) current_class_name: Option<String>,
+    pub(crate) current_type_name: Option<String>,
     pub(crate) current_fn_name: Option<String>,
     pub(crate) fn_return_types: HashMap<String, String>,
     pub(crate) method_return_types: HashMap<String, String>,
@@ -31,7 +31,7 @@ pub struct CodeGenerator {
     pub(crate) in_primitive_impl: bool,
     pub(crate) current_primitive_target: Option<String>,
     pub(crate) yield_counter: usize,
-    pub(crate) in_class_or_scope: bool,
+    pub(crate) in_type_scope: bool,
 
     pub(crate) current_block_vars: Option<HashSet<String>>,
     pub(crate) variadic_packs: HashSet<String>,
@@ -82,7 +82,7 @@ impl CodeGenerator {
             function_handles: HashMap::new(),
             struct_field_counts: HashMap::new(),
             struct_field_types: HashMap::new(),
-            current_class_name: None,
+            current_type_name: None,
             current_fn_name: None,
             fn_return_types: HashMap::new(),
             method_return_types: HashMap::new(),
@@ -92,7 +92,7 @@ impl CodeGenerator {
             in_primitive_impl: false,
             current_primitive_target: None,
             yield_counter: 0,
-            in_class_or_scope: false,
+            in_type_scope: false,
 
             current_block_vars: None,
             variadic_packs: HashSet::new(),
@@ -176,7 +176,7 @@ impl CodeGenerator {
                                 (
                                     format!(
                                         "{}&",
-                                        self.current_class_name.as_deref().unwrap_or("auto")
+                                        self.current_type_name.as_deref().unwrap_or("auto")
                                     ),
                                     true,
                                 )
@@ -406,7 +406,7 @@ impl CodeGenerator {
                         generic_defaults,
                         ..
                     }
-                    | Decl::ClassDecl {
+                    | Decl::StructDecl {
                         name,
                         generics,
                         generic_defaults,
@@ -470,67 +470,6 @@ impl CodeGenerator {
                         .insert(sd.target_field.clone());
                 }
             } else if let Stmt::Declaration(Decl::StructDecl {
-                name,
-                public_block,
-                private_block,
-                protected_block,
-                handle_block,
-                ..
-            }) = stmt
-            {
-                let cnt = public_block
-                    .iter()
-                    .chain(private_block.iter())
-                    .filter(|d| matches!(d, Decl::VarDecl { .. }))
-                    .count();
-                self.struct_field_counts.insert(name.clone(), cnt);
-                self.target_handle_methods
-                    .entry(name.clone())
-                    .or_default()
-                    .extend(handle_block.clone());
-                let mut fields_map = HashMap::new();
-                for d in public_block
-                    .iter()
-                    .chain(private_block.iter())
-                    .chain(protected_block.iter())
-                {
-                    if let Decl::VarDecl {
-                        name: f_name,
-                        type_node,
-                        ..
-                    } = d
-                    {
-                        fields_map.insert(f_name.clone(), type_to_cpp(type_node));
-                    }
-                }
-                for d in public_block
-                    .iter()
-                    .chain(private_block.iter())
-                    .chain(protected_block.iter())
-                {
-                    if let Decl::FnDecl {
-                        name: m_name,
-                        return_type: m_ret,
-                        ..
-                    } = d
-                    {
-                        self.method_return_types
-                            .insert(format!("{}::{}", name, m_name), type_to_cpp(m_ret));
-                        if let Some(tuple_name) = m_ret.tuple_struct_name() {
-                            self.tuple_fields
-                                .insert(tuple_name, m_ret.tuple_field_names());
-                        }
-                    }
-                }
-                let clean_name = if let Some(idx) = name.find('<') {
-                    name[..idx].to_string()
-                } else {
-                    name.clone()
-                };
-                self.struct_field_types
-                    .insert(clean_name, fields_map.clone());
-                self.struct_field_types.insert(name.clone(), fields_map);
-            } else if let Stmt::Declaration(Decl::ClassDecl {
                 name,
                 public_block,
                 private_block,
@@ -762,6 +701,8 @@ impl CodeGenerator {
                     }
                 }
                 collect_inner_namespaces(decls, name, &mut self.namespaces);
+                let nested: Vec<Stmt> = decls.iter().cloned().map(Stmt::Declaration).collect();
+                self.scan_declarations(&nested);
             } else if let Stmt::Declaration(Decl::DefineDecl {
                 name,
                 type_alias: Some(t),
@@ -954,14 +895,6 @@ impl CodeGenerator {
                         handle_block,
                         static_block,
                         ..
-                    }
-                    | Decl::ClassDecl {
-                        public_block,
-                        private_block,
-                        protected_block,
-                        handle_block,
-                        static_block,
-                        ..
                     } => {
                         for d in public_block
                             .iter()
@@ -1127,36 +1060,28 @@ impl CodeGenerator {
         // `using namespace X;` before X's declaration.
 
         for stmt in &flat_ast {
-            match stmt {
-                Stmt::Declaration(Decl::ClassDecl { name, generics, .. }) => {
-                    if !generics.is_empty() {
-                        let tparams: Vec<String> = generics
-                            .iter()
-                            .map(|g| {
-                                let s = g.as_str();
-                                if s.starts_with("...") {
-                                    let clean = s.trim_start_matches('.');
-                                    format!("typename {}, typename... _Rest_{}", clean, clean)
-                                } else {
-                                    format!("typename {}", s.trim_start_matches('.'))
-                                }
-                            })
-                            .collect();
-                        self.emit(&format!(
-                            "template <{}> class {};",
-                            tparams.join(", "),
-                            name
-                        ));
-                    } else {
-                        self.emit(&format!("class {};", name));
-                    }
+            if let Stmt::Declaration(Decl::StructDecl { name, generics, .. }) = stmt
+                && !self.foreign_types.contains(name)
+            {
+                if generics.is_empty() {
+                    self.emit(&format!("struct {};", name));
+                } else {
+                    let params = generics
+                        .iter()
+                        .map(|generic| match generic {
+                            BaseType::GenericParam(name) => {
+                                name.trim_start_matches('.').to_string()
+                            }
+                            _ => generic.as_str(),
+                        })
+                        .map(|name| format!("typename {}", name))
+                        .collect::<Vec<_>>();
+                    self.emit(&format!(
+                        "template <{}> struct {};",
+                        params.join(", "),
+                        name
+                    ));
                 }
-                Stmt::Declaration(Decl::StructDecl { name, .. }) => {
-                    if !self.foreign_types.contains(name) {
-                        self.emit(&format!("struct {};", name));
-                    }
-                }
-                _ => {}
             }
         }
 
@@ -1239,9 +1164,9 @@ impl CodeGenerator {
                             .collect();
                         self.emit(&format!("template <{}>", tparams.join(", ")));
                     }
-                    let old_class_name = self.current_class_name.clone();
+                    let old_type_name = self.current_type_name.clone();
                     let clean_name = name.split('<').next().unwrap_or(&name).trim().to_string();
-                    self.current_class_name = Some(clean_name);
+                    self.current_type_name = Some(clean_name);
                     self.emit(&format!("struct {} {{", name));
                     self.indent_level += 1;
 
@@ -1649,7 +1574,7 @@ impl CodeGenerator {
                             ));
                         }
                     }
-                    self.current_class_name = old_class_name;
+                    self.current_type_name = old_type_name;
                 }
                 _ => {
                     self.emit(&format!("// Unsupported BlueprintDef for {}", name));
@@ -1660,8 +1585,7 @@ impl CodeGenerator {
         // 1. Emit all top-level types (Enums, Structs, Classes, Arrays) first
         for stmt in ast {
             match &stmt {
-                Stmt::Declaration(Decl::ClassDecl { .. })
-                | Stmt::Declaration(Decl::StructDecl { .. })
+                Stmt::Declaration(Decl::StructDecl { .. })
                 | Stmt::Declaration(Decl::ArrayDecl { .. }) => {
                     self.visit_statement(stmt);
                 }
@@ -1952,15 +1876,14 @@ impl CodeGenerator {
             });
 
             if !has_main_scope {
-                // Wrap all non-class/struct/var/scope statements in int main()
+                // Wrap all non-type/var/scope statements in int main()
                 self.emit("int main() {");
                 self.indent_level += 1;
                 self.emit("try {");
                 self.indent_level += 1;
                 for stmt in ast {
                     match stmt {
-                        Stmt::Declaration(Decl::ClassDecl { .. })
-                        | Stmt::Declaration(Decl::StructDecl { .. })
+                        Stmt::Declaration(Decl::StructDecl { .. })
                         | Stmt::Declaration(Decl::ArrayDecl { .. })
                         | Stmt::Declaration(Decl::VarDecl { .. })
                         | Stmt::Declaration(Decl::DestructureDecl { .. })

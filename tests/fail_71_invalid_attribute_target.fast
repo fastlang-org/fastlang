@@ -1,0 +1,11 @@
+// #[extend] is only valid on struct declarations.
+#[extend(NotAType)]
+fn invalid_extend_target() -> int32 {
+    return 0;
+}
+
+fn main() -> int32 {
+    return 0;
+}
+
+// EXPECT_ERROR: attribute '#[extend]' is not valid on Fn

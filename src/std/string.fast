@@ -1,5 +1,5 @@
 // FastLang Standard Library: string (Dynamic Heap String)
-public class string -> {
+public struct string -> {
     private -> {
         char buffer[] = [];
         int32 length = 0;
@@ -73,20 +73,23 @@ public class string -> {
         }
     }
 
-    constructor -> {
-        init() -> {
-            this.capacity = 8;
-            this.length = 0;
-            this.buffer = new char[](8);
+}
+
+public impl string -> {
+    fn init() -> string {
+        this.capacity = 8;
+        this.length = 0;
+        this.buffer = new char[](8);
+        return this;
+    }
+    fn init(s: str) -> string {
+        int32 s_len = s.len;
+        this.capacity = s_len;
+        this.length = s_len;
+        this.buffer = new char[](s_len);
+        for (int32 i = 0; i < s_len; i = i + 1) {
+            this.buffer[i] = s[i];
         }
-        init(s: str) -> {
-            int32 s_len = s.len;
-            this.capacity = s_len;
-            this.length = s_len;
-            this.buffer = new char[](s_len);
-            for (int32 i = 0; i < s_len; i = i + 1) {
-                this.buffer[i] = s[i];
-            }
-        }
+        return this;
     }
 }

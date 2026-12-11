@@ -1,0 +1,59 @@
+// C99 compile-time #[extend] flattening and attribute behavior.
+import std::fmt::*;
+
+struct C99AttributeBase -> {
+    public int32 base_value = 0;
+    public int32 second_value = 0;
+}
+
+impl C99AttributeBase -> {
+    fn get_value() -> int32 {
+        return this.base_value;
+    }
+    fn base_total() -> int32 {
+        return this.base_value + this.second_value;
+    }
+}
+
+#[extend(C99AttributeBase)]
+struct C99AttributeChild -> {
+    public int32 child_value = 0;
+}
+
+impl C99AttributeChild -> {
+    #[override]
+    fn get_value() -> int32 {
+        return C99AttributeBase::get_value(this) + 1;
+    }
+    #[instance]
+    fn instance_value() -> int32 {
+        return 7;
+    }
+}
+
+#[deprecated("use c99_replacement_api")]
+fn c99_old_api() -> int32 {
+    return 1;
+}
+
+fn c99_replacement_api() -> int32 {
+    return 2;
+}
+
+#[must_use]
+fn c99_ignored_result() -> int32 {
+    return 3;
+}
+
+fn main() -> int32 {
+    C99AttributeChild child;
+    child.base_value = 20;
+    child.second_value = 22;
+    child.child_value = 5;
+    println("base-first fields: ", child.base_total()); // EXPECT: base-first fields: 42
+    println("super override: ", child.get_value()); // EXPECT: super override: 21
+    println("instance: ", child.instance_value()); // EXPECT: instance: 7
+    c99_old_api();
+    c99_ignored_result();
+    return 0;
+}

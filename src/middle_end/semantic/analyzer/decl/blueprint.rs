@@ -88,7 +88,6 @@ impl SemanticAnalyzer {
             match &meta.ty {
                 BaseType::Enum { generics, .. }
                 | BaseType::Blueprint { generics, .. }
-                | BaseType::Class { generics, .. }
                 | BaseType::Struct { generics, .. } => generics.len(),
                 BaseType::Array { .. } => 1,
                 _ => 0,
@@ -111,31 +110,6 @@ impl SemanticAnalyzer {
             ));
         }
 
-        let is_target_class = if let Some(meta) = &meta_opt {
-            matches!(&meta.ty, BaseType::Class { .. })
-        } else if let Some(bp) = self.current_env.borrow().lookup_blueprint(target) {
-            bp.is_class
-        } else {
-            false
-        };
-
-        if !is_target_class {
-            for m in methods
-                .iter()
-                .chain(static_block.iter())
-                .chain(handle_block.iter())
-            {
-                if let Decl::FnDecl {
-                    is_virtual: true, ..
-                } = m
-                {
-                    return Err(format!(
-                        "Semantic Error: 'virtual' modifier is only allowed in 'class' methods, not in '{}'",
-                        target
-                    ));
-                }
-            }
-        }
 
         let spec_key = if target_generics.is_empty()
             || target_generics
@@ -156,7 +130,7 @@ impl SemanticAnalyzer {
                     ty: BaseType::from_impl_target(target, target_generics),
                     fields: std::collections::HashMap::new(),
                     methods: std::collections::HashMap::new(),
-                    constructor: None,
+                    constructor_overloads: Vec::new(),
                     handles: vec![],
                     handle_signatures: std::collections::HashMap::new(),
                     vars: std::collections::HashMap::new(),
@@ -394,10 +368,24 @@ impl SemanticAnalyzer {
                                 generics: generics.clone(),
                                 params: params.clone(),
                                 return_type: return_type.clone(),
-                                is_virtual: false,
                                 is_abstract: false,
                             },
                         );
+                        if name == "init" {
+                            let signature = FnSignature {
+                                name: format!("{}::init", target),
+                                generics: generics.clone(),
+                                params: params.clone(),
+                                return_type: return_type.clone(),
+                                is_abstract: false,
+                            };
+                            if !bp.constructor_overloads.iter().any(|existing| {
+                                params_match_by_type(&existing.params, &signature.params)
+                                    && existing.generics == signature.generics
+                            }) {
+                                bp.constructor_overloads.push(signature);
+                            }
+                        }
                     });
             }
         }
@@ -451,7 +439,6 @@ impl SemanticAnalyzer {
                                 generics: generics.clone(),
                                 params: params.clone(),
                                 return_type: return_type.clone(),
-                                is_virtual: false,
                                 is_abstract: false,
                             },
                         );

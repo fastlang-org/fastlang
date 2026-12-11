@@ -7,6 +7,7 @@ use crate::middle_end::semantic::analyzer::has_compile_directive;
 
 impl CodeGenerator {
     pub(crate) fn format_param(&mut self, param: &Param) -> String {
+        let emitted_name = cpp_safe_name(&param.name);
         let cpp_t = if matches!(param.type_node, BaseType::Unknown | BaseType::Auto) {
             if let Some(default) = &param.default_value {
                 let generic_default_type = match default {
@@ -40,13 +41,13 @@ impl CodeGenerator {
                     .trim()
                     .to_string()
             };
-            return format!("{}... {}", base_pack_type, param.name);
+            return format!("{}... {}", base_pack_type, emitted_name);
         }
         if let Some(ref def_val) = param.default_value {
             let def_code = self.visit_expression(def_val);
-            format!("{} {} = {}", cpp_t, param.name, def_code)
+            format!("{} {} = {}", cpp_t, emitted_name, def_code)
         } else {
-            format!("{} {}", cpp_t, param.name)
+            format!("{} {}", cpp_t, emitted_name)
         }
     }
 
@@ -94,7 +95,7 @@ impl CodeGenerator {
                     self.vars.get(var_name).cloned()
                 } else if let Expr::PropertyAccess { object, property } = target {
                     if matches!(**object, Expr::This) {
-                        self.current_class_name.as_ref().and_then(|cls| {
+                        self.current_type_name.as_ref().and_then(|cls| {
                             self.struct_field_types
                                 .get(cls)
                                 .and_then(|fields| fields.get(property).cloned())
@@ -643,7 +644,7 @@ impl CodeGenerator {
                         self.vars.get(var_name).cloned()
                     } else if let Expr::PropertyAccess { object, property } = target {
                         if matches!(**object, Expr::This) {
-                            self.current_class_name.as_ref().and_then(|cls| {
+                            self.current_type_name.as_ref().and_then(|cls| {
                                 self.struct_field_types
                                     .get(cls)
                                     .and_then(|fields| fields.get(property).cloned())
@@ -955,7 +956,7 @@ impl CodeGenerator {
                         ));
                         self.indent_level += 1;
                         self.emit(&format!(
-                            "fast_std::Error {} = fast_std::Error(__{}_ex.what());",
+                            "fast_std::Error {} = fast_std::Error(fastlang_string_create_from_ptr(__{}_ex.what()));",
                             c.param, c.param
                         ));
                         for s in &c.body {
@@ -965,7 +966,7 @@ impl CodeGenerator {
                         self.emit("} catch (...) {");
                         self.indent_level += 1;
                         self.emit(&format!(
-                            "fast_std::Error {} = fast_std::Error(\"Unknown runtime exception\");",
+                            "fast_std::Error {} = fast_std::Error(fastlang_string_create_from_ptr(\"Unknown runtime exception\"));",
                             c.param
                         ));
                         for s in &c.body {

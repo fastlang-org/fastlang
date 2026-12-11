@@ -4,19 +4,36 @@ use crate::frontend::lexer::token::TokenKind;
 use crate::frontend::parser::ast::*;
 use crate::frontend::parser::parser::Parser;
 
+fn append_layout_fields(layout: &mut Vec<Decl>, members: &[Decl]) {
+    layout.extend(members.iter().filter_map(|member| match member {
+        Decl::VarDecl { .. } | Decl::ArrayDecl { .. } => Some(member.clone()),
+        _ => None,
+    }));
+}
+
 impl Parser {
     pub(crate) fn parse_struct_decl(&mut self) -> Result<Decl, String> {
         let mut enabled_settings: Vec<Setting> = Vec::new();
         let mut used_settings: Vec<Setting> = Vec::new();
-        let mut constructor: Option<Vec<ConstructorDecl>> = None;
         let mut used_handles: Vec<HandleMethods> = Vec::new();
         let mut handle_block: Vec<Decl> = Vec::new();
         let mut public_block_ast: Vec<Decl> = Vec::new();
         let mut private_block_ast: Vec<Decl> = Vec::new();
         let mut protected_block_ast: Vec<Decl> = Vec::new();
+        let mut layout_fields: Vec<Decl> = Vec::new();
         let mut static_block_ast: Vec<Decl> = Vec::new();
         self.advance(); // consume 'struct'
         let name = self.get_identifier("Expected struct name")?;
+        let mut generics = Vec::new();
+        let mut generic_defaults = Vec::new();
+        if self.peek().kind == TokenKind::Less {
+            self.parse_generics(&mut generics, &mut generic_defaults)?;
+            for generic in &generics {
+                if let BaseType::GenericParam(name) = generic {
+                    self.current_generics.insert(name.clone());
+                }
+            }
+        }
 
         let mut meta = TypeMetadata {
             name: name.clone(), //[*]
@@ -24,11 +41,11 @@ impl Parser {
                 name: name.clone(),
                 fields: Box::new(HashMap::new()),
                 methods: Box::new(HashMap::new()),
-                generics: vec![],
+                generics: generics.clone(),
             },
             fields: HashMap::new(), //[*] we will add all of variables in the struct
-            constructor: None,      //[*]
             methods: HashMap::new(), //[*]
+            constructor_overloads: Vec::new(),
             handles: Vec::new(),    //[*]
             handle_signatures: HashMap::new(),
             vars: HashMap::new(), //[]
@@ -56,7 +73,7 @@ impl Parser {
                 t,
                 TokenKind::Public | TokenKind::Private | TokenKind::Protected
             ) && self.peek_ahead(1).map(|tok| &tok.kind) != Some(&TokenKind::Arrow)
-            && self.peek_ahead(1).map(|tok| &tok.kind) != Some(&TokenKind::LBrace)
+                && self.peek_ahead(1).map(|tok| &tok.kind) != Some(&TokenKind::LBrace)
             {
                 let vis = match t {
                     TokenKind::Public => Visibility::Public,
@@ -67,6 +84,7 @@ impl Parser {
                 let stmt = self.parse_statement(ScopeType::Block)?;
                 if let Some(Stmt::Declaration(mut decl)) = stmt {
                     super::set_decl_visibility(&mut decl, vis.clone());
+                    append_layout_fields(&mut layout_fields, std::slice::from_ref(&decl));
                     match vis {
                         Visibility::Public => public_block_ast.push(decl),
                         Visibility::Private => private_block_ast.push(decl),
@@ -84,31 +102,6 @@ impl Parser {
             //todo : check if the settings are in the settings vec
             if self.is_valid_setting(t.clone()) {
                 // now need to know what is this section
-                //====================================================================
-                // constructor    _ () -> { ... }
-                //====================================================================
-                if t == TokenKind::Constructor {
-                    if used_settings.contains(&Setting::Constructor) {
-                        return Err(format!(
-                            "Syntax Error: Duplicate 'constructor' block in struct '{}'  at line {}, column {}",
-                            name,
-                            self.peek().line,
-                            self.peek().column
-                        ));
-                    } else {
-                        used_settings.push(Setting::Constructor);
-                        match self.parse_constructor_decl(&mut meta) {
-                            Ok(c) => {
-                                constructor = c;
-                            }
-                            Err(e) => {
-                                eprintln!("Syntax Error in scope constructor: {}", e);
-                                self.synchronize();
-                            }
-                        }
-                        continue;
-                    }
-                }
                 //====================================================================
                 // handle -> { fn1 , fn2 , ... }
                 //====================================================================
@@ -141,7 +134,9 @@ impl Parser {
                         ));
                     } else {
                         used_settings.push(Setting::Public);
-                        public_block_ast.extend(self.parse_field_block(&mut meta, Visibility::Public)?);
+                        let members = self.parse_field_block(&mut meta, Visibility::Public)?;
+                        append_layout_fields(&mut layout_fields, &members);
+                        public_block_ast.extend(members);
                         continue;
                     }
                 }
@@ -158,7 +153,9 @@ impl Parser {
                         ));
                     } else {
                         used_settings.push(Setting::Private);
-                        private_block_ast.extend(self.parse_field_block(&mut meta, Visibility::Private)?);
+                        let members = self.parse_field_block(&mut meta, Visibility::Private)?;
+                        append_layout_fields(&mut layout_fields, &members);
+                        private_block_ast.extend(members);
                         continue;
                     }
                 }
@@ -175,7 +172,9 @@ impl Parser {
                         ));
                     } else {
                         used_settings.push(Setting::Protected);
-                        protected_block_ast.extend(self.parse_field_block(&mut meta, Visibility::Protected)?);
+                        let members = self.parse_field_block(&mut meta, Visibility::Protected)?;
+                        append_layout_fields(&mut layout_fields, &members);
+                        protected_block_ast.extend(members);
                         continue;
                     }
                 }
@@ -192,13 +191,16 @@ impl Parser {
                         ));
                     } else {
                         used_settings.push(Setting::Static);
-                        static_block_ast.extend(self.parse_field_block(&mut meta, Visibility::Static)?);
+                        static_block_ast
+                            .extend(self.parse_field_block(&mut meta, Visibility::Static)?);
                         continue;
                     }
                 }
             } else {
                 let stmt = self.parse_statement(ScopeType::Block)?;
-                if let Some(Stmt::Declaration(decl)) = stmt {
+                if let Some(Stmt::Declaration(mut decl)) = stmt {
+                    super::set_decl_visibility(&mut decl, Visibility::Public);
+                    append_layout_fields(&mut layout_fields, std::slice::from_ref(&decl));
                     public_block_ast.push(decl);
                 } else {
                     return Err(format!(
@@ -212,6 +214,11 @@ impl Parser {
         }
         self.consume(TokenKind::RBrace, "Expected '}' to close struct body")?;
         self.member_scope_depth -= 1;
+        for generic in &generics {
+            if let BaseType::GenericParam(name) = generic {
+                self.current_generics.remove(name);
+            }
+        }
         meta.handles = used_handles.clone();
         for decl in public_block_ast
             .iter()
@@ -284,15 +291,18 @@ impl Parser {
             is_packed: false,
             deprecated: None,
             must_use: false,
+            parent: None,
             visibility: Visibility::Private,
             name,
+            generics,
+            generic_defaults,
             handles: used_handles,
             public_block: public_block_ast,
             private_block: private_block_ast,
             protected_block: protected_block_ast,
+            layout_fields,
             handle_block,
             static_block: static_block_ast,
-            constructor,
         })
     }
 }

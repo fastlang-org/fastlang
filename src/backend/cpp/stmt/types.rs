@@ -90,7 +90,7 @@ pub(crate) fn type_to_cpp(t: &BaseType) -> String {
             }
         }
 
-        BaseType::Class { name, generics, .. } | BaseType::Struct { name, generics, .. } => {
+        BaseType::Struct { name, generics, .. } => {
             let padded = pad_generic_args(name, generics);
             if padded.is_empty() {
                 name.clone()

@@ -69,13 +69,6 @@ pub enum BaseType {
         methods: Box<HashMap<String, FnType>>,
         generics: Vec<BaseType>,
     },
-    Class {
-        name: String,
-        fields: Box<HashMap<String, BaseType>>,
-        methods: Box<HashMap<String, FnType>>,
-        constructor: Option<Vec<ConstructorType>>,
-        generics: Vec<BaseType>,
-    },
     Enum {
         name: String,
         underlying_type: Option<Box<BaseType>>,
@@ -306,7 +299,6 @@ impl BaseType {
         match self {
             BaseType::Blueprint { name, .. }
             | BaseType::Struct { name, .. }
-            | BaseType::Class { name, .. }
             | BaseType::Enum { name, .. }
             | BaseType::Block { name, .. }
             | BaseType::Label { name, .. } => Some(name.as_str()),
@@ -318,7 +310,6 @@ impl BaseType {
         match self {
             BaseType::Blueprint { name, .. } => name.clone(),
             BaseType::Struct { name, .. } => name.clone(),
-            BaseType::Class { name, .. } => name.clone(),
             BaseType::Enum { name, .. } => name.clone(),
             BaseType::Block { name, .. } => name.clone(),
 
@@ -363,14 +354,6 @@ impl BaseType {
                 } else {
                     let g_strs: Vec<String> = generics.iter().map(|g| g.as_str()).collect();
                     format!("struct::{}<{}>", name, g_strs.join(", "))
-                }
-            }
-            BaseType::Class { name, generics, .. } => {
-                if generics.is_empty() {
-                    format!("class::{}", name)
-                } else {
-                    let g_strs: Vec<String> = generics.iter().map(|g| g.as_str()).collect();
-                    format!("class::{}<{}>", name, g_strs.join(", "))
                 }
             }
             BaseType::Enum { name, generics, .. } => {
@@ -645,30 +628,6 @@ impl BaseType {
                             generics: vec![],
                         }
                     }
-                } else if let Some(inner) = s.strip_prefix("class::") {
-                    if let (Some(idx), true) = (inner.find('<'), inner.ends_with('>')) {
-                        let name = &inner[..idx];
-                        let g_inner = &inner[idx + 1..inner.len() - 1];
-                        let generics = g_inner
-                            .split(',')
-                            .map(|p| BaseType::from_str(p.trim()))
-                            .collect();
-                        BaseType::Class {
-                            name: name.to_string(),
-                            fields: Box::new(std::collections::HashMap::new()),
-                            methods: Box::new(std::collections::HashMap::new()),
-                            constructor: None,
-                            generics,
-                        }
-                    } else {
-                        BaseType::Class {
-                            name: inner.to_string(),
-                            fields: Box::new(std::collections::HashMap::new()),
-                            methods: Box::new(std::collections::HashMap::new()),
-                            constructor: None,
-                            generics: vec![],
-                        }
-                    }
                 } else if let Some(inner) = s.strip_prefix("struct::") {
                     if let (Some(idx), true) = (inner.find('<'), inner.ends_with('>')) {
                         let name = &inner[..idx];
@@ -721,15 +680,6 @@ impl BaseType {
                         name: inner.to_string(),
                         fields: Box::new(std::collections::HashMap::new()),
                         methods: Box::new(std::collections::HashMap::new()),
-                        generics: vec![],
-                    }
-                } else if s.starts_with("class<") && s.ends_with('>') {
-                    let inner = &s[6..s.len() - 1];
-                    BaseType::Class {
-                        name: inner.to_string(),
-                        fields: Box::new(std::collections::HashMap::new()),
-                        methods: Box::new(std::collections::HashMap::new()),
-                        constructor: None,
                         generics: vec![],
                     }
                 } else if s.starts_with("enum<") && s.ends_with('>') {
@@ -886,7 +836,6 @@ impl BaseType {
             if !target_generics.is_empty() {
                 match &mut base {
                     BaseType::Blueprint { generics, .. }
-                    | BaseType::Class { generics, .. }
                     | BaseType::Struct { generics, .. }
                     | BaseType::Enum { generics, .. } => {
                         *generics = target_generics.to_vec();
@@ -921,8 +870,7 @@ impl BaseType {
     pub fn is_complex(&self) -> bool {
         matches!(
             self,
-            BaseType::Class { .. }
-                | BaseType::Struct { .. }
+            BaseType::Struct { .. }
                 | BaseType::Enum { .. }
                 | BaseType::Blueprint { .. }
                 | BaseType::Block { .. }
@@ -932,7 +880,6 @@ impl BaseType {
     pub fn blueprint_name(&self) -> Option<&str> {
         match self {
             BaseType::Blueprint { name, .. }
-            | BaseType::Class { name, .. }
             | BaseType::Struct { name, .. }
             | BaseType::Enum { name, .. }
             | BaseType::Block { name, .. } => Some(name.as_str()),
@@ -944,7 +891,6 @@ impl BaseType {
     pub fn collect_type_dependencies(&self, out: &mut Vec<String>) {
         match self {
             BaseType::Blueprint { name, generics, .. }
-            | BaseType::Class { name, generics, .. }
             | BaseType::Struct { name, generics, .. }
             | BaseType::Enum { name, generics, .. } => {
                 if !out.contains(name) {
@@ -1071,25 +1017,6 @@ impl BaseType {
                 return_type: Box::new(return_type.substitute_generics(map)),
                 mode: *mode,
             },
-            BaseType::Class {
-                name,
-                fields,
-                methods,
-                constructor,
-                generics,
-            } => {
-                let substituted_generics = generics
-                    .iter()
-                    .map(|g| g.substitute_generics(map))
-                    .collect();
-                BaseType::Class {
-                    name: name.clone(),
-                    fields: fields.clone(),
-                    methods: methods.clone(),
-                    constructor: constructor.clone(),
-                    generics: substituted_generics,
-                }
-            }
             BaseType::Struct {
                 name,
                 fields,
@@ -1158,8 +1085,7 @@ impl BaseType {
         let mut res = Vec::new();
         match self {
             BaseType::GenericParam(name) => res.push(name.clone()),
-            BaseType::Class { generics, .. }
-            | BaseType::Struct { generics, .. }
+            BaseType::Struct { generics, .. }
             | BaseType::Enum { generics, .. } => {
                 for g in generics {
                     let g_name = g
@@ -1240,11 +1166,6 @@ pub struct MacroType {
     pub mode: ExecutionMode,
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct ConstructorType {
-    pub name: String,
-    pub params: Vec<Param>,
-}
-#[derive(Debug, Clone, PartialEq)]
 pub struct VarMetadata {
     pub name: String,
     pub type_node: BaseType,
@@ -1258,8 +1179,8 @@ pub struct TypeMetadata {
     pub name: String, // "Node"
     pub ty: BaseType,
     pub fields: HashMap<String, BaseType>, // {"data": Int, "next": UserType("Node")}
-    pub constructor: Option<Vec<ConstructorType>>,
     pub methods: HashMap<String, FnType>, // {"set_next": Node.set_next -> void}
+    pub constructor_overloads: Vec<FnType>,
     pub handles: Vec<HandleMethods>,
     pub handle_signatures: HashMap<String, FnType>,
     pub vars: HashMap<String, VarMetadata>,
@@ -1270,7 +1191,6 @@ pub enum ScopeType {
     //todo : improve it or remove it
     Fn,
     Block,
-    Class,
     Struct,
     Blueprint,
     Impl,
@@ -1390,12 +1310,10 @@ impl Flag {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ScopeSection {
-    Constructor,
     Public,
     Private,
     Protected,
     Static,
-    Extends,
     Handle,
     Data,
     Label,
@@ -1408,12 +1326,10 @@ impl ScopeSection {
     #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
         match s {
-            "constructor" | "init" => ScopeSection::Constructor,
             "private" => ScopeSection::Private,
             "protected" => ScopeSection::Protected,
             "public" => ScopeSection::Public,
             "static" => ScopeSection::Static,
-            "extends" => ScopeSection::Extends,
             "handle" => ScopeSection::Handle,
             "data" => ScopeSection::Data,
             "label" => ScopeSection::Label,
@@ -1423,12 +1339,10 @@ impl ScopeSection {
 
     pub fn as_str(&self) -> String {
         match self {
-            ScopeSection::Constructor => "constructor".to_string(),
             ScopeSection::Private => "private".to_string(),
             ScopeSection::Protected => "protected".to_string(),
             ScopeSection::Public => "public".to_string(),
             ScopeSection::Static => "static".to_string(),
-            ScopeSection::Extends => "extends".to_string(),
             ScopeSection::Handle => "handle".to_string(),
             ScopeSection::Data => "data".to_string(),
             ScopeSection::Label => "label".to_string(),
@@ -2190,20 +2104,6 @@ pub enum Decl {
         name: String,
         fields: Vec<ObjectField>,
     },
-    ClassDecl {
-        visibility: Visibility,
-        name: String,
-        extends: Option<String>,
-        handles: Vec<HandleMethods>,
-        public_block: Vec<Decl>,
-        private_block: Vec<Decl>,
-        protected_block: Vec<Decl>,
-        static_block: Vec<Decl>,
-        generics: Vec<BaseType>,
-        generic_defaults: Vec<(String, BaseType)>,
-        handle_block: Vec<Decl>,
-        constructor: Option<Vec<ConstructorDecl>>,
-    },
     BlueprintDecl {
         visibility: Visibility,
         name: String,
@@ -2228,15 +2128,18 @@ pub enum Decl {
         is_packed: bool,
         deprecated: Option<Option<String>>,
         must_use: bool,
+        parent: Option<String>,
         visibility: Visibility,
         name: String,
+        generics: Vec<BaseType>,
+        generic_defaults: Vec<(String, BaseType)>,
         handles: Vec<HandleMethods>,
         public_block: Vec<Decl>,
         private_block: Vec<Decl>,
         protected_block: Vec<Decl>,
+        layout_fields: Vec<Decl>,
         handle_block: Vec<Decl>,
         static_block: Vec<Decl>,
-        constructor: Option<Vec<ConstructorDecl>>,
     },
 
     EnumDecl {
@@ -2259,7 +2162,6 @@ pub enum Decl {
         deprecated: Option<Option<String>>,
         must_use: bool,
         visibility: Visibility,
-        is_virtual: bool,
         is_abstract: bool,
         /// True for body-less prototypes (`fn name(...) -> ret;`), false for
         /// definitions with a `{ ... }` body (even an empty one).
@@ -2361,7 +2263,6 @@ impl Decl {
     fn higher_level_kind_name_inner(&self, allow_block: bool) -> Option<&'static str> {
         match self {
             Decl::FnDecl { .. } | Decl::FnAliasDecl { .. } => Some("fn"),
-            Decl::ClassDecl { .. } => Some("class"),
             Decl::StructDecl { .. } => Some("struct"),
             Decl::EnumDecl { .. } => Some("enum"),
             Decl::BlueprintDecl { .. } => Some("blueprint"),
@@ -2753,7 +2654,7 @@ impl Stmt {
 
 impl Decl {
     /// Returns true if the declaration references `this` in its own body.
-    /// Nested type declarations (struct/class/blueprint/impl/enum)
+    /// Nested type declarations (struct/blueprint/impl/enum)
     /// have their own `this` and are not descended into.
     pub fn uses_this(&self) -> bool {
         match self {
@@ -2782,12 +2683,6 @@ pub enum EitherBlock {
     External(Expr),
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub struct ConstructorDecl {
-    pub params: Vec<Param>,
-    pub expected_types: Vec<String>,
-    pub body: Vec<Stmt>,
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct HandleDecl {
@@ -2844,13 +2739,13 @@ pub struct Program {
 }
 /*
 the scope is all of what inside a file or a {};
-the "this" is only for class and struct and fn and custom and block not for statement scope
+the "this" is only for structs, functions, custom scopes, and blocks, not statement scope
 only fn has a params
 all of the function or custom or block or clas or struct has a error "throw new error("test error");"
  also i want to add a new keyword "enable" to enable a certin flag is already exists like (is_return , is_exit , is_break , is_throw). that all the default flags that we have
   but i want in a custom one to be able to enable and disable flags as you like
 only fn and block has a return and its flag
-only struct and class has static
+only struct has static
 only blocks and custom typed scopes can add new flags
 only global and what is in has exit (all have exit)
 only the scope of a loop and what is in has break and its flag
@@ -2882,7 +2777,7 @@ length : type() , // for array , str and custom types
 data : array<type,size,length> // for array and str and custom types but l will make list and str use linked list  to be more efficient so i will implement for them
 error : e() ,
 name : "id",
-type : {struct || class || object (instance) || block || global || Fn || looped || custom || array || str } ,
+type : {struct || object (instance) || block || global || Fn || looped || custom || array || str } ,
 }
 
 */

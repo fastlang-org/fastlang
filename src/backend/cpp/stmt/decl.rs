@@ -197,7 +197,6 @@ impl CodeGenerator {
     pub(crate) fn visit_declaration(&mut self, decl: &Decl) {
         match decl {
             Decl::EnumDecl { .. } => self.visit_enum_decl(decl),
-            Decl::ClassDecl { .. } => self.visit_class_decl(decl),
             Decl::StructDecl { .. } => self.visit_struct_decl(decl),
 
             Decl::VarDecl {
@@ -208,6 +207,7 @@ impl CodeGenerator {
                 assign_op,
                 ..
             } => {
+                let emitted_name = cpp_safe_name(name);
                 let cpp_type = if matches!(type_node, BaseType::Unknown) || assign_op == ":=" {
                     "auto".to_string()
                 } else {
@@ -231,7 +231,7 @@ impl CodeGenerator {
                     ""
                 };
                 self.vars.insert(name.clone(), cpp_type.clone());
-                if let Some(ref cls) = self.current_class_name {
+                if let Some(ref cls) = self.current_type_name {
                     self.struct_field_types
                         .entry(cls.clone())
                         .or_default()
@@ -306,26 +306,29 @@ impl CodeGenerator {
                     .is_some_and(|bv| bv.contains(name))
                 {
                     if assign_op == "->" || (!val_code.is_empty() && val_code != "{}") {
-                        self.emit(&format!("this->{} = {};", name, val_code));
+                        self.emit(&format!("this->{} = {};", emitted_name, val_code));
                     }
                 } else if matches!(value, Expr::LiteralUndefined) {
                     // `T zero = undefined;` value-initializes (zero for scalars).
-                    self.emit(&format!("{}{} {}{{}};", const_prefix, cpp_type, name));
+                    self.emit(&format!(
+                        "{}{} {}{{}};",
+                        const_prefix, cpp_type, emitted_name
+                    ));
                 } else if is_param || (matches!(value, Expr::Default(None)) && assign_op.is_empty())
                 {
-                    self.emit(&format!("{}{} {};", const_prefix, cpp_type, name));
+                    self.emit(&format!("{}{} {};", const_prefix, cpp_type, emitted_name));
                 } else if assign_op == "->" {
                     if self
                         .find_assign_handle(&cpp_type, &["arrow_assign"])
                         .is_some()
                         || (val_code.starts_with('{') && val_code.ends_with('}'))
                     {
-                        self.emit(&format!("{}{} {};", const_prefix, cpp_type, name));
-                        self.emit(&format!("{}.arrow_assign({});", name, val_code));
+                        self.emit(&format!("{}{} {};", const_prefix, cpp_type, emitted_name));
+                        self.emit(&format!("{}.arrow_assign({});", emitted_name, val_code));
                     } else {
                         self.emit(&format!(
                             "{}{}{} {} = {};",
-                            static_prefix, const_prefix, cpp_type, name, val_code
+                            static_prefix, const_prefix, cpp_type, emitted_name, val_code
                         ));
                     }
                 } else if assign_op == "=" || assign_op == ":=" || assign_op.is_empty() {
@@ -335,19 +338,19 @@ impl CodeGenerator {
                     {
                         self.emit(&format!(
                             "{}{}{} {};",
-                            static_prefix, const_prefix, cpp_type, name
+                            static_prefix, const_prefix, cpp_type, emitted_name
                         ));
-                        self.emit(&format!("{}.equal_assign({});", name, val_code));
+                        self.emit(&format!("{}.equal_assign({});", emitted_name, val_code));
                     } else {
                         self.emit(&format!(
                             "{}{}{} {} = {};",
-                            static_prefix, const_prefix, cpp_type, name, val_code
+                            static_prefix, const_prefix, cpp_type, emitted_name, val_code
                         ));
                     }
                 } else {
                     self.emit(&format!(
                         "{}{}{} {} {} {};",
-                        static_prefix, const_prefix, cpp_type, name, assign_op, val_code
+                        static_prefix, const_prefix, cpp_type, emitted_name, assign_op, val_code
                     ));
                 }
             }
@@ -368,6 +371,7 @@ impl CodeGenerator {
                 let const_prefix = if is_const { "const " } else { "" };
 
                 for (name, leaf_ty, val) in assignments {
+                    let emitted_name = cpp_safe_name(name);
                     let cpp_type = if name.starts_with("__fl_tmp") {
                         "auto".to_string()
                     } else {
@@ -378,16 +382,16 @@ impl CodeGenerator {
                     };
                     let val_code = self.visit_expression(val);
                     if matches!(val, Expr::Default(None)) || val_code == "{}" {
-                        self.emit(&format!("{}{} {};", const_prefix, cpp_type, name));
+                        self.emit(&format!("{}{} {};", const_prefix, cpp_type, emitted_name));
                     } else if assign_op == "->" || assign_op == "=" || assign_op == ":=" {
                         self.emit(&format!(
                             "{}{} {} = {};",
-                            const_prefix, cpp_type, name, val_code
+                            const_prefix, cpp_type, emitted_name, val_code
                         ));
                     } else {
                         self.emit(&format!(
                             "{}{} {} {} {};",
-                            const_prefix, cpp_type, name, assign_op, val_code
+                            const_prefix, cpp_type, emitted_name, assign_op, val_code
                         ));
                     }
                 }
@@ -424,7 +428,6 @@ impl CodeGenerator {
                 let clean_inferred = inferred_type.map(|t| {
                     t.trim_start_matches("blueprint::")
                         .trim_start_matches("struct::")
-                        .trim_start_matches("class::")
                         .to_string()
                 });
 
@@ -538,7 +541,6 @@ impl CodeGenerator {
                 body,
                 labels,
                 handle_block,
-                is_virtual,
                 is_abstract,
                 is_prototype: _,
                 visibility: _,
@@ -615,9 +617,13 @@ impl CodeGenerator {
                                         .trim()
                                         .to_string()
                                 };
-                            param_strs.push(format!("{}... {}", base_pack_type, param.name));
+                            param_strs.push(format!(
+                                "{}... {}",
+                                base_pack_type,
+                                cpp_safe_name(&param.name)
+                            ));
                         } else {
-                            param_strs.push(format!("{} {}", cpp_t, param.name));
+                            param_strs.push(format!("{} {}", cpp_t, cpp_safe_name(&param.name)));
                         }
                     } else {
                         param_strs.push(self.format_param(param));
@@ -628,12 +634,6 @@ impl CodeGenerator {
                 let safe_name = safe_name_str.as_str();
 
                 if *is_abstract {
-                    self.emit(&format!(
-                        "virtual {} {}({}) = 0;",
-                        ret_type_str,
-                        safe_name,
-                        param_strs.join(", ")
-                    ));
                     return;
                 }
 
@@ -641,8 +641,7 @@ impl CodeGenerator {
                     return;
                 }
 
-                let virtual_prefix = if *is_virtual { "virtual " } else { "" };
-                let extern_prefix = if extern_name.is_some() && !self.in_class_or_scope {
+                let extern_prefix = if extern_name.is_some() && !self.in_type_scope {
                     "extern \"C\" "
                 } else {
                     ""
@@ -650,11 +649,7 @@ impl CodeGenerator {
                 let static_prefix = if self.in_static_block { "static " } else { "" };
                 let inline_prefix = if has_inline_attribute && safe_name != "main" {
                     "inline "
-                } else if !self.in_static_block
-                    && !self.in_class_or_scope
-                    && safe_name != "main"
-                    && !*is_virtual
-                {
+                } else if !self.in_static_block && !self.in_type_scope && safe_name != "main" {
                     "inline "
                 } else {
                     ""
@@ -666,11 +661,10 @@ impl CodeGenerator {
                     self.emit("int main(int fl_argc, char* fl_argv[]) {");
                 } else {
                     self.emit(&format!(
-                        "{}{}{}{}{} {}({}) {{",
+                        "{}{}{}{} {}({}) {{",
                         extern_prefix,
                         static_prefix,
                         inline_prefix,
-                        virtual_prefix,
                         ret_type_str,
                         safe_name,
                         param_strs.join(", ")
@@ -682,7 +676,7 @@ impl CodeGenerator {
 
                 self.indent_level += 1;
                 let prev_return_type = self.current_return_type.replace(return_type.clone());
-                if !self.in_class_or_scope {
+                if !self.in_type_scope {
                     if stmts_use_flag(body, &Flag::Broken) {
                         self.emit("bool broken = false;");
                     }

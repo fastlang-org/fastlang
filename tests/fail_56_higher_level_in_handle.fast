@@ -1,5 +1,5 @@
 // Fail Test: higher-level declaration (`struct`) inside a handle method body
-class Widget -> {
+struct Widget -> {
     public -> {
         str name = "w";
     }

@@ -256,7 +256,6 @@ impl Parser {
                 | TokenKind::Continue
                 | TokenKind::Return
                 | TokenKind::Fn
-                | TokenKind::TypeClass
                 | TokenKind::TypeEnum
                 | TokenKind::TypeStruct => {
                     return;

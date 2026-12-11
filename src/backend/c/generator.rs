@@ -120,9 +120,7 @@ pub struct C99Generator {
 fn collect_body_type_names(stmts: &[Stmt], out: &mut std::collections::HashSet<String>) {
     fn collect_ty(ty: &BaseType, out: &mut std::collections::HashSet<String>) {
         match ty {
-            BaseType::Struct { name, .. }
-            | BaseType::Class { name, .. }
-            | BaseType::Blueprint { name, .. } => {
+            BaseType::Struct { name, .. } | BaseType::Blueprint { name, .. } => {
                 out.insert(name.clone());
             }
             BaseType::Tuple(fields) => {
@@ -823,7 +821,7 @@ impl C99Generator {
                     .chain(handle_block)
                     .chain(static_block)
                     .any(declaration_has_labels),
-                Decl::StructDecl { handle_block, .. } | Decl::ClassDecl { handle_block, .. } => {
+                Decl::StructDecl { handle_block, .. } => {
                     handle_block.iter().any(declaration_has_labels)
                 }
                 _ => false,
@@ -854,9 +852,7 @@ impl C99Generator {
     ) -> std::collections::HashSet<String> {
         fn collect_type_names(ty: &BaseType, out: &mut std::collections::HashSet<String>) {
             match ty {
-                BaseType::Struct { name, .. }
-                | BaseType::Class { name, .. }
-                | BaseType::Blueprint { name, .. } => {
+                BaseType::Struct { name, .. } | BaseType::Blueprint { name, .. } => {
                     out.insert(name.clone());
                 }
                 BaseType::Tuple(fields) => {
@@ -994,6 +990,34 @@ impl C99Generator {
                 }
             }
         }
+        let reachable_method_targets = self
+            .fns
+            .iter()
+            .filter(|function| self.needed_fns.contains(&function.c_name))
+            .filter_map(|function| function.impl_target.clone())
+            .collect::<std::collections::HashSet<_>>();
+        for function in &self.fns {
+            if function.base_name.starts_with("fastlang_base_")
+                && function
+                    .impl_target
+                    .as_ref()
+                    .is_some_and(|target| reachable_method_targets.contains(target))
+            {
+                queue.push(function.c_name.clone());
+            }
+        }
+        while let Some(name) = queue.pop() {
+            if !self.needed_fns.insert(name.clone()) {
+                continue;
+            }
+            if let Some(callees) = call_graph.get(&name) {
+                for callee in callees {
+                    if !self.needed_fns.contains(callee) {
+                        queue.push(callee.clone());
+                    }
+                }
+            }
+        }
         // Debug: print needed functions.
         if std::env::var("C99_DEBUG").is_ok() {
             eprintln!("=== Needed functions ===");
@@ -1041,24 +1065,6 @@ impl C99Generator {
                 }
             }
             Decl::StructDecl { handle_block, .. } => {
-                for m in handle_block {
-                    self.collect_decl_bodies(m, out);
-                }
-            }
-            Decl::ClassDecl {
-                public_block,
-                private_block,
-                protected_block,
-                handle_block,
-                ..
-            } => {
-                for b in public_block
-                    .iter()
-                    .chain(private_block.iter())
-                    .chain(protected_block.iter())
-                {
-                    self.collect_decl_bodies(b, out);
-                }
                 for m in handle_block {
                     self.collect_decl_bodies(m, out);
                 }
@@ -1172,6 +1178,8 @@ impl C99Generator {
                     Expr::Identifier(name) => {
                         if let Some(sig) = self.resolve_fn_sig(name, args.len()) {
                             calls.push(sig.c_name.clone());
+                        } else if let Some(sig) = self.resolve_constructor_sig(name, args.len()) {
+                            calls.push(sig.c_name.clone());
                         }
                     }
                     Expr::NamespaceAccess {
@@ -1247,6 +1255,17 @@ impl C99Generator {
                     }
                 }
             }
+            Expr::Instantiate { target, args } => {
+                let type_name = crate::backend::c::expr::expr_name(target);
+                let type_name = type_name.strip_prefix("struct::").unwrap_or(&type_name);
+                if let Some(signature) = self.resolve_constructor_sig(type_name, args.len()) {
+                    calls.push(signature.c_name.clone());
+                }
+                for arg in args {
+                    self.scan_expr_for_calls(arg, calls);
+                }
+            }
+            Expr::New { target, .. } => self.scan_expr_for_calls(target, calls),
             Expr::UnaryOp { operand, .. } => self.scan_expr_for_calls(operand, calls),
             Expr::Cast { expr, .. } => self.scan_expr_for_calls(expr, calls),
             Expr::PropertyAccess { object, .. } => self.scan_expr_for_calls(object, calls),
@@ -1312,6 +1331,7 @@ impl C99Generator {
                     handle_block,
                     None,
                     *is_inline,
+                    false,
                     *visibility != Visibility::Public && name != "main",
                 )?;
                 Ok(())
@@ -1368,24 +1388,6 @@ impl C99Generator {
             Decl::Import { .. } | Decl::ExternFnDecl { .. } | Decl::ExternBlockDecl { .. } => {
                 Ok(())
             }
-            Decl::ClassDecl {
-                name,
-                public_block,
-                private_block,
-                protected_block,
-                handle_block,
-                ..
-            } => {
-                // Lower `class` as `struct`: emit methods from all blocks.
-                for b in public_block
-                    .iter()
-                    .chain(private_block.iter())
-                    .chain(protected_block.iter())
-                {
-                    self.emit_methods(name, std::slice::from_ref(b))?;
-                }
-                self.emit_methods(name, handle_block)
-            }
 
             // Compile-time constructs and type declarations have no executable
             // bodies; skip them silently.
@@ -1435,6 +1437,7 @@ impl C99Generator {
                         &[],
                         Some(target),
                         is_inline,
+                        m.is_instance_method(),
                         false,
                     )?;
                 }
@@ -1596,11 +1599,10 @@ impl C99Generator {
                 ]);
                 self.var_types.insert(
                     param.name,
-                    BaseType::Class {
+                    BaseType::Struct {
                         name: "labelLimitError".to_string(),
                         fields: Box::new(fields),
                         methods: Box::default(),
-                        constructor: None,
                         generics: Vec::new(),
                     },
                 );
@@ -1645,6 +1647,7 @@ impl C99Generator {
         handle_block: &[Decl],
         impl_target: Option<&str>,
         is_inline: bool,
+        is_instance: bool,
         is_static: bool,
     ) -> Result<(), String> {
         // Skip functions that are not actually called (dead code elimination).
@@ -1665,7 +1668,7 @@ impl C99Generator {
         let mut param_names: Vec<String> = Vec::new();
         // Prepend `this` for instance methods.
         if let Some(target) = impl_target
-            && self.method_uses_this(body)
+            && is_instance
         {
             param_strs.push(format!("{}* this", target));
             param_names.push("this".to_string());
@@ -1697,6 +1700,9 @@ impl C99Generator {
         };
         self.emit_line(&format!("{}{} {}({}) {{", linkage, ret, c_name, param_str));
         self.indent_level_inc();
+        if impl_target.is_some() && is_instance && !self.method_uses_this(body) {
+            self.emit_line("(void)this;");
+        }
         // Register param types for println inference.
         for p in params {
             let param_type = self.inferred_parameter_type(p);

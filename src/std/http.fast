@@ -9,7 +9,7 @@ import std::fmt::*;
 import std::io::*;
 
 public http:: {
-public class HttpRequest -> {
+public struct HttpRequest -> {
     public -> {
         str http_method = "GET";
         str path = "/";
@@ -182,11 +182,16 @@ fn _inject_fastreact_script(html: str) -> str {
     return pre + script + post;
 }
 
-public class WebAction -> {
+public struct WebAction -> {
     public -> {
         str target = "";
         str swap = "outerHTML";
-        Document content = @html #{};
+        Document content = Document::Html(DocumentPayload {
+            name = ".html",
+            content = "",
+            created = Time::now(),
+            updated = Time::now(),
+        });
 
         fn render() -> str {
             return this.content.as_str();
@@ -218,7 +223,7 @@ public fn action(target: str, content: HtmlDocument) -> WebAction {
     return action(target, content.to_document());
 }
 
-public class HttpResponse -> {
+public struct HttpResponse -> {
     public -> {
         int32 client_fd = -1;
 
@@ -372,7 +377,7 @@ fn _internal_parse_request(raw: str) -> HttpRequest {
 }
 
 
-public class HttpServer -> {
+public struct HttpServer -> {
     public -> {
         int32 port = 8080;
         int32 server_fd = -1;
@@ -410,20 +415,23 @@ public class HttpServer -> {
             }
         }
     }
-    constructor -> {
-        init() -> {
-            this.port = 8080;
-            this.server_fd = -1;
-        }
-        init(p: int32) -> {
-            this.port = p;
-            this.server_fd = net::listen(p);
-        }
-    }
     handle -> {
         fn drop() -> void {
             this.close();
         }
+    }
+}
+
+public impl HttpServer -> {
+    fn init() -> HttpServer {
+        this.port = 8080;
+        this.server_fd = -1;
+        return this;
+    }
+    fn init(p: int32) -> HttpServer {
+        this.port = p;
+        this.server_fd = net::listen(p);
+        return this;
     }
 }
 
@@ -449,7 +457,7 @@ public fn serve_threaded(server: HttpServer, handler: auto) -> void {
     }
 }
 
-public class Server -> {
+public struct Server -> {
     public -> {
         int32 port = 8080;
         int32 max_routes = 64;
@@ -519,5 +527,3 @@ public class Server -> {
     }
 }
 }
-
-

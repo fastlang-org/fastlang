@@ -1,0 +1,59 @@
+// Compile-time #[extend] flattening, super calls, and built-in attribute behavior.
+import std::fmt::*;
+
+struct AttributeBase -> {
+    public int32 base_value = 0;
+    public int32 second_value = 0;
+}
+
+impl AttributeBase -> {
+    fn get_value() -> int32 {
+        return this.base_value;
+    }
+    fn base_total() -> int32 {
+        return this.base_value + this.second_value;
+    }
+}
+
+#[extend(AttributeBase)]
+struct AttributeChild -> {
+    public int32 child_value = 0;
+}
+
+impl AttributeChild -> {
+    #[override]
+    fn get_value() -> int32 {
+        return AttributeBase::get_value(this) + 1;
+    }
+    #[instance]
+    fn instance_value() -> int32 {
+        return 7;
+    }
+}
+
+#[deprecated("use replacement_api")]
+fn old_api() -> int32 {
+    return 1;
+}
+
+fn replacement_api() -> int32 {
+    return 2;
+}
+
+#[must_use]
+fn ignored_result() -> int32 {
+    return 3;
+}
+
+fn main() -> int32 {
+    AttributeChild child;
+    child.base_value = 20;
+    child.second_value = 22;
+    child.child_value = 5;
+    println("base-first fields: ", child.base_total()); // EXPECT: base-first fields: 42
+    println("super override: ", child.get_value()); // EXPECT: super override: 21
+    println("instance: ", child.instance_value()); // EXPECT: instance: 7
+    old_api();
+    ignored_result();
+    return 0;
+}

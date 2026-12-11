@@ -298,6 +298,109 @@ fn collect_used_clib_sources(ast_sets: &[&[Stmt]]) -> (HashSet<String>, HashSet<
     (used_headers, used_sources)
 }
 
+fn collect_decl_fn_names(decl: &Decl, scope: &str, names: &mut HashSet<String>) {
+    let add_name = |name: &str, names: &mut HashSet<String>| {
+        names.insert(name.to_string());
+        if !scope.is_empty() {
+            names.insert(format!("{}::{}", scope, name));
+        }
+    };
+    match decl {
+        Decl::FnDecl {
+            name,
+            labels,
+            handle_block,
+            ..
+        } => {
+            add_name(name, names);
+            for nested in labels.iter().chain(handle_block) {
+                collect_decl_fn_names(nested, scope, names);
+            }
+        }
+        Decl::ImplDecl {
+            target,
+            methods,
+            handle_block,
+            static_block,
+            ..
+        } => {
+            let target_scope = if scope.is_empty() {
+                target.clone()
+            } else {
+                format!("{}::{}", scope, target)
+            };
+            for nested in methods.iter().chain(handle_block).chain(static_block) {
+                collect_decl_fn_names(nested, &target_scope, names);
+            }
+        }
+        Decl::StructDecl {
+            name,
+            public_block,
+            private_block,
+            protected_block,
+            handle_block,
+            static_block,
+            ..
+        } => {
+            let type_scope = if scope.is_empty() {
+                name.clone()
+            } else {
+                format!("{}::{}", scope, name)
+            };
+            for nested in public_block
+                .iter()
+                .chain(private_block)
+                .chain(protected_block)
+                .chain(handle_block)
+                .chain(static_block)
+            {
+                collect_decl_fn_names(nested, &type_scope, names);
+            }
+        }
+        Decl::EnumDecl {
+            name, handle_block, ..
+        } => {
+            let type_scope = if scope.is_empty() {
+                name.clone()
+            } else {
+                format!("{}::{}", scope, name)
+            };
+            for nested in handle_block {
+                collect_decl_fn_names(nested, &type_scope, names);
+            }
+        }
+        Decl::NamespaceDecl { name, decls, .. } => {
+            let nested_scope = if scope.is_empty() {
+                name.clone()
+            } else {
+                format!("{}::{}", scope, name)
+            };
+            for nested in decls {
+                collect_decl_fn_names(nested, &nested_scope, names);
+            }
+        }
+        Decl::CompileDecl { decls, .. } => {
+            for nested in decls {
+                collect_decl_fn_names(nested, scope, names);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn append_unique_fn_signatures(target: &mut Vec<FnSignature>, source: &[FnSignature]) {
+    let mut seen: HashSet<String> = target
+        .iter()
+        .map(|signature| make_sig_key(&signature.name, &signature.params))
+        .collect();
+    for signature in source {
+        let key = make_sig_key(&signature.name, &signature.params);
+        if seen.insert(key) {
+            target.push(signature.clone());
+        }
+    }
+}
+
 fn inject_module_exports(
     analyzer: &mut SemanticAnalyzer,
     dep_name: &str,
@@ -364,26 +467,26 @@ fn inject_module_exports(
             };
             if should_inject {
                 if flatten || fn_name.contains("::") {
-                    analyzer
-                        .fn_overloads
-                        .entry(fn_name.clone())
-                        .or_default()
-                        .extend(sigs.clone());
+                    append_unique_fn_signatures(
+                        analyzer.fn_overloads.entry(fn_name.clone()).or_default(),
+                        sigs,
+                    );
                 }
                 if without_dollar != fn_name {
-                    analyzer
-                        .fn_overloads
-                        .entry(without_dollar.to_string())
-                        .or_default()
-                        .extend(sigs.clone());
+                    append_unique_fn_signatures(
+                        analyzer
+                            .fn_overloads
+                            .entry(without_dollar.to_string())
+                            .or_default(),
+                        sigs,
+                    );
                 }
                 for prefix in &prefixes {
                     let qual = format!("{}::{}", prefix, fn_name);
-                    analyzer
-                        .fn_overloads
-                        .entry(qual)
-                        .or_default()
-                        .extend(sigs.clone());
+                    append_unique_fn_signatures(
+                        analyzer.fn_overloads.entry(qual).or_default(),
+                        sigs,
+                    );
                 }
             }
         }
@@ -447,6 +550,14 @@ fn inject_module_exports(
                 } else {
                     for (k, v) in &bp_data.methods {
                         cur_bp.methods.entry(k.clone()).or_insert(v.clone());
+                    }
+                }
+                for signature in &bp_data.constructor_overloads {
+                    if !cur_bp.constructor_overloads.iter().any(|existing| {
+                        make_sig_key(&existing.name, &existing.params)
+                            == make_sig_key(&signature.name, &signature.params)
+                    }) {
+                        cur_bp.constructor_overloads.push(signature.clone());
                     }
                 }
                 for h in &bp_data.handles {
@@ -622,76 +733,24 @@ fn prune_decl_for_reachability(
             if is_kept { Some(decl.clone()) } else { None }
         }
 
-        Decl::ClassDecl {
-            visibility,
-            name,
-            extends,
-            handles,
-            public_block,
-            private_block,
-            protected_block,
-            static_block,
-            generics,
-            generic_defaults,
-            handle_block,
-            constructor,
-        } => {
-            if !reachable.contains(name) {
-                return None;
-            }
-
-            // For module files (stdlib), keep ALL methods of reachable types.
-            // We can't guarantee tracking all internal method-to-method calls,
-            // so we only prune methods for user-defined types in the main file.
-            if !is_main_file {
-                return Some(decl.clone());
-            }
-
-            let filter_methods = |block: &[Decl]| -> Vec<Decl> {
-                block
-                    .iter()
-                    .filter(|d| match d {
-                        Decl::FnDecl { name: m_name, .. } => {
-                            let full_m = format!("{}::{}", name, m_name);
-                            reachable.contains(&full_m)
-                        }
-                        _ => true,
-                    })
-                    .cloned()
-                    .collect()
-            };
-
-            Some(Decl::ClassDecl {
-                visibility: visibility.clone(),
-                name: name.clone(),
-                extends: extends.clone(),
-                handles: handles.clone(),
-                public_block: filter_methods(public_block),
-                private_block: filter_methods(private_block),
-                protected_block: filter_methods(protected_block),
-                static_block: filter_methods(static_block),
-                generics: generics.clone(),
-                generic_defaults: generic_defaults.clone(),
-                handle_block: handle_block.clone(),
-                constructor: constructor.clone(),
-            })
-        }
-
         Decl::StructDecl {
             attributes,
             visibility,
             name,
+            generics,
+            generic_defaults,
             handles,
             public_block,
             private_block,
             protected_block,
+            layout_fields,
             handle_block,
             static_block,
-            constructor,
             repr_c,
             is_packed,
             deprecated,
             must_use,
+            parent,
         } => {
             if !reachable.contains(name) {
                 return None;
@@ -722,15 +781,18 @@ fn prune_decl_for_reachability(
                 is_packed: *is_packed,
                 deprecated: deprecated.clone(),
                 must_use: *must_use,
+                parent: parent.clone(),
                 visibility: visibility.clone(),
                 name: name.clone(),
+                generics: generics.clone(),
+                generic_defaults: generic_defaults.clone(),
                 handles: handles.clone(),
                 public_block: filter_methods(public_block),
                 private_block: filter_methods(private_block),
                 protected_block: filter_methods(protected_block),
+                layout_fields: layout_fields.clone(),
                 handle_block: handle_block.clone(),
                 static_block: filter_methods(static_block),
-                constructor: constructor.clone(),
             })
         }
 
@@ -753,7 +815,9 @@ fn prune_decl_for_reachability(
                 .filter(|d| match d {
                     Decl::FnDecl { name: m_name, .. } => {
                         let full_m = format!("{}::{}", target, m_name);
-                        reachable.contains(&full_m) || reachable.contains(m_name)
+                        m_name.starts_with("fastlang_base_")
+                            || reachable.contains(&full_m)
+                            || reachable.contains(m_name)
                     }
                     _ => true,
                 })
@@ -1045,7 +1109,6 @@ fn main() {
                 deprecated: None,
                 must_use: false,
                 visibility: crate::frontend::parser::ast::Visibility::Private,
-                is_virtual: false,
                 is_abstract: false,
                 is_prototype: false,
                 name: "main".to_string(),
@@ -1071,16 +1134,14 @@ fn main() {
         return;
     }
 
-    for module in &mut program.modules {
-        if let Err(error) =
-            crate::middle_end::interpreter::attributes::evaluate_attributes(&mut module.ast)
-        {
-            eprintln!("{}", error);
-            std::process::exit(1);
-        }
-    }
+    let mut attribute_asts: Vec<&mut Vec<Stmt>> = program
+        .modules
+        .iter_mut()
+        .map(|module| &mut module.ast)
+        .collect();
+    attribute_asts.push(&mut program.main_ast);
     if let Err(error) =
-        crate::middle_end::interpreter::attributes::evaluate_attributes(&mut program.main_ast)
+        crate::middle_end::interpreter::attributes::evaluate_program_attributes(&mut attribute_asts)
     {
         eprintln!("{}", error);
         std::process::exit(1);
@@ -1095,7 +1156,7 @@ fn main() {
     let mut analyzed_modules = HashSet::new();
 
     let mut all_module_dep_graphs: HashMap<String, HashSet<String>> = HashMap::new();
-    let mut all_module_class_hierarchies: HashMap<String, String> = HashMap::new();
+    let mut all_module_type_hierarchies: HashMap<String, String> = HashMap::new();
 
     // Analyze dependency modules in dependency order (e.g. std before std/list).
     while analyzed_modules.len() < program.modules.len() {
@@ -1176,8 +1237,8 @@ fn main() {
             for (k, v) in analyzer.dependency_graph {
                 all_module_dep_graphs.entry(k).or_default().extend(v);
             }
-            for (k, v) in analyzer.class_hierarchy {
-                all_module_class_hierarchies.insert(k, v);
+            for (k, v) in analyzer.type_hierarchy {
+                all_module_type_hierarchies.insert(k, v);
             }
             envs.insert(module.name.clone(), analyzer.current_env);
             all_fn_overloads.insert(module.name.clone(), analyzer.fn_overloads.clone());
@@ -1209,8 +1270,8 @@ fn main() {
             .or_default()
             .extend(v);
     }
-    for (k, v) in all_module_class_hierarchies {
-        main_analyzer.class_hierarchy.insert(k, v);
+    for (k, v) in all_module_type_hierarchies {
+        main_analyzer.type_hierarchy.insert(k, v);
     }
 
     if envs.contains_key("std/types") {
@@ -1293,20 +1354,39 @@ fn main() {
         return;
     }
 
+    let mut declared_fn_names = HashSet::new();
+    for module in &program.modules {
+        for stmt in &module.ast {
+            if let Stmt::Declaration(decl) = stmt {
+                collect_decl_fn_names(decl, "", &mut declared_fn_names);
+            }
+        }
+    }
+    for stmt in &program.main_ast {
+        if let Stmt::Declaration(decl) = stmt {
+            collect_decl_fn_names(decl, "", &mut declared_fn_names);
+        }
+    }
+
     let mut combined_fn_overloads: HashMap<String, Vec<FnSignature>> = HashMap::new();
     for mod_overloads in all_fn_overloads.values() {
         for (fn_name, sigs) in mod_overloads {
-            combined_fn_overloads
-                .entry(fn_name.clone())
-                .or_default()
-                .extend(sigs.clone());
+            if declared_fn_names.contains(fn_name) {
+                append_unique_fn_signatures(
+                    combined_fn_overloads.entry(fn_name.clone()).or_default(),
+                    sigs,
+                );
+            }
         }
     }
+
     for (fn_name, sigs) in &main_analyzer.fn_overloads {
-        combined_fn_overloads
-            .entry(fn_name.clone())
-            .or_default()
-            .extend(sigs.clone());
+        if declared_fn_names.contains(fn_name) {
+            append_unique_fn_signatures(
+                combined_fn_overloads.entry(fn_name.clone()).or_default(),
+                sigs,
+            );
+        }
     }
 
     let reachable_symbols = main_analyzer.get_reachable_symbols();
@@ -1323,7 +1403,8 @@ fn main() {
     let mut interp = Interpreter::new();
     interp.target_backend = backend.clone();
     interp.current_env = Some(main_analyzer.current_env.clone());
-    interp.fn_overloads = main_analyzer.fn_overloads.clone();
+
+    interp.fn_overloads = combined_fn_overloads.clone();
     interp.load_from_program(&program.main_ast, &program.modules);
     interp.load_functions_from_env(&main_analyzer.current_env.borrow());
     for module in &mut program.modules {

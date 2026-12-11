@@ -487,8 +487,7 @@ impl Parser {
                     methods: Box::new(std::collections::HashMap::new()),
                 })
             }
-            TokenKind::TypeClass
-            | TokenKind::TypeStruct
+            TokenKind::TypeStruct
             | TokenKind::TypeBluePrint
             | TokenKind::TypeEnum => {
                 let token_kind = self.peek().kind.clone();
@@ -511,13 +510,6 @@ impl Parser {
                     )?;
                 }
                 match token_kind {
-                    TokenKind::TypeClass => Ok(BaseType::Class {
-                        name: obj_name,
-                        fields: Box::new(std::collections::HashMap::new()),
-                        methods: Box::new(std::collections::HashMap::new()),
-                        constructor: None,
-                        generics,
-                    }),
                     TokenKind::TypeStruct => Ok(BaseType::Struct {
                         name: obj_name,
                         fields: Box::new(std::collections::HashMap::new()),
@@ -618,14 +610,6 @@ impl Parser {
                             underlying_type,
                             variants: meta.variants.unwrap_or(Vec::new()),
                             methods,
-                            generics,
-                        })
-                    } else if meta.ty.as_str().starts_with("class") {
-                        Ok(BaseType::Class {
-                            name: n.clone(),
-                            fields,
-                            methods,
-                            constructor: meta.constructor,
                             generics,
                         })
                     } else if meta.ty.as_str().starts_with("struct") {
@@ -1144,13 +1128,9 @@ impl Parser {
                             "Expected ')' after constructor arguments",
                         )?;
 
-                        if args.is_empty() {
-                            Expr::Default(None)
-                        } else {
-                            Expr::Instantiate {
-                                target: Box::new(Expr::Identifier(type_node.as_str())),
-                                args,
-                            }
+                        Expr::Instantiate {
+                            target: Box::new(Expr::Identifier(type_node.as_str())),
+                            args,
                         }
                     }
                     _ => Expr::Default(None),
@@ -1506,7 +1486,7 @@ impl Parser {
     pub(crate) fn postfix_binding_power(&self) -> Option<u8> {
         match &self.peek().kind {
             TokenKind::Dot => Some(20),         // property access: obj.field
-            TokenKind::DoubleColon => Some(20), // static access: Class::field
+            TokenKind::DoubleColon => Some(20), // static access: Type::field
             TokenKind::DashDot => Some(20),     // handle access: obj-.handle(...)
             TokenKind::LParen => Some(20),      // function call:   foo(...)
             TokenKind::Less => {

@@ -1,0 +1,29 @@
+// A #[sealed] base method cannot be overridden.
+struct SealedBase -> {
+    public int32 value = 0;
+}
+
+impl SealedBase -> {
+    #[sealed]
+    fn get_value() -> int32 {
+        return this.value;
+    }
+}
+
+#[extend(SealedBase)]
+struct SealedChild -> {
+    public int32 extra = 0;
+}
+
+impl SealedChild -> {
+    #[override]
+    fn get_value() -> int32 {
+        return this.value + 1;
+    }
+}
+
+fn main() -> int32 {
+    return 0;
+}
+
+// EXPECT_ERROR: method 'get_value' is sealed and cannot be overridden

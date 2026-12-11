@@ -1,0 +1,15 @@
+// An extending struct cannot redeclare an inherited field.
+struct ExtendCollisionBase -> {
+    public int32 id = 0;
+}
+
+#[extend(ExtendCollisionBase)]
+struct ExtendCollisionChild -> {
+    public int32 id = 1;
+}
+
+fn main() -> int32 {
+    return 0;
+}
+
+// EXPECT_ERROR: field 'id' collides with an inherited field

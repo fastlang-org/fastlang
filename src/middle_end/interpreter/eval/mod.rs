@@ -117,7 +117,7 @@ pub fn strip_generic_wrapper<'a>(s: &'a str, prefix: &str) -> &'a str {
 #[inline]
 pub fn strip_type_wrapper(s: &str) -> &str {
     let mut res = strip_generic_wrapper(s, "type<");
-    for prefix in &["blueprint::", "struct::", "class::", "enum::"] {
+    for prefix in &["blueprint::", "struct::", "enum::"] {
         if let Some(rest) = res.strip_prefix(prefix) {
             res = rest;
             break;

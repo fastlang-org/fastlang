@@ -2,18 +2,12 @@
 // Handles operate under the hood (e.g. handle display is invoked automatically when passed to print)
 //update : we removed custom
 import std::fmt::*;
-class Vector2D {
+struct Vector2D {
     public {
         int32 x = 0;
         int32 y = 0;
     }
 
-    constructor {
-        init(x: int32, y: int32) -> {
-            this.x = x;
-            this.y = y;
-        }
-    }
 
     handle -> {
         fn add(other: Vector2D) -> Vector2D {
@@ -29,6 +23,14 @@ class Vector2D {
         fn display() -> char[] {
             return "Vector2D";
         }
+    }
+}
+
+impl Vector2D {
+    fn init(x: int32, y: int32) -> Vector2D {
+        this.x = x;
+        this.y = y;
+        return this;
     }
 }
 

@@ -307,7 +307,6 @@ impl Interpreter {
             return_type,
             body,
             visibility,
-            is_virtual,
             is_abstract,
             is_prototype: _,
             attributes,
@@ -412,7 +411,6 @@ impl Interpreter {
                             labels: Vec::new(),
                             handle_block: Vec::new(),
                             visibility: visibility.clone(),
-                            is_virtual: *is_virtual,
                             is_abstract: *is_abstract,
                             is_prototype: false,
                         };
@@ -1132,8 +1130,7 @@ impl Interpreter {
                                         let obj_generics: Vec<BaseType> = match &obj_base {
                                             BaseType::Enum { generics, .. }
                                             | BaseType::Blueprint { generics, .. }
-                                            | BaseType::Struct { generics, .. }
-                                            | BaseType::Class { generics, .. } => generics.clone(),
+                                            | BaseType::Struct { generics, .. } => generics.clone(),
                                             _ => Vec::new(),
                                         };
                                         self.current_env
@@ -1251,30 +1248,6 @@ impl Interpreter {
                     name.clone(),
                     (generics.clone(), params.clone(), body.clone()),
                 );
-            }
-            Decl::ClassDecl {
-                name,
-                public_block,
-                private_block,
-                handle_block,
-                static_block,
-                ..
-            } => {
-                let prev_t = self.current_type.take();
-                self.current_type = Some(name.clone());
-                for d in public_block {
-                    self.evaluate_decl(d)?;
-                }
-                for d in private_block {
-                    self.evaluate_decl(d)?;
-                }
-                for d in handle_block {
-                    self.evaluate_decl(d)?;
-                }
-                for d in static_block {
-                    self.evaluate_decl(d)?;
-                }
-                self.current_type = prev_t;
             }
             Decl::StructDecl {
                 name,

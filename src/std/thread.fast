@@ -27,7 +27,7 @@ public @sys :: {
     fn mutex_destroy(m: auto) -> void;
 }
 
-public class Mutex -> {
+public struct Mutex -> {
     private -> {
         void* raw_handle = undefined;
         bool is_initialized = false;
@@ -66,11 +66,6 @@ public class Mutex -> {
             }
         }
     }
-    constructor -> {
-        init() -> {
-            this.init_handle();
-        }
-    }
     handle -> {
         fn drop() -> void {
             if (@compile::backend() == Backend::Cpp) {
@@ -88,7 +83,14 @@ public class Mutex -> {
     }
 }
 
-public class Thread -> {
+public impl Mutex -> {
+    fn init() -> Mutex {
+        this.init_handle();
+        return this;
+    }
+}
+
+public struct Thread -> {
     private -> {
         void* raw_handle = undefined;
         bool has_joined = false;
@@ -118,21 +120,24 @@ public class Thread -> {
             return 0;
         }
     }
-    constructor -> {
-        init() -> {
-            this.has_joined = true;
-        }
-        init(h: void*) -> {
-            this.raw_handle = h;
-            this.has_joined = false;
-        }
-    }
     handle -> {
         fn drop() -> void {
             if (!this.has_joined) {
                 this.join();
             }
         }
+    }
+}
+
+public impl Thread -> {
+    fn init() -> Thread {
+        this.has_joined = true;
+        return this;
+    }
+    fn init(h: void*) -> Thread {
+        this.raw_handle = h;
+        this.has_joined = false;
+        return this;
     }
 }
 

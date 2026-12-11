@@ -1,101 +1,125 @@
 // FastLang Standard Library: Error Definition & Compile-time Throw Macro
 
-public class Error -> {
+public struct Error -> {
     public -> {
         char message[];
         int32 code = 0;
-        fn as_str() -> char[] {
-            return "{ message: " + this.message + ", code: " + this.code + " }";
-        }
     }
-
-    constructor -> {
-        init(err: Error) -> {
-            this.message = err.message;
-            this.code = err.code;
-        }
-        init(msg: char[]) -> {
-            this.message = msg;
-            this.code = 0;
-        }
-        init(code: int32) -> {
-            this.message = "Error happened with code";
-            this.code = code;
-        }
-        init(msg: char[], code: int32) -> {
-            this.message = msg;
-            this.code = code;
-        }
-    }
-    
     handle -> {
-        fn $throw() -> Error {
+        fn throw() -> Error {
             return this;
         }
         fn display() -> char[] {
-            return this.as_str();
+            return "{ message: " + this.message + ", code: " + this.code + " }";
         }
     }
 }
 
-public class IndexError extends Error -> {
-    constructor -> {
-        init(msg: char[]) -> {
-            this.message = msg;
-            this.code = 1;
-        }
-        init(msg: char[], code: int32) -> {
-            this.message = msg;
-            this.code = code;
-        }
+public impl Error -> {
+    fn init(err: Error) -> Error {
+        this.message = err.message;
+        this.code = err.code;
+        return this;
+    }
+    fn init(msg: char[]) -> Error {
+        this.message = msg;
+        this.code = 0;
+        return this;
+    }
+    fn init(code: int32) -> Error {
+        this.message = "Error happened with code";
+        this.code = code;
+        return this;
+    }
+    fn init(msg: char[], code: int32) -> Error {
+        this.message = msg;
+        this.code = code;
+        return this;
     }
 }
 
-public class TypeError extends Error -> {
-    constructor -> {
-        init(msg: char[]) -> {
-            this.message = msg;
-            this.code = 2;
-        }
-        init(msg: char[], code: int32) -> {
-            this.message = msg;
-            this.code = code;
-        }
+#[extend(Error)]
+public struct IndexError -> {
+    handle -> {
+        fn throw() -> IndexError { return this; }
     }
 }
 
-public class KeyError extends Error -> {
-    constructor -> {
-        init(msg: char[]) -> {
-            this.message = msg;
-            this.code = 3;
-        }
-        init(msg: char[], code: int32) -> {
-            this.message = msg;
-            this.code = code;
-        }
+public impl IndexError -> {
+    fn init(msg: char[]) -> IndexError {
+        this.message = msg;
+        this.code = 1;
+        return this;
+    }
+    fn init(msg: char[], code: int32) -> IndexError {
+        this.message = msg;
+        this.code = code;
+        return this;
     }
 }
 
-public class labelLimitError extends Error -> {
+#[extend(Error)]
+public struct TypeError -> {
+    handle -> {
+        fn throw() -> TypeError { return this; }
+    }
+}
+
+public impl TypeError -> {
+    fn init(msg: char[]) -> TypeError {
+        this.message = msg;
+        this.code = 2;
+        return this;
+    }
+    fn init(msg: char[], code: int32) -> TypeError {
+        this.message = msg;
+        this.code = code;
+        return this;
+    }
+}
+
+#[extend(Error)]
+public struct KeyError -> {
+    handle -> {
+        fn throw() -> KeyError { return this; }
+    }
+}
+
+public impl KeyError -> {
+    fn init(msg: char[]) -> KeyError {
+        this.message = msg;
+        this.code = 3;
+        return this;
+    }
+    fn init(msg: char[], code: int32) -> KeyError {
+        this.message = msg;
+        this.code = code;
+        return this;
+    }
+}
+
+#[extend(Error)]
+public struct labelLimitError -> {
     public -> {
         char labelname[];
         int32 limit = 0;
         int32 count = 0;
     }
-    constructor -> {
-        init(labelname: char[], limit: int32, count: int32) -> {
-            this.labelname = labelname;
-            this.limit = limit;
-            this.count = count;
-            this.message = "Label limit exceeded for '" + labelname + "'";
-            this.code = 5;
-        }
-    }
     handle -> {
-        fn $throw() -> labelLimitError {
+        fn throw() -> labelLimitError {
             return this;
         }
+    }
+}
+
+public impl labelLimitError -> {
+    fn init(labelname: char[], limit: int32, count: int32) -> labelLimitError {
+        this.labelname = labelname;
+        this.limit = limit;
+        this.count = count;
+        this.message = "Label limit exceeded for '" + labelname + "'";
+        this.code = 5;
+        return this;
     }
 }
 

@@ -270,12 +270,10 @@ impl Scanner {
 
             "new" => Some(TokenKind::New),
 
-            "class" => Some(TokenKind::TypeClass),
             "struct" => Some(TokenKind::TypeStruct),
             "enum" => Some(TokenKind::TypeEnum),
             "Fn" => Some(TokenKind::TypeFn),
 
-            "extends" => Some(TokenKind::Extends),
             "super" => Some(TokenKind::Super),
             "goto" => Some(TokenKind::Goto),
             "yield" => Some(TokenKind::Yield),
@@ -308,7 +306,6 @@ impl Scanner {
             "bool" => Some(TokenKind::TypeBool),
             "using" => Some(TokenKind::Using),
 
-            "init" => Some(TokenKind::Init),
             "blueprint" => Some(TokenKind::TypeBluePrint),
             "impl" => Some(TokenKind::Impl),
 
@@ -320,8 +317,6 @@ impl Scanner {
             "protected" => Some(TokenKind::Protected),
 
             "static" => Some(TokenKind::Static),
-            "abstract" => Some(TokenKind::Abstract),
-            "virtual" => Some(TokenKind::Virtual),
 
             // memory / instances
             "this" => Some(TokenKind::This),
@@ -335,7 +330,6 @@ impl Scanner {
             "true" => Some(TokenKind::Bool(true)),
             "false" => Some(TokenKind::Bool(false)),
 
-            "constructor" => Some(TokenKind::Constructor),
             // context / magic types
             "void" => Some(TokenKind::TypeVoid),
             "object" => Some(TokenKind::TypeObject),

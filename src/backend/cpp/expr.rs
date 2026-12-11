@@ -171,7 +171,7 @@ impl CodeGenerator {
                         self.vars.get(var_name).cloned()
                     } else if let Expr::PropertyAccess { object, property } = &**left {
                         if matches!(&**object, Expr::This) {
-                            self.current_class_name.as_ref().and_then(|cls| {
+                            self.current_type_name.as_ref().and_then(|cls| {
                                 self.struct_field_types
                                     .get(cls)
                                     .and_then(|fields| fields.get(property).cloned())
@@ -202,7 +202,7 @@ impl CodeGenerator {
                         self.vars.get(var_name).cloned()
                     } else if let Expr::PropertyAccess { object, property } = &**left {
                         if matches!(&**object, Expr::This) {
-                            self.current_class_name.as_ref().and_then(|cls| {
+                            self.current_type_name.as_ref().and_then(|cls| {
                                 self.struct_field_types
                                     .get(cls)
                                     .and_then(|fields| fields.get(property).cloned())
@@ -608,6 +608,9 @@ impl CodeGenerator {
                             format!("{}::{}", obj_code, safe_prop)
                         } else if obj_code == "super" || obj_code == "this" {
                             format!("this->{}", safe_prop)
+                        } else if matches!(&**object, Expr::UnaryOp { operator, .. } if operator == "*")
+                        {
+                            format!("({}).{}", obj_code, safe_prop)
                         } else if self.raw_pointer_vars.contains(&obj_code) {
                             format!("{}->{}", obj_code, safe_prop)
                         } else if let Some(t) = self.extract_cpp_type_from_expr(object) {
@@ -813,7 +816,7 @@ impl CodeGenerator {
                                             .filter(|t| !t.is_empty())
                                             .or_else(|| {
                                                 if matches!(&**src, Expr::This) {
-                                                    r#gen.current_class_name.clone()
+                                                    r#gen.current_type_name.clone()
                                                 } else {
                                                     None
                                                 }
@@ -891,6 +894,8 @@ impl CodeGenerator {
                     format!("{}::{}", obj_code, safe_prop)
                 } else if obj_code == "super" || obj_code == "this" {
                     format!("this->{}", safe_prop)
+                } else if matches!(&**object, Expr::UnaryOp { operator, .. } if operator == "*") {
+                    format!("({}).{}", obj_code, safe_prop)
                 } else if self.raw_pointer_vars.contains(&obj_code) {
                     format!("{}->{}", obj_code, safe_prop)
                 } else if let Some(t) = self.extract_cpp_type_from_expr(object) {
@@ -1398,7 +1403,7 @@ impl CodeGenerator {
             out
         }
         match expr {
-            Expr::This => self.current_class_name.clone(),
+            Expr::This => self.current_type_name.clone(),
             Expr::Identifier(name) => self.vars.get(name).cloned(),
             Expr::PropertyAccess { object, property } => {
                 let parent_ty = self.resolve_expr_type_name(object)?;
@@ -1531,7 +1536,7 @@ impl CodeGenerator {
             }
             Expr::PropertyAccess { object, property } => {
                 if matches!(**object, Expr::This) {
-                    if let Some(cls) = &self.current_class_name {
+                    if let Some(cls) = &self.current_type_name {
                         if let Some(fields) = self.struct_field_types.get(cls) {
                             if let Some(ft) = fields.get(property) {
                                 return Some(ft.clone());

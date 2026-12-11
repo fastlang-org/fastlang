@@ -110,7 +110,7 @@ impl Interpreter {
                         let has_default = bp.handles.iter().any(|h| {
                             h.as_str() == "default" || matches!(h, HandleMethods::Default)
                         });
-                        if has_default || bp.is_class {
+                        if has_default {
                             return Some(Expr::Default(Some(BaseType::from_str(clean))));
                         }
                     }

@@ -62,8 +62,7 @@ impl SemanticAnalyzer {
                                 let obj_generics: Vec<BaseType> = match &obj_base {
                                     BaseType::Enum { generics, .. }
                                     | BaseType::Blueprint { generics, .. }
-                                    | BaseType::Struct { generics, .. }
-                                    | BaseType::Class { generics, .. } => generics.clone(),
+                                    | BaseType::Struct { generics, .. } => generics.clone(),
                                     _ => Vec::new(),
                                 };
                                 self.current_env
@@ -176,11 +175,7 @@ impl SemanticAnalyzer {
                     if let Some(ty) = meta.fields.get(name) {
                         ty.clone()
                     } else {
-                        let params = meta
-                            .constructor
-                            .as_ref()
-                            .and_then(|ctors| ctors.first())
-                            .map(|c| &c.params[..]);
+                        let params = meta.methods.get("init").map(|init| &init.params[..]);
                         if let Some(p) = params {
                             if idx < p.len() {
                                 p[idx].type_node.clone()
@@ -317,7 +312,6 @@ impl SemanticAnalyzer {
                         generics: generics.clone(),
                         params: params.clone(),
                         return_type: return_type.clone(),
-                        is_virtual: false,
                         is_abstract: false,
                     },
                 );
@@ -514,7 +508,7 @@ impl SemanticAnalyzer {
 
             match base_decl {
                 // complex types with possible handle overloading
-                "custom" | "class" | "struct" | "enum" => {
+                "custom" | "struct" | "enum" => {
                     let bp_name = type_node
                         .blueprint_name()
                         .map(|s| s.to_string())
@@ -706,8 +700,7 @@ impl SemanticAnalyzer {
         self.record_type_dependencies(&final_type_node);
 
         let is_custom_or_struct = match &final_type_node {
-            BaseType::Class { .. }
-            | BaseType::Struct { .. }
+            BaseType::Struct { .. }
             | BaseType::Blueprint { .. }
             | BaseType::Enum { .. }
             | BaseType::Array { .. } => true,
@@ -740,7 +733,7 @@ impl SemanticAnalyzer {
         self.current_env
             .borrow_mut()
             .define(name.to_string(), info)?;
-        if matches!(value, Expr::Instantiate { .. }) || self.is_class_type(&declared_type) {
+        if matches!(value, Expr::Instantiate { .. }) {
             self.memory.heap_allocated_vars.insert(name.to_string());
         }
         self.scope.current_context = prev_context;

@@ -87,7 +87,7 @@ public impl Document -> {
     }
 }
 
-public class HtmlDocument -> {
+public struct HtmlDocument -> {
     public -> {
         char content[];
         bool is_htmx;
@@ -119,7 +119,7 @@ public class HtmlDocument -> {
     }
 }
 
-public class JsonDocument -> {
+public struct JsonDocument -> {
     public -> {
         char content[];
         bool is_htmx;

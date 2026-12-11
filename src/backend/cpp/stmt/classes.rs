@@ -140,12 +140,12 @@ impl CodeGenerator {
                                 self.emit(&format!("struct {}_Payload {{", v.name));
                                 self.indent_level += 1;
                                 if let Some(methods) = var_methods {
-                                    let old_in_class = self.in_class_or_scope;
-                                    self.in_class_or_scope = true;
+                                    let old_in_type_scope = self.in_type_scope;
+                                    self.in_type_scope = true;
                                     for m in &methods {
                                         self.visit_declaration(m);
                                     }
-                                    self.in_class_or_scope = old_in_class;
+                                    self.in_type_scope = old_in_type_scope;
                                 }
                                 if let Some(handles) = var_handles {
                                     self.emit_operator_overloads(&Some(handles));
@@ -176,12 +176,12 @@ impl CodeGenerator {
                                 }
                             }
                             if let Some(methods) = var_methods {
-                                let old_in_class = self.in_class_or_scope;
-                                self.in_class_or_scope = true;
+                                let old_in_type_scope = self.in_type_scope;
+                                self.in_type_scope = true;
                                 for m in &methods {
                                     self.visit_declaration(m);
                                 }
-                                self.in_class_or_scope = old_in_class;
+                                self.in_type_scope = old_in_type_scope;
                             }
                             if let Some(handles) = var_handles {
                                 self.emit_operator_overloads(&Some(handles));
@@ -202,12 +202,12 @@ impl CodeGenerator {
                                 }
                             }
                             if let Some(methods) = var_methods {
-                                let old_in_class = self.in_class_or_scope;
-                                self.in_class_or_scope = true;
+                                let old_in_type_scope = self.in_type_scope;
+                                self.in_type_scope = true;
                                 for m in &methods {
                                     self.visit_declaration(m);
                                 }
-                                self.in_class_or_scope = old_in_class;
+                                self.in_type_scope = old_in_type_scope;
                             }
                             if let Some(handles) = var_handles {
                                 self.emit_operator_overloads(&Some(handles));
@@ -427,20 +427,20 @@ impl CodeGenerator {
                 }
 
                 if let Some(methods) = self.target_impl_methods.get(name).cloned() {
-                    let old_in_class = self.in_class_or_scope;
-                    self.in_class_or_scope = true;
+                    let old_in_type_scope = self.in_type_scope;
+                    self.in_type_scope = true;
                     for m in &methods {
                         self.visit_declaration(m);
                     }
-                    self.in_class_or_scope = old_in_class;
+                    self.in_type_scope = old_in_type_scope;
                 }
                 if let Some(handles) = self.target_handle_methods.get(name).cloned() {
-                    let old_in_class = self.in_class_or_scope;
-                    self.in_class_or_scope = true;
+                    let old_in_type_scope = self.in_type_scope;
+                    self.in_type_scope = true;
                     for h in &handles {
                         self.visit_declaration(h);
                     }
-                    self.in_class_or_scope = old_in_class;
+                    self.in_type_scope = old_in_type_scope;
                     self.emit_operator_overloads(&Some(handles));
                 }
 
@@ -455,9 +455,9 @@ impl CodeGenerator {
                     }
                     match t {
                         BaseType::GenericParam(name) | BaseType::New(name) => name == clean_g,
-                        BaseType::Blueprint { name, .. }
-                        | BaseType::Struct { name, .. }
-                        | BaseType::Class { name, .. } => name == clean_g,
+                        BaseType::Blueprint { name, .. } | BaseType::Struct { name, .. } => {
+                            name == clean_g
+                        }
                         BaseType::Array { base_type, .. } => {
                             type_contains_generic_name(base_type, clean_g)
                         }
@@ -700,238 +700,17 @@ impl CodeGenerator {
         }
     }
 
-    pub(crate) fn visit_class_decl(&mut self, decl: &Decl) {
-        if let Decl::ClassDecl {
-            name,
-            extends,
-            public_block,
-            private_block,
-            protected_block,
-            static_block,
-            handle_block,
-            constructor,
-            generics,
-            ..
-        } = decl
-        {
-            let old_in_class = self.in_class_or_scope;
-            let old_class_name = self.current_class_name.clone();
-            self.in_class_or_scope = true;
-            self.current_class_name = Some(name.clone());
-            if !generics.is_empty() {
-                let gen_params: Vec<String> = generics
-                    .iter()
-                    .map(|g| format!("typename {}", g.as_str()))
-                    .collect();
-                self.emit(&format!("template <{}>", gen_params.join(", ")));
-            }
-            let ext_code = if let Some(ext) = extends {
-                format!(": public {}", ext)
-            } else {
-                "".to_string()
-            };
-            self.emit(&format!("class {} {} {{", name, ext_code));
-            self.emit("public:");
-            self.indent_level += 1;
-            if decls_use_flag(public_block, &Flag::Broken)
-                || decls_use_flag(private_block, &Flag::Broken)
-                || decls_use_flag(handle_block, &Flag::Broken)
-            {
-                self.emit("bool broken = false;");
-            }
-            if decls_use_flag(public_block, &Flag::IsDone)
-                || decls_use_flag(private_block, &Flag::IsDone)
-                || decls_use_flag(handle_block, &Flag::IsDone)
-            {
-                self.emit("bool is_done = false;");
-            }
-            if decls_use_flag(public_block, &Flag::Yielded)
-                || decls_use_flag(private_block, &Flag::Yielded)
-                || decls_use_flag(handle_block, &Flag::Yielded)
-            {
-                self.emit("bool yielded = false;");
-            }
-            if decls_use_flag(public_block, &Flag::Leaved)
-                || decls_use_flag(private_block, &Flag::Leaved)
-                || decls_use_flag(handle_block, &Flag::Leaved)
-            {
-                self.emit("bool leaved = false;");
-            }
-            if decls_use_flag(public_block, &Flag::Returned)
-                || decls_use_flag(private_block, &Flag::Returned)
-                || decls_use_flag(handle_block, &Flag::Returned)
-            {
-                self.emit("bool returned = false;");
-            }
-            if decls_use_flag(public_block, &Flag::Continued)
-                || decls_use_flag(private_block, &Flag::Continued)
-                || decls_use_flag(handle_block, &Flag::Continued)
-            {
-                self.emit("bool continued = false;");
-            }
-
-            self.emit_operator_overloads(&Some(handle_block.clone()));
-
-            for s in public_block {
-                self.visit_declaration(s);
-            }
-            for h in handle_block {
-                self.visit_declaration(h);
-            }
-            let has_drop_handle = handle_block.iter().any(|h| {
-                if let Decl::FnDecl { name: fn_name, .. } = h {
-                    fn_name == "drop"
-                } else {
-                    false
-                }
-            });
-            if has_drop_handle {
-                self.types_with_drop.insert(name.clone());
-                self.emit("bool _fastlang_dropped = false;");
-                self.emit("void _fastlang_call_drop() {");
-                self.emit("    if (!_fastlang_dropped) {");
-                self.emit("        _fastlang_dropped = true;");
-                self.emit("        this->drop();");
-                self.emit("    }");
-                self.emit("}");
-                self.emit(&format!("~{}() {{ this->_fastlang_call_drop(); }}", name));
-                self.emit(&format!("{}(const {}&) = default;", name, name));
-                self.emit(&format!("{}& operator=(const {}&) = default;", name, name));
-                self.emit(&format!("{}({}&& _other) noexcept {{ *this = _other; _other._fastlang_dropped = true; }}", name, name));
-                self.emit(&format!("{}& operator=({}&& _other) noexcept {{ if (this != &_other) {{ this->_fastlang_call_drop(); *this = _other; _other._fastlang_dropped = true; this->_fastlang_dropped = false; }} return *this; }}", name, name));
-            }
-            for s in static_block {
-                self.in_static_block = true;
-                self.visit_declaration(s);
-                self.in_static_block = false;
-            }
-            if let Some(statics) = self.target_static_methods.get(name).cloned() {
-                self.in_static_block = true;
-                for s in &statics {
-                    self.visit_declaration(s);
-                }
-                self.in_static_block = false;
-            }
-
-            let has_default_ctor = constructor
-                .as_ref()
-                .map(|ctors| {
-                    ctors
-                        .iter()
-                        .any(|c| c.params.iter().all(|p| p.type_node.as_str() == "type"))
-                })
-                .unwrap_or(false);
-
-            if let Some(ext) = extends {
-                self.emit(&format!("using {}::{};", ext, ext));
-            }
-            if !has_default_ctor {
-                self.emit(&format!("{}() {{}}", name));
-            }
-            if let Some(constructors) = constructor {
-                for c in constructors {
-                    let param_list: Vec<String> = c
-                        .params
-                        .iter()
-                        .filter(|p| p.type_node.as_str() != "type")
-                        .map(|p| {
-                            let cpp_t = type_to_cpp(&p.type_node);
-                            if cpp_t == *name
-                                || cpp_t.ends_with(&format!("::{}", name))
-                                || p.type_node.get_name() == *name
-                            {
-                                if let Some(ref def_val) = p.default_value {
-                                    let def_code = self.visit_expression(def_val);
-                                    format!("const {}& {} = {}", cpp_t, p.name, def_code)
-                                } else {
-                                    format!("const {}& {}", cpp_t, p.name)
-                                }
-                            } else {
-                                self.format_param(p)
-                            }
-                        })
-                        .collect();
-                    self.emit(&format!("{}({}) {{", name, param_list.join(", ")));
-                    self.indent_level += 1;
-                    for s in &c.body {
-                        self.visit_statement(s);
-                    }
-                    self.indent_level -= 1;
-                    self.emit("}");
-
-                    if c.params.len() == 1
-                        && matches!(&c.params[0].type_node, BaseType::Array { base_type, .. } if matches!(**base_type, BaseType::Char))
-                    {
-                        self.emit(
-                                &format!(
-                                    "template <size_t N> {}(const char (&arr)[N]) : {}(fastlang_string_create_from_ptr(arr)) {{}}",
-                                    name,
-                                    name
-                                )
-                            );
-                        self.emit(&format!(
-                            "{}(const char* s) : {}(fastlang_string_create_from_ptr(s)) {{}}",
-                            name, name
-                        ));
-                    }
-                }
-            }
-
-            self.indent_level -= 1;
-            if !protected_block.is_empty() {
-                self.emit("protected:");
-                self.indent_level += 1;
-                for s in protected_block {
-                    self.visit_declaration(s);
-                }
-                self.indent_level -= 1;
-            }
-            if !private_block.is_empty() {
-                self.emit("private:");
-                self.indent_level += 1;
-                for s in private_block {
-                    self.visit_declaration(s);
-                }
-                self.indent_level -= 1;
-            }
-            self.emit("};");
-            let has_display_handle = handle_block
-                .iter()
-                .any(|h| matches!(h, Decl::FnDecl { name, .. } if name == "display"));
-            if has_display_handle && generics.is_empty() {
-                self.emit(&format!(
-                        "inline char* fastlang_as_str(const {}& obj) {{ return const_cast<{}&>(obj).display(); }}",
-                        name, name
-                    ));
-            } else if has_display_handle {
-                let template_params: Vec<String> = generics
-                    .iter()
-                    .map(|g| format!("typename {}", g.as_str()))
-                    .collect();
-                let gen_args: Vec<String> = generics.iter().map(|g| g.as_str()).collect();
-                self.emit(&format!(
-                    "template <{}>\ninline char* fastlang_as_str(const {}<{}>& obj) {{ return const_cast<{}<{}>&>(obj).display(); }}",
-                    template_params.join(", "),
-                    name,
-                    gen_args.join(", "),
-                    name,
-                    gen_args.join(", ")
-                ));
-            }
-            self.in_class_or_scope = old_in_class;
-            self.current_class_name = old_class_name;
-        }
-    }
-
     pub(crate) fn visit_struct_decl(&mut self, decl: &Decl) {
         if let Decl::StructDecl {
             name,
             is_packed,
+            generics,
+            generic_defaults,
             public_block,
             private_block,
             protected_block,
+            layout_fields,
             static_block,
-            constructor,
             handle_block,
             ..
         } = decl
@@ -939,15 +718,38 @@ impl CodeGenerator {
             if self.foreign_types.contains(name) {
                 return;
             }
-            let old_in_class = self.in_class_or_scope;
-            let old_class_name = self.current_class_name.clone();
-            self.in_class_or_scope = true;
-            self.current_class_name = Some(name.clone());
+            let old_in_type_scope = self.in_type_scope;
+            let old_type_name = self.current_type_name.clone();
+            self.in_type_scope = true;
+            self.current_type_name = Some(name.clone());
             let packed_attr = if *is_packed {
                 " __attribute__((packed))"
             } else {
                 ""
             };
+            if !generics.is_empty() {
+                let defaults = generic_defaults
+                    .iter()
+                    .cloned()
+                    .collect::<std::collections::HashMap<_, _>>();
+                let params = generics
+                    .iter()
+                    .map(|generic| {
+                        let name = match generic {
+                            BaseType::GenericParam(name) => {
+                                name.trim_start_matches('.').to_string()
+                            }
+                            _ => generic.as_str(),
+                        };
+                        let default = defaults
+                            .get(&name)
+                            .map(|ty| format!(" = {}", type_to_cpp(ty)))
+                            .unwrap_or_default();
+                        format!("typename {}{}", name, default)
+                    })
+                    .collect::<Vec<_>>();
+                self.emit(&format!("template <{}>", params.join(", ")));
+            }
             self.emit(&format!("struct{} {} {{", packed_attr, name));
             self.indent_level += 1;
             if decls_use_flag(public_block, &Flag::Broken)
@@ -986,8 +788,33 @@ impl CodeGenerator {
             {
                 self.emit("bool continued = false;");
             }
-            for s in public_block {
-                self.visit_declaration(s);
+            let mut field_access = Visibility::Public;
+            self.emit("public:");
+            for field in layout_fields {
+                let visibility = match field {
+                    Decl::VarDecl { visibility, .. } | Decl::ArrayDecl { visibility, .. } => {
+                        visibility
+                    }
+                    _ => continue,
+                };
+                if visibility != &field_access {
+                    field_access = visibility.clone();
+                    self.emit(match field_access {
+                        Visibility::Public => "public:",
+                        Visibility::Private => "private:",
+                        Visibility::Protected => "protected:",
+                        Visibility::Static => "public:",
+                    });
+                }
+                self.visit_declaration(field);
+            }
+            if field_access != Visibility::Public {
+                self.emit("public:");
+            }
+            for member in public_block {
+                if !matches!(member, Decl::VarDecl { .. } | Decl::ArrayDecl { .. }) {
+                    self.visit_declaration(member);
+                }
             }
             for s in static_block {
                 self.in_static_block = true;
@@ -1001,34 +828,11 @@ impl CodeGenerator {
                 }
                 self.in_static_block = false;
             }
-            if let Some(constructors) = constructor {
-                for c in constructors {
-                    let param_list: Vec<String> = c
-                        .params
-                        .iter()
-                        .filter(|p| p.type_node.as_str() != "type")
-                        .map(|p| {
-                            let cpp_t = type_to_cpp(&p.type_node);
-                            if cpp_t == *name
-                                || cpp_t.ends_with(&format!("::{}", name))
-                                || p.type_node.get_name() == *name
-                            {
-                                format!("const {}& {}", cpp_t, p.name)
-                            } else {
-                                format!("{} {}", cpp_t, p.name)
-                            }
-                        })
-                        .collect();
-                    self.emit(&format!("{}({}) {{", name, param_list.join(", ")));
-                    self.indent_level += 1;
-                    for s in &c.body {
-                        self.visit_statement(s);
-                    }
-                    self.indent_level -= 1;
-                    self.emit("}");
-                }
-            }
-
+            let has_zero_arg_init = self.target_impl_methods.get(name).is_some_and(|methods| {
+                methods.iter().any(|method| {
+                    matches!(method, Decl::FnDecl { name, params, .. } if name == "init" && params.is_empty())
+                })
+            });
             self.emit_operator_overloads(&Some(handle_block.clone()));
 
             for h in handle_block {
@@ -1040,7 +844,12 @@ impl CodeGenerator {
                 for m in &methods {
                     let is_access_handle = matches!(m, Decl::FnDecl { name: fn_name, params, .. } if matches!(fn_name.as_str(), "property_access" | "handle_access" | "namespace_access" | "arrow" | "fat_arrow") && params.len() == 1 && matches!(params[0].type_node.as_str().as_str(), "MemberType" | "blueprint::MemberType" | "unknown"));
                     if !is_access_handle {
-                        self.visit_declaration(m);
+                        if matches!(m, Decl::FnDecl { name: method_name, .. } if method_name == "init")
+                        {
+                            self.visit_init_constructor(name, m);
+                        } else {
+                            self.visit_declaration(m);
+                        }
                     }
                 }
             }
@@ -1061,26 +870,34 @@ impl CodeGenerator {
                 self.emit("    }");
                 self.emit("}");
                 self.emit(&format!("~{}() {{ this->_fastlang_call_drop(); }}", name));
-                self.emit(&format!("{}() = default;", name));
+                if !has_zero_arg_init {
+                    self.emit(&format!("{}() = default;", name));
+                }
                 self.emit(&format!("{}(const {}&) = default;", name, name));
                 self.emit(&format!("{}& operator=(const {}&) = default;", name, name));
                 self.emit(&format!("{}({}&& _other) noexcept {{ *this = _other; _other._fastlang_dropped = true; }}", name, name));
                 self.emit(&format!("{}& operator=({}&& _other) noexcept {{ if (this != &_other) {{ this->_fastlang_call_drop(); *this = _other; _other._fastlang_dropped = true; this->_fastlang_dropped = false; }} return *this; }}", name, name));
+            } else if !has_zero_arg_init {
+                self.emit(&format!("{}() = default;", name));
             }
             self.indent_level -= 1;
             if !protected_block.is_empty() {
                 self.emit("protected:");
                 self.indent_level += 1;
-                for s in protected_block {
-                    self.visit_declaration(s);
+                for member in protected_block {
+                    if !matches!(member, Decl::VarDecl { .. } | Decl::ArrayDecl { .. }) {
+                        self.visit_declaration(member);
+                    }
                 }
                 self.indent_level -= 1;
             }
             if !private_block.is_empty() {
                 self.emit("private:");
                 self.indent_level += 1;
-                for s in private_block {
-                    self.visit_declaration(s);
+                for member in private_block {
+                    if !matches!(member, Decl::VarDecl { .. } | Decl::ArrayDecl { .. }) {
+                        self.visit_declaration(member);
+                    }
                 }
                 self.indent_level -= 1;
             }
@@ -1089,13 +906,66 @@ impl CodeGenerator {
                 .iter()
                 .any(|h| matches!(h, Decl::FnDecl { name, .. } if name == "display"));
             if has_display_handle {
-                self.emit(&format!(
+                let generic_names = generics
+                    .iter()
+                    .map(|generic| match generic {
+                        BaseType::GenericParam(name) => name.trim_start_matches('.').to_string(),
+                        _ => generic.as_str(),
+                    })
+                    .collect::<Vec<_>>();
+                if generic_names.is_empty() {
+                    self.emit(&format!(
                         "inline char* fastlang_as_str(const {}& obj) {{ return const_cast<{}&>(obj).display(); }}",
                         name, name
                     ));
+                } else {
+                    let type_args = generic_names.join(", ");
+                    let template_params = generic_names
+                        .iter()
+                        .map(|generic| format!("typename {}", generic))
+                        .collect::<Vec<_>>();
+                    self.emit(&format!(
+                        "template <{}> inline char* fastlang_as_str(const {}<{}>& obj) {{ return const_cast<{}<{}>&>(obj).display(); }}",
+                        template_params.join(", "),
+                        name,
+                        type_args,
+                        name,
+                        type_args
+                    ));
+                }
             }
-            self.in_class_or_scope = old_in_class;
-            self.current_class_name = old_class_name;
+            self.in_type_scope = old_in_type_scope;
+            self.current_type_name = old_type_name;
         }
+    }
+
+    fn visit_init_constructor(&mut self, type_name: &str, decl: &Decl) {
+        let Decl::FnDecl { params, body, .. } = decl else {
+            return;
+        };
+        let params = params
+            .iter()
+            .map(|param| {
+                let param_type = type_to_cpp(&param.type_node);
+                let same_type =
+                    param_type == type_name || param_type.rsplit("::").next() == Some(type_name);
+                if same_type {
+                    format!("const {}& {}", type_name, cpp_safe_name(&param.name))
+                } else {
+                    self.format_param(param)
+                }
+            })
+            .collect::<Vec<_>>();
+        self.emit(&format!("{}({}) {{", type_name, params.join(", ")));
+        self.indent_level += 1;
+        for statement in body {
+            if matches!(statement, Stmt::ReturnStmt(_)) {
+                self.emit("return;");
+            } else {
+                self.visit_statement(statement);
+            }
+        }
+        self.indent_level -= 1;
+        self.emit("}");
     }
 }

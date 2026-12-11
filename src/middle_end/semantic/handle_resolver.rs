@@ -136,39 +136,6 @@ pub fn build_blueprint_from_base_type(
                     generics: fn_type.generics.clone(),
                     params: fn_type.params.clone(),
                     return_type: fn_type.return_type.clone(),
-                    is_virtual: false,
-                    is_abstract: false,
-                };
-                bp.methods.insert(m_name.clone(), sig);
-            }
-            for g in generics {
-                if let BaseType::New(name) = g {
-                    bp.generics.push(name.clone());
-                } else {
-                    let s = g.as_str();
-                    if !s.is_empty() && s != "unknown" {
-                        bp.generics.push(s);
-                    }
-                }
-            }
-        }
-        BaseType::Class {
-            fields,
-            methods,
-            generics,
-            ..
-        } => {
-            bp.is_class = true;
-            for (f_name, f_type) in fields.as_ref() {
-                bp.fields.insert(f_name.clone(), f_type.clone());
-            }
-            for (m_name, fn_type) in methods.as_ref() {
-                let sig = FnSignature {
-                    name: fn_type.name.clone(),
-                    generics: fn_type.generics.clone(),
-                    params: fn_type.params.clone(),
-                    return_type: fn_type.return_type.clone(),
-                    is_virtual: true,
                     is_abstract: false,
                 };
                 bp.methods.insert(m_name.clone(), sig);
@@ -200,7 +167,6 @@ pub fn build_blueprint_from_base_type(
                     generics: fn_type.generics.clone(),
                     params: fn_type.params.clone(),
                     return_type: fn_type.return_type.clone(),
-                    is_virtual: false,
                     is_abstract: false,
                 };
                 if hk != HandleMethods::NotFound {
@@ -229,7 +195,6 @@ pub fn build_blueprint_from_base_type(
                     generics: fn_type.generics.clone(),
                     params: fn_type.params.clone(),
                     return_type: fn_type.return_type.clone(),
-                    is_virtual: false,
                     is_abstract: false,
                 };
                 if hk != HandleMethods::NotFound {
@@ -255,14 +220,12 @@ pub fn build_blueprint_from_metadata(meta: &ast::TypeMetadata) -> BlueprintData 
             .entry(f_name.clone())
             .or_insert_with(|| f_type.clone());
     }
-    let is_class = bp.is_class;
     for (m_name, fn_type) in &meta.methods {
         let sig = FnSignature {
             name: fn_type.name.clone(),
             generics: fn_type.generics.clone(),
             params: fn_type.params.clone(),
             return_type: fn_type.return_type.clone(),
-            is_virtual: is_class,
             is_abstract: false,
         };
         bp.methods.entry(m_name.clone()).or_insert_with(|| sig);
@@ -274,7 +237,6 @@ pub fn build_blueprint_from_metadata(meta: &ast::TypeMetadata) -> BlueprintData 
             generics: fn_type.generics.clone(),
             params: fn_type.params.clone(),
             return_type: fn_type.return_type.clone(),
-            is_virtual: is_class,
             is_abstract: false,
         };
         if hk != HandleMethods::NotFound {
@@ -283,6 +245,20 @@ pub fn build_blueprint_from_metadata(meta: &ast::TypeMetadata) -> BlueprintData 
             bp.handle_signatures
                 .entry(h_name.clone())
                 .or_insert_with(|| sig);
+        }
+    }
+    for fn_type in &meta.constructor_overloads {
+        let signature = FnSignature {
+            name: format!("{}::init", meta.name),
+            generics: fn_type.generics.clone(),
+            params: fn_type.params.clone(),
+            return_type: fn_type.return_type.clone(),
+            is_abstract: false,
+        };
+        if !bp.constructor_overloads.iter().any(|existing| {
+            existing.params == signature.params && existing.generics == signature.generics
+        }) {
+            bp.constructor_overloads.push(signature);
         }
     }
     bp

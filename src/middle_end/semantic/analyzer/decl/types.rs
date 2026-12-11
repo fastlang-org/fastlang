@@ -1,40 +1,6 @@
 use super::super::*;
 
 impl SemanticAnalyzer {
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn visit_class_decl(
-        &mut self,
-        visibility: &Visibility,
-        name: &str,
-        extends: Option<&str>,
-        handles: &[HandleMethods],
-        public_block: &[Decl],
-        private_block: &[Decl],
-        protected_block: &[Decl],
-        static_block: &[Decl],
-        generics: &[BaseType],
-        generic_defaults: &[(String, BaseType)],
-        handle_block: &[Decl],
-        constructor: &Option<Vec<ConstructorDecl>>,
-    ) -> Result<(), String> {
-        let parents: Vec<String> = extends.map(|e| vec![e.to_string()]).unwrap_or_default();
-        self.analyze_class_or_struct_decl(
-            visibility.clone(),
-            name,
-            true,
-            extends,
-            handles,
-            public_block,
-            private_block,
-            protected_block,
-            static_block,
-            generics,
-            handle_block,
-            constructor,
-            &parents,
-            generic_defaults,
-        )
-    }
 
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn visit_struct_decl(
@@ -48,29 +14,16 @@ impl SemanticAnalyzer {
         static_block: &[Decl],
         generics: &[BaseType],
         handle_block: &[Decl],
-        constructor: &Option<Vec<ConstructorDecl>>,
-        attributes: &[Attribute],
+        parent: Option<&str>,
+        generic_defaults: &[(String, BaseType)],
     ) -> Result<(), String> {
-        // Record `#[extend(Base)]` parents for protected-access checks
-        // (full extend lowering lands with the OOP batch).
-        let parents: Vec<String> = attributes
-            .iter()
-            .filter(|a| {
-                crate::middle_end::interpreter::attributes::AttributeRegistry::resolve(&a.name)
-                    == Some(crate::middle_end::interpreter::attributes::AttributeKind::Extend)
-            })
-            .flat_map(|a| {
-                a.args.iter().filter_map(|arg| match arg {
-                    Expr::Identifier(n) => Some(n.clone()),
-                    _ => None,
-                })
-            })
-            .collect();
-        self.analyze_class_or_struct_decl(
+        let parents = parent
+            .map(|parent| vec![parent.to_string()])
+            .unwrap_or_default();
+        self.analyze_struct_decl(
             visibility.clone(),
             name,
-            false,
-            None,
+            parent,
             handles,
             public_block,
             private_block,
@@ -78,9 +31,8 @@ impl SemanticAnalyzer {
             static_block,
             generics,
             handle_block,
-            constructor,
             &parents,
-            &[],
+            generic_defaults,
         )
     }
 
@@ -134,15 +86,6 @@ impl SemanticAnalyzer {
         let prev_type = self.scope.current_type_name.clone();
         self.scope.current_type_name = Some(name.to_string());
         for d in handle_block {
-            if let Decl::FnDecl {
-                is_virtual: true, ..
-            } = d
-            {
-                return Err(format!(
-                    "Semantic Error: 'virtual' modifier is only allowed in 'class' methods, not in enum '{}'",
-                    name
-                ));
-            }
             self.visit_declaration(d)?;
         }
         self.scope.current_type_name = prev_type;
@@ -178,12 +121,11 @@ impl SemanticAnalyzer {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn analyze_class_or_struct_decl(
+    pub(crate) fn analyze_struct_decl(
         &mut self,
         visibility: Visibility,
         name: &str,
-        is_class: bool,
-        extends: Option<&str>,
+        parent: Option<&str>,
         handles: &[HandleMethods],
         public_block: &[Decl],
         private_block: &[Decl],
@@ -191,7 +133,6 @@ impl SemanticAnalyzer {
         static_block: &[Decl],
         generics: &[BaseType],
         handle_block: &[Decl],
-        constructor: &Option<Vec<ConstructorDecl>>,
         parents: &[String],
         generic_defaults: &[(String, BaseType)],
     ) -> Result<(), String> {
@@ -201,29 +142,10 @@ impl SemanticAnalyzer {
         }
         let prev_context = self.scope.current_context.clone();
         self.scope.current_context = Some(name.to_string());
-        if let Some(parent) = extends {
-            self.class_hierarchy
+        if let Some(parent) = parent {
+            self.type_hierarchy
                 .insert(name.to_string(), parent.to_string());
             self.record_dependency(parent.to_string());
-        }
-        if !is_class {
-            for d in private_block
-                .iter()
-                .chain(public_block)
-                .chain(protected_block)
-                .chain(static_block)
-                .chain(handle_block)
-            {
-                if let Decl::FnDecl {
-                    is_virtual: true, ..
-                } = d
-                {
-                    return Err(format!(
-                        "Semantic Error: 'virtual' modifier is only allowed in 'class' methods, not in struct '{}'",
-                        name
-                    ));
-                }
-            }
         }
         for d in private_block
             .iter()
@@ -258,17 +180,9 @@ impl SemanticAnalyzer {
                 self.record_type_dependencies(return_type);
             }
         }
-        if let Some(constructors) = constructor {
-            for ctor in constructors {
-                for p in &ctor.params {
-                    self.record_type_dependencies(&p.type_node);
-                }
-            }
-        }
         let mut bp = BlueprintData::new(name);
-        bp.is_class = is_class;
         bp.generics = generics.iter().map(|g| g.as_str()).collect();
-        if let Some(parent) = extends {
+        if let Some(parent) = parent {
             let parent_bp = self
                 .current_env
                 .borrow()
@@ -303,7 +217,6 @@ impl SemanticAnalyzer {
                 name: fn_name,
                 params: fn_params,
                 return_type,
-                is_virtual,
                 is_abstract,
                 generics: fn_generics,
                 ..
@@ -339,7 +252,6 @@ impl SemanticAnalyzer {
                     generics: fn_generics.clone(),
                     params: fn_params.clone(),
                     return_type: return_type.clone(),
-                    is_virtual: *is_virtual,
                     is_abstract: *is_abstract,
                 };
                 if hk != HandleMethods::NotFound {
@@ -389,7 +301,6 @@ impl SemanticAnalyzer {
                 name: fn_name,
                 params,
                 return_type,
-                is_virtual,
                 is_abstract,
                 generics,
                 ..
@@ -402,7 +313,6 @@ impl SemanticAnalyzer {
                         generics: generics.clone(),
                         params: params.clone(),
                         return_type: return_type.clone(),
-                        is_virtual: *is_virtual,
                         is_abstract: *is_abstract,
                     },
                 );
@@ -440,13 +350,8 @@ impl SemanticAnalyzer {
             };
             let _ = self.current_env.borrow_mut().define(g_name, g_info);
         }
-        let prev_in_class = self.scope.in_class;
         let prev_in_struct = self.scope.in_struct;
-        if is_class {
-            self.scope.in_class = true;
-        } else {
-            self.scope.in_struct = true;
-        }
+        self.scope.in_struct = true;
         let prev_type_name = self.scope.current_type_name.clone();
         self.scope.current_type_name = Some(name.to_string());
 
@@ -460,43 +365,8 @@ impl SemanticAnalyzer {
             self.visit_declaration(d)?;
         }
 
-        if let Some(constructors) = constructor {
-            let prev_ctor_ctx = self.scope.current_context.clone();
-            self.scope.current_context = Some(format!("{}::init", name));
-            for ctor in constructors {
-                self.enter_scope();
-                for param in &ctor.params {
-                    let pi = SymbolInfo {
-                        name: param.name.clone(),
-                        kind: SymbolKind::Variable {
-                            type_node: self.resolve_type(&param.type_node),
-                            editability: Editability::Editable,
-                            is_array: false,
-                        },
-                        visibility: Visibility::Private,
-                        dependencies: vec![],
-                        is_used: false,
-                        is_param: true,
-                        is_uninitialized: false,
-                        is_compilable: false,
-                    };
-                    self.current_env
-                        .borrow_mut()
-                        .define(param.name.clone(), pi)?;
-                }
-                let prev_stmt = self.scope.in_statement_scope;
-                self.scope.in_statement_scope = true;
-                for s in &ctor.body {
-                    self.visit_statement(s)?;
-                }
-                self.scope.in_statement_scope = prev_stmt;
-                self.leave_scope();
-            }
-            self.scope.current_context = prev_ctor_ctx;
-        }
 
         self.leave_scope();
-        self.scope.in_class = prev_in_class;
         self.scope.in_struct = prev_in_struct;
         self.scope.current_type_name = prev_type_name;
         self.scope.current_context = prev_context;

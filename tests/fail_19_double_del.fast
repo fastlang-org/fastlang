@@ -1,5 +1,5 @@
 // Test 90 (Expected Failure): Attempting to double delete a variable
-class Dummy -> {
+struct Dummy -> {
     public -> {
         int32 val = 1;
     }

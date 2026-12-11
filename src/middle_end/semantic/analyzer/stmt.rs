@@ -289,7 +289,6 @@ impl SemanticAnalyzer {
                                 let mut map = HashMap::new();
                                 let generics = match &target_meta.ty {
                                     BaseType::Struct { generics, .. }
-                                    | BaseType::Class { generics, .. }
                                     | BaseType::Enum { generics, .. }
                                     | BaseType::Blueprint { generics, .. } => generics.clone(),
                                     _ => vec![],
@@ -430,7 +429,6 @@ impl SemanticAnalyzer {
                                 let mut map = HashMap::new();
                                 let generics = match &target_meta.ty {
                                     BaseType::Struct { generics, .. }
-                                    | BaseType::Class { generics, .. }
                                     | BaseType::Enum { generics, .. }
                                     | BaseType::Blueprint { generics, .. } => generics.clone(),
                                     _ => vec![],
@@ -463,7 +461,6 @@ impl SemanticAnalyzer {
                             let mut map = HashMap::new();
                             let generics = match &meta.ty {
                                 BaseType::Struct { generics, .. }
-                                | BaseType::Class { generics, .. }
                                 | BaseType::Enum { generics, .. }
                                 | BaseType::Blueprint { generics, .. } => generics.clone(),
                                 _ => vec![],
@@ -671,8 +668,7 @@ impl SemanticAnalyzer {
                         || *is_array;
 
                     let is_on_heap = self.memory.heap_allocated_vars.contains(name)
-                        || is_pointer_or_ref
-                        || self.is_class_type(&type_str);
+                        || is_pointer_or_ref;
 
                     // Stage 2: Non-heap primitive check
                     if self.is_primitive_stack_type(&type_str) && !is_pointer_or_ref && !is_on_heap
@@ -683,15 +679,8 @@ impl SemanticAnalyzer {
                         ));
                     }
 
-                    // Stage 3: Class, Struct, Blueprint check for drop handle
-                    if self.is_class_type(&type_str) {
-                        if !self.type_has_drop_handle(&type_str) {
-                            return Err(format!(
-                                "Semantic Error: Cannot delete object '{}' of class '{}' because it does not implement a 'drop' handle.",
-                                name, type_str
-                            ));
-                        }
-                    } else if self.is_struct_or_blueprint_type(&type_str)
+                    // Stage 3: Struct and blueprint check for drop handle
+                    if self.is_struct_or_blueprint_type(&type_str)
                         && !is_pointer_or_ref
                         && !self.type_has_drop_handle(&type_str)
                     {

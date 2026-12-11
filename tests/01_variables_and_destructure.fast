@@ -2,7 +2,7 @@
 import std;
 import std::fmt::*;
 
-class PointClass -> {
+struct PointClass -> {
     public -> {
         int32 x = 0;
         int32 y = 0;

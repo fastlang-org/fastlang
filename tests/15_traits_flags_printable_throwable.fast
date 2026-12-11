@@ -2,19 +2,23 @@
 import std;
 import std::fmt::*;
 
-class CustomError extends Error -> {
+#[extend(Error)]
+struct CustomError -> {
     public -> {
         str detail = "custom";
     }
+    handle -> {
+        fn throw() -> CustomError { return this; }
+    }
 }
 
-class PlainData -> {
+struct PlainData -> {
     public -> {
         int32 val = 0;
     }
 }
 
-class PrintableData -> {
+struct PrintableData -> {
     public -> {
         int32 val = 0;
     }
@@ -25,12 +29,12 @@ class PrintableData -> {
     }
 }
 
-class ThrowData -> {
+struct ThrowData -> {
     public -> {
         str msg = "";
     }
     handle -> {
-        fn $throw() -> Error {
+        fn throw() -> Error {
             Error err = new Error(this.msg);
             return err;
         }

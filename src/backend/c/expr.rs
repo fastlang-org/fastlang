@@ -120,7 +120,11 @@ impl C99Generator {
                     Ok(format!("this->{}", property))
                 } else {
                     let obj = self.visit_expr(object)?;
-                    Ok(format!("{}.{}", obj, property))
+                    if matches!(&**object, Expr::UnaryOp { operator, .. } if operator == "*") {
+                        Ok(format!("({}).{}", obj, property))
+                    } else {
+                        Ok(format!("{}.{}", obj, property))
+                    }
                 }
             }
 
@@ -313,10 +317,36 @@ impl C99Generator {
                     deduped.reverse();
                     return Ok(format!("({}){{{}}}", name, deduped.join(", ")));
                 }
+                if let Some(signature) = self.resolve_constructor_sig(&name, args.len()).cloned() {
+                    let mut arg_codes = vec![format!("&(({}){{0}})", name)];
+                    arg_codes.extend(self.visit_call_args(args, Some(&signature), 1)?);
+                    return Ok(format!("{}({})", signature.c_name, arg_codes.join(", ")));
+                }
                 Ok(format!("({} ){{0}}", name))
             }
 
-            Expr::New { type_node, .. } => {
+            Expr::New {
+                target, type_node, ..
+            } => {
+                let constructor = match &**target {
+                    Expr::Instantiate { target, args } => {
+                        let name = expr_name(target);
+                        Some((
+                            name.strip_prefix("struct::").unwrap_or(&name).to_string(),
+                            args,
+                        ))
+                    }
+                    Expr::Call { callee, args, .. } => Some((expr_name(callee), args)),
+                    _ => None,
+                };
+                if let Some((name, args)) = constructor
+                    && let Some(signature) =
+                        self.resolve_constructor_sig(&name, args.len()).cloned()
+                {
+                    let mut arg_codes = vec![format!("&(({}){{0}})", name)];
+                    arg_codes.extend(self.visit_call_args(args, Some(&signature), 1)?);
+                    return Ok(format!("{}({})", signature.c_name, arg_codes.join(", ")));
+                }
                 let ct = types::c_type(type_node)?;
                 Ok(format!("({} ){{0}}", ct))
             }
@@ -487,6 +517,14 @@ impl C99Generator {
             return Ok(format!("{}__{}({})", namespace, prop, arg_codes.join(", ")));
         }
 
+        if let Expr::Identifier(type_name) = callee
+            && let Some(signature) = self.resolve_constructor_sig(type_name, args.len()).cloned()
+        {
+            let mut arg_codes = vec![format!("&(({}){{0}})", type_name)];
+            arg_codes.extend(self.visit_call_args(args, Some(&signature), 1)?);
+            return Ok(format!("{}({})", signature.c_name, arg_codes.join(", ")));
+        }
+
         // Regular function call (with overload resolution by arity).
         if let Expr::Identifier(name) = callee
             && let Some(signature) = self.resolve_fn_sig(name, args.len()).cloned()
@@ -500,6 +538,38 @@ impl C99Generator {
             arg_codes.push(self.visit_expr(a)?);
         }
         Ok(format!("{}({})", callee_code, arg_codes.join(", ")))
+    }
+
+    pub(crate) fn resolve_constructor_sig(
+        &self,
+        type_name: &str,
+        arg_count: usize,
+    ) -> Option<&crate::backend::c::generator::FnSig> {
+        let mut candidates = self
+            .fns
+            .iter()
+            .filter(|signature| {
+                signature.is_method
+                    && signature.impl_target.as_deref() == Some(type_name)
+                    && signature.base_name == "init"
+            })
+            .filter(|signature| {
+                let parameters = signature.params.len().saturating_sub(1);
+                let defaults = signature.default_values.iter().skip(1);
+                let required = defaults.take_while(|default| default.is_none()).count();
+                arg_count >= required && arg_count <= parameters
+            })
+            .collect::<Vec<_>>();
+        if let Some(exact) = candidates
+            .iter()
+            .find(|signature| signature.params.len().saturating_sub(1) == arg_count)
+        {
+            return Some(*exact);
+        }
+        if candidates.len() == 1 {
+            return candidates.pop();
+        }
+        None
     }
 
     /// Finds the function signature matching a call by name and argument count.
@@ -548,7 +618,7 @@ impl C99Generator {
         None
     }
 
-    fn visit_call_args(
+    pub(crate) fn visit_call_args(
         &mut self,
         args: &[Expr],
         signature: Option<&crate::backend::c::generator::FnSig>,
@@ -725,8 +795,7 @@ impl C99Generator {
                         let idx = names.iter().position(|n| n == property)?;
                         Some(fields[idx].1.clone())
                     }
-                    BaseType::Struct { name, fields, .. }
-                    | BaseType::Class { name, fields, .. } => {
+                    BaseType::Struct { name, fields, .. } => {
                         fields.get(property).cloned().or_else(|| {
                             self.structs.iter().find(|s| &s.name == name).and_then(|s| {
                                 s.fields
@@ -883,7 +952,7 @@ fn enum_variant_path(expr: &Expr) -> Option<(&str, &str)> {
 }
 
 /// Extracts a name from an expression (for instantiation).
-fn expr_name(expr: &Expr) -> String {
+pub(crate) fn expr_name(expr: &Expr) -> String {
     match expr {
         Expr::Identifier(n) => n.clone(),
         Expr::NamespaceAccess {

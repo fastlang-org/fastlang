@@ -1,0 +1,27 @@
+// Replacing an inherited method requires #[override].
+struct OverrideBase -> {
+    public int32 value = 0;
+}
+
+impl OverrideBase -> {
+    fn get_value() -> int32 {
+        return this.value;
+    }
+}
+
+#[extend(OverrideBase)]
+struct OverrideChild -> {
+    public int32 extra = 0;
+}
+
+impl OverrideChild -> {
+    fn get_value() -> int32 {
+        return this.value + 1;
+    }
+}
+
+fn main() -> int32 {
+    return 0;
+}
+
+// EXPECT_ERROR: requires #[override]

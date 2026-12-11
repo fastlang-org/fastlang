@@ -1,6 +1,6 @@
 // Test 17: Legal Handle Access Operator (-.) and Iteration Handles
 import std::fmt::*;
-class CustomPrinter -> {
+struct CustomPrinter -> {
     public -> {
         str name = "FastPrinter";
     }
@@ -11,7 +11,7 @@ class CustomPrinter -> {
     }
 }
 
-class CounterSeq -> {
+struct CounterSeq -> {
     public -> {
         int32 current = 0;
         int32 max_val = 3;
@@ -78,7 +78,7 @@ fn test_mut_ref_set_rebind() -> void {
     println("Rebound m: ", *m); // EXPECT: Rebound m: 200
 }
 
-class AssignBox -> {
+struct AssignBox -> {
     public -> {
         int32 val = 0;
         str log = "";
@@ -230,24 +230,25 @@ fn test_callable_ref_auto_return() -> void {
     r_log(999); // EXPECT: log_val called with: 999
 }
 
-class CustomException -> {
+struct CustomException -> {
     public -> {
         str detail = "";
     }
 
-    constructor -> {
-        init(msg: str) -> {
-            this.detail = msg;
-        }
-    }
-
     handle -> {
-        fn $throw() -> CustomException {
+        fn throw() -> CustomException {
             return this;
         }
         fn $display() -> str {
             return this.detail;
         }
+    }
+}
+
+impl CustomException -> {
+    fn init(msg: str) -> CustomException {
+        this.detail = msg;
+        return this;
     }
 }
 

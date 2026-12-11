@@ -1,7 +1,7 @@
 // Standard Library: Unified Collections (List, HashSet, HashMap)
 import std::error::*;
 
-public class node<T> -> {
+public struct node<T> -> {
     private -> {
         T value;
         Option<mutRef<node<T>>> next = None;
@@ -23,12 +23,6 @@ public class node<T> -> {
             return "{ value: " + this.value + ", next: " + this.next.as_str() + " }";
         }
     }
-    constructor -> {
-        init(v: T) -> {
-            this.value = v;
-            this.next = None;
-        }
-    }
     handle -> {
         fn drop() -> void {
             if (this.next.is_Some()) {
@@ -38,6 +32,14 @@ public class node<T> -> {
         fn display() -> char[] {
             return this.as_str();
         }
+    }
+}
+
+public impl node<T> -> {
+    fn init(v: T) -> node<T> {
+        this.value = v;
+        this.next = None;
+        return this;
     }
 }
 
@@ -62,7 +64,7 @@ public impl list_iter<T> -> {
     }
 }
 
-public class list<T> -> {
+public struct list<T> -> {
     private -> {
         Option<mutRef<node<T>>> head = None;
         Option<mutRef<node<T>>> current = None;
@@ -243,22 +245,25 @@ public class list<T> -> {
           return this.as_str();
       }
     }
-    constructor -> {
-      init() -> {
+}
+
+public impl list<T> -> {
+    fn init() -> list<T> {
         this.head = None;
         this.current = None;
         this.length = 0;
-      }
-      init(arr: T[]) -> {
+        return this;
+    }
+    fn init(arr: T[]) -> list<T> {
         this.head = None;
         this.current = None;
         this.length = 0;
         this.extend_from_array(arr);
-      }
+        return this;
     }
 }
 
-public class HashSet<T> -> {
+public struct HashSet<T> -> {
     private {
         list<T> items;
     }
@@ -280,15 +285,6 @@ public class HashSet<T> -> {
         }
         fn as_array() -> T[] {
             return this.items.as_array();
-        }
-    }
-    constructor {
-        init() -> {
-        }
-        init(arr: T[]) -> {
-            for (usize i = 0; i < arr.len; i = i + 1) -> {
-                this.add(arr[i]);
-            }
         }
     }
     handle {
@@ -314,7 +310,19 @@ public class HashSet<T> -> {
     }
 }
 
-public class KeyValuePair<K, V> -> {
+public impl HashSet<T> -> {
+    fn init() -> HashSet<T> {
+        return this;
+    }
+    fn init(arr: T[]) -> HashSet<T> {
+        for (usize i = 0; i < arr.len; i = i + 1) -> {
+            this.add(arr[i]);
+        }
+        return this;
+    }
+}
+
+public struct KeyValuePair<K, V> -> {
     public -> {
         K key;
         V value;
@@ -331,12 +339,6 @@ public class KeyValuePair<K, V> -> {
             return "{ "+ this.key.as_str() + " : " + this.value.as_str() + " }";
         }
     }
-    constructor -> {
-        init(k: K, v: V) -> {
-            this.key = k;
-            this.value = v;
-        }
-    }
     handle -> {
         fn display() -> char[] {
             return this.as_str();
@@ -344,7 +346,15 @@ public class KeyValuePair<K, V> -> {
     }
 }
 
-public class HashMap<K, V> -> {
+public impl KeyValuePair<K, V> -> {
+    fn init(k: K, v: V) -> KeyValuePair<K, V> {
+        this.key = k;
+        this.value = v;
+        return this;
+    }
+}
+
+public struct HashMap<K, V> -> {
     private -> {
         list<KeyValuePair<K, V>> entries;
         usize count = 0;
@@ -450,11 +460,6 @@ public class HashMap<K, V> -> {
             return this.count == 0;
         }
     }
-    constructor -> {
-        init() -> {
-            this.count = 0;
-        }
-    }
     handle -> {
         fn drop() -> void {
             del this.entries;
@@ -465,6 +470,13 @@ public class HashMap<K, V> -> {
         fn index_access(key: K) -> Option<V> {
             return this.get(key);
         }
+    }
+}
+
+public impl HashMap<K, V> -> {
+    fn init() -> HashMap<K, V> {
+        this.count = 0;
+        return this;
     }
 }
 

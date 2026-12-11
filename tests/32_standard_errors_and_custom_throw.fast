@@ -2,12 +2,12 @@
 import std;
 import std::fmt::*;
 
-class CustomMyError -> {
+struct CustomMyError -> {
     public -> {
         str desc = "custom independent error";
     }
     handle -> {
-        fn $throw() -> str {
+        fn throw() -> str {
             return this.desc;
         }
     }

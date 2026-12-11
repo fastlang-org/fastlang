@@ -1,7 +1,6 @@
 //we will move parsing the scopes here
 // fn - function
 // block - block
-// class - class
 // struct - struct
 // custom - custom
 
@@ -10,7 +9,6 @@ use crate::frontend::parser::ast::*;
 use crate::frontend::parser::parser::Parser;
 pub mod block;
 pub mod blueprint;
-pub mod class;
 pub mod directive_scope;
 pub mod enum_decl;
 pub mod function_decl;
@@ -49,12 +47,10 @@ impl Parser {
             return true;
         }
         let all_settings: Vec<Setting> = vec![
-            Setting::Constructor,
             Setting::Public,
             Setting::Private,
             Setting::Protected,
             Setting::Static,
-            Setting::Extends,
             Setting::Handle,
             Setting::Data,
             Setting::Label,

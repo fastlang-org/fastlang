@@ -2,7 +2,7 @@
 import std::collections::*;
 import std::fmt::*;
 import std::range::*;
-class Matrix -> {
+struct Matrix -> {
     handle -> {
         fn index_access(r: int32, c: int32) -> int32 {
             return r * 10 + c;

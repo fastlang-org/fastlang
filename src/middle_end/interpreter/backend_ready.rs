@@ -168,24 +168,6 @@ fn sweep_decl(decl: &mut Decl) {
             sweep_expr(value);
         }
         Decl::BlockDecl { statements, .. } => sweep_compile_time_nodes(statements),
-        Decl::ClassDecl {
-            public_block,
-            private_block,
-            static_block,
-            handle_block,
-            constructor,
-            ..
-        } => {
-            sweep_decl_list(public_block);
-            sweep_decl_list(private_block);
-            sweep_decl_list(static_block);
-            sweep_decl_list(handle_block);
-            if let Some(constructors) = constructor {
-                for ctor in constructors.iter_mut() {
-                    sweep_compile_time_nodes(&mut ctor.body);
-                }
-            }
-        }
         Decl::BlueprintDecl { definition, .. } => {
             if let BlueprintDef::Explicit(fields) = definition {
                 for field in fields.iter_mut() {
@@ -213,7 +195,6 @@ fn sweep_decl(decl: &mut Decl) {
             private_block,
             handle_block,
             static_block,
-            constructor,
             ..
         } => {
             attributes.clear();
@@ -221,11 +202,6 @@ fn sweep_decl(decl: &mut Decl) {
             sweep_decl_list(private_block);
             sweep_decl_list(handle_block);
             sweep_decl_list(static_block);
-            if let Some(constructors) = constructor {
-                for ctor in constructors.iter_mut() {
-                    sweep_compile_time_nodes(&mut ctor.body);
-                }
-            }
         }
         Decl::EnumDecl {
             attributes,
@@ -585,25 +561,6 @@ fn check_decl(decl: &Decl, generic: bool) -> Result<(), String> {
             check_expr(value, generic)
         }
         Decl::BlockDecl { statements, .. } => check_stmts(statements, true, generic),
-        Decl::ClassDecl {
-            public_block,
-            private_block,
-            static_block,
-            handle_block,
-            constructor,
-            ..
-        } => {
-            check_decl_list(public_block, generic)?;
-            check_decl_list(private_block, generic)?;
-            check_decl_list(static_block, generic)?;
-            check_decl_list(handle_block, generic)?;
-            if let Some(constructors) = constructor {
-                for ctor in constructors {
-                    check_stmts(&ctor.body, true, generic)?;
-                }
-            }
-            Ok(())
-        }
         Decl::BlueprintDecl { definition, .. } => {
             if let BlueprintDef::Explicit(fields) = definition {
                 for field in fields {
@@ -634,7 +591,6 @@ fn check_decl(decl: &Decl, generic: bool) -> Result<(), String> {
             private_block,
             handle_block,
             static_block,
-            constructor,
             ..
         } => {
             check_attributes(attributes, "struct")?;
@@ -642,11 +598,6 @@ fn check_decl(decl: &Decl, generic: bool) -> Result<(), String> {
             check_decl_list(private_block, generic)?;
             check_decl_list(handle_block, generic)?;
             check_decl_list(static_block, generic)?;
-            if let Some(constructors) = constructor {
-                for ctor in constructors {
-                    check_stmts(&ctor.body, true, generic)?;
-                }
-            }
             Ok(())
         }
         Decl::EnumDecl {

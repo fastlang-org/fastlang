@@ -210,7 +210,6 @@ pub fn decl_to_json(decl: &Decl) -> Value {
         }),
         Decl::FnDecl {
             visibility,
-            is_virtual,
             is_abstract,
             is_prototype: _,
             name,
@@ -224,7 +223,6 @@ pub fn decl_to_json(decl: &Decl) -> Value {
             "name": name,
             "visibility": format!("{:?}", visibility),
             "generics": generics.iter().map(|g| g.as_str()).collect::<Vec<_>>(),
-            "is_virtual": is_virtual,
             "is_abstract": is_abstract,
             "params": params.iter().map(|p| json!({
                 "name": p.name,
@@ -233,41 +231,28 @@ pub fn decl_to_json(decl: &Decl) -> Value {
             "return_type": return_type.as_str(),
             "body": stmts_to_json(body)
         }),
-        Decl::ClassDecl {
-            visibility,
-            name,
-            public_block,
-            private_block,
-            protected_block,
-            static_block,
-            handle_block,
-            ..
-        } => json!({
-            "type": "ClassDecl",
-            "name": name,
-            "visibility": format!("{:?}", visibility),
-            "public": public_block.iter().map(decl_to_json).collect::<Vec<_>>(),
-            "private": private_block.iter().map(decl_to_json).collect::<Vec<_>>(),
-            "protected": protected_block.iter().map(decl_to_json).collect::<Vec<_>>(),
-            "static": static_block.iter().map(decl_to_json).collect::<Vec<_>>(),
-            "handles": handle_block.iter().map(decl_to_json).collect::<Vec<_>>(),
-        }),
         Decl::StructDecl {
             visibility,
             name,
+            generics,
+            parent,
             public_block,
             private_block,
             protected_block,
+            layout_fields,
             static_block,
             handle_block,
             ..
         } => json!({
             "type": "StructDecl",
             "name": name,
+            "generics": generics.iter().map(|g| g.as_str()).collect::<Vec<_>>(),
+            "parent": parent,
             "visibility": format!("{:?}", visibility),
             "public": public_block.iter().map(decl_to_json).collect::<Vec<_>>(),
             "private": private_block.iter().map(decl_to_json).collect::<Vec<_>>(),
             "protected": protected_block.iter().map(decl_to_json).collect::<Vec<_>>(),
+            "layout_fields": layout_fields.iter().map(decl_to_json).collect::<Vec<_>>(),
             "static": static_block.iter().map(decl_to_json).collect::<Vec<_>>(),
             "handles": handle_block.iter().map(decl_to_json).collect::<Vec<_>>(),
         }),

@@ -1,4 +1,4 @@
-class NoIndex -> {
+struct NoIndex -> {
 handle -> {
     fn call() -> void{
         //i do nothing

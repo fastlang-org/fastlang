@@ -5,7 +5,6 @@ impl SemanticAnalyzer {
         match ty {
             BaseType::Blueprint { name, .. }
             | BaseType::Struct { name, .. }
-            | BaseType::Class { name, .. }
             | BaseType::Enum { name, .. } => {
                 if let Some(aliased) = self.current_env.borrow().resolve_type_alias(name) {
                     self.resolve_type(&aliased)
@@ -21,7 +20,6 @@ impl SemanticAnalyzer {
                     let current_generics: Vec<BaseType> = match ty {
                         BaseType::Blueprint { generics, .. }
                         | BaseType::Struct { generics, .. }
-                        | BaseType::Class { generics, .. }
                         | BaseType::Enum { generics, .. } => generics.clone(),
                         _ => Vec::new(),
                     };
@@ -59,22 +57,6 @@ impl SemanticAnalyzer {
                                     },
                                     methods: match ty {
                                         BaseType::Struct { methods, .. } => methods.clone(),
-                                        _ => unreachable!(),
-                                    },
-                                    generics: padded,
-                                },
-                                BaseType::Class { .. } => BaseType::Class {
-                                    name: name.clone(),
-                                    fields: match ty {
-                                        BaseType::Class { fields, .. } => fields.clone(),
-                                        _ => unreachable!(),
-                                    },
-                                    methods: match ty {
-                                        BaseType::Class { methods, .. } => methods.clone(),
-                                        _ => unreachable!(),
-                                    },
-                                    constructor: match ty {
-                                        BaseType::Class { constructor, .. } => constructor.clone(),
                                         _ => unreachable!(),
                                     },
                                     generics: padded,
@@ -300,18 +282,6 @@ impl SemanticAnalyzer {
         false
     }
 
-    pub(crate) fn is_class_type(&self, type_name: &str) -> bool {
-        let clean_name = BaseType::from_str(type_name)
-            .blueprint_name()
-            .map(|s| s.to_string())
-            .unwrap_or_else(|| type_name.to_string());
-        if let Some(meta) = self.global_metadata.get(&clean_name) {
-            if let BaseType::Class { .. } = &meta.ty {
-                return true;
-            }
-        }
-        false
-    }
 
     pub(crate) fn is_struct_or_blueprint_type(&self, type_name: &str) -> bool {
         let clean_name = BaseType::from_str(type_name)
@@ -336,9 +306,9 @@ impl SemanticAnalyzer {
         }
         false
     }
-    pub(crate) fn is_subclass_of(&self, derived: &str, base: &str) -> bool {
+    pub(crate) fn is_extended_from(&self, derived: &str, base: &str) -> bool {
         let mut curr = derived;
-        while let Some(parent) = self.class_hierarchy.get(curr) {
+        while let Some(parent) = self.type_hierarchy.get(curr) {
             if parent == base {
                 return true;
             }
@@ -403,12 +373,11 @@ impl SemanticAnalyzer {
             _ => {}
         }
 
-        // Object handling: Object accepts any Class, Struct, Blueprint, Enum
+        // Object handling: Object accepts any composite type.
         if matches!(expected, BaseType::Object) {
             if matches!(
                 actual,
                 BaseType::Object
-                    | BaseType::Class { .. }
                     | BaseType::Struct { .. }
                     | BaseType::Blueprint { .. }
                     | BaseType::Enum { .. }
@@ -416,7 +385,7 @@ impl SemanticAnalyzer {
                 return true;
             }
             if let Some(name) = actual.type_name() {
-                if self.is_class_type(name) || self.is_struct_or_blueprint_type(name) {
+                if self.is_struct_or_blueprint_type(name) {
                     return true;
                 }
             }
@@ -424,15 +393,14 @@ impl SemanticAnalyzer {
         if matches!(actual, BaseType::Object) {
             if matches!(
                 expected,
-                BaseType::Class { .. }
-                    | BaseType::Struct { .. }
+                BaseType::Struct { .. }
                     | BaseType::Blueprint { .. }
                     | BaseType::Enum { .. }
             ) {
                 return true;
             }
             if let Some(name) = expected.type_name() {
-                if self.is_class_type(name) || self.is_struct_or_blueprint_type(name) {
+                if self.is_struct_or_blueprint_type(name) {
                     return true;
                 }
             }
@@ -605,7 +573,7 @@ impl SemanticAnalyzer {
             return true;
         }
 
-        // Blueprint / Class / Struct handle / constructor checks
+        // Blueprint / Struct handle / init checks
         let exp_name = expected.type_name();
         let act_name = actual.type_name();
 
@@ -629,17 +597,15 @@ impl SemanticAnalyzer {
                     return true;
                 }
                 if let Some(meta) = self.global_metadata.get(exp_n) {
-                    if let Some(constructors) = &meta.constructor {
-                        for c in constructors {
-                            if c.params.len() == 1 {
-                                let param_t = &c.params[0].type_node;
-                                if param_t == actual
-                                    || (param_t != expected
-                                        && self.types_are_compatible_basetype(param_t, actual))
-                                {
-                                    return true;
-                                }
-                            }
+                    if let Some(init) = meta.methods.get("init")
+                        && init.params.len() == 1
+                    {
+                        let param_t = &init.params[0].type_node;
+                        if param_t == actual
+                            || (param_t != expected
+                                && self.types_are_compatible_basetype(param_t, actual))
+                        {
+                            return true;
                         }
                     }
                 }
@@ -678,9 +644,9 @@ impl SemanticAnalyzer {
             }
         }
 
-        // Class inheritance check
+        // Struct extension check
         if let (Some(exp_n), Some(act_n)) = (exp_name, act_name) {
-            if self.is_subclass_of(act_n, exp_n) {
+            if self.is_extended_from(act_n, exp_n) {
                 return true;
             }
         }
@@ -874,7 +840,7 @@ impl SemanticAnalyzer {
             }
             clean = clean.trim().trim_start_matches("...");
         }
-        for prefix in &["blueprint::", "struct::", "class::", "enum::"] {
+        for prefix in &["blueprint::", "struct::", "enum::"] {
             if let Some(rest) = clean.strip_prefix(prefix) {
                 clean = rest;
                 break;
@@ -1215,7 +1181,6 @@ pub(crate) fn extract_type_args_from_str(s: &str) -> (String, Vec<BaseType>) {
     for prefix in &[
         "blueprint::",
         "struct::",
-        "class::",
         "enum::",
         "block::",
         "object::",

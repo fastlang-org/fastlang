@@ -129,15 +129,21 @@ impl C99Generator {
                 public_block,
                 private_block,
                 protected_block,
+                layout_fields,
                 handle_block,
                 ..
             } => {
                 let mut fields = Vec::new();
-                for b in public_block
-                    .iter()
-                    .chain(private_block.iter())
-                    .chain(protected_block.iter())
-                {
+                let field_decls: Vec<&Decl> = if layout_fields.is_empty() {
+                    public_block
+                        .iter()
+                        .chain(private_block.iter())
+                        .chain(protected_block.iter())
+                        .collect()
+                } else {
+                    layout_fields.iter().collect()
+                };
+                for b in field_decls {
                     match b {
                         Decl::VarDecl {
                             name: fname,
@@ -161,54 +167,6 @@ impl C99Generator {
                 });
                 // Operator-overload (`handle`) methods are instance methods on
                 // the struct, lowered to `Name__handle(Name* this, ...)`.
-                self.collect_methods(name, handle_block)?;
-            }
-            Decl::ClassDecl {
-                name,
-                public_block,
-                private_block,
-                protected_block,
-                handle_block,
-                ..
-            } => {
-                // Lower `class` as `struct`: collect fields from public/private
-                // blocks and methods from all blocks (public, private, handle).
-                let mut fields = Vec::new();
-                for b in public_block
-                    .iter()
-                    .chain(private_block.iter())
-                    .chain(protected_block.iter())
-                {
-                    match b {
-                        Decl::VarDecl {
-                            name: fname,
-                            type_node,
-                            ..
-                        } => fields.push((fname.clone(), type_node.clone())),
-                        Decl::ArrayDecl {
-                            name: fname,
-                            type_node,
-                            ..
-                        } => fields.push((fname.clone(), type_node.clone())),
-                        _ => {}
-                    }
-                }
-                self.structs.push(StructDef {
-                    name: name.clone(),
-                    fields,
-                    repr_c: false,
-                    is_packed: false,
-                    module: self.current_module.clone(),
-                });
-                // Collect methods from public/private blocks (inline methods)
-                // and the handle block (operator/handle methods).
-                for b in public_block
-                    .iter()
-                    .chain(private_block.iter())
-                    .chain(protected_block.iter())
-                {
-                    self.collect_methods(name, std::slice::from_ref(b))?;
-                }
                 self.collect_methods(name, handle_block)?;
             }
             Decl::ImplDecl {

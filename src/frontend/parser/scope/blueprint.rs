@@ -140,8 +140,8 @@ impl Parser {
                 generics: vec![],
             },
             fields: std::collections::HashMap::new(),
-            constructor: None,
             methods: std::collections::HashMap::new(),
+            constructor_overloads: Vec::new(),
             handles: Vec::new(),
             handle_signatures: std::collections::HashMap::new(),
             vars: std::collections::HashMap::new(),
@@ -479,7 +479,7 @@ impl Parser {
                 ty: target_type.clone(),
                 methods: std::collections::HashMap::new(),
                 fields: std::collections::HashMap::new(),
-                constructor: None,
+                constructor_overloads: Vec::new(),
                 handles: vec![],
                 handle_signatures: std::collections::HashMap::new(),
                 vars: std::collections::HashMap::new(),
@@ -494,16 +494,22 @@ impl Parser {
                 ..
             } = m
             {
-                entry.methods.insert(
-                    name.clone(),
-                    FnType {
-                        name: name.clone(),
-                        generics: generics.clone(),
-                        params: params.clone(),
-                        return_type: return_type.clone(),
-                        mode: ExecutionMode::Runtime,
-                    },
-                );
+                let signature = FnType {
+                    name: name.clone(),
+                    generics: generics.clone(),
+                    params: params.clone(),
+                    return_type: return_type.clone(),
+                    mode: ExecutionMode::Runtime,
+                };
+                entry.methods.insert(name.clone(), signature.clone());
+                if name == "init"
+                    && !entry.constructor_overloads.iter().any(|existing| {
+                        existing.params == signature.params
+                            && existing.generics == signature.generics
+                    })
+                {
+                    entry.constructor_overloads.push(signature);
+                }
             }
         }
         for h in &handle_block {

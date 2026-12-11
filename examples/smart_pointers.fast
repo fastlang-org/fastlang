@@ -1,21 +1,23 @@
 // FastLang Example: Smart Pointers & Memory Management (.fast)
 import std::fmt::*;
 
-class User -> {
+struct User -> {
     public -> {
         int32 id = 0;
         str username = "";
-    }
-    constructor -> {
-        init(id: int32, username: str) -> {
-            this.id = id;
-            this.username = username;
-        }
     }
     handle -> {
         fn drop() -> void {
             println("User dropped");
         }
+    }
+}
+
+impl User -> {
+    fn init(id: int32, username: str) -> User {
+        this.id = id;
+        this.username = username;
+        return this;
     }
 }
 

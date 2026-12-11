@@ -1,19 +1,21 @@
 // Comprehensive Suite 08: Memory Management, Smart Pointers, Del, and Drop Handles
 import std::fmt::*;
 
-class Resource -> {
+struct Resource -> {
     public -> {
         int32 id = 101;
-    }
-    constructor -> {
-        init(val: int32) -> {
-            this.id = val;
-        }
     }
     handle -> {
         fn drop() -> void {
             println("Resource ", this.id, " dropped!");
         }
+    }
+}
+
+impl Resource -> {
+    fn init(val: int32) -> Resource {
+        this.id = val;
+        return this;
     }
 }
 

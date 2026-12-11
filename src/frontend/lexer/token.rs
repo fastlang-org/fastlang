@@ -221,17 +221,12 @@ pub enum TokenKind {
     Fn,       // fn
     Del,      // del
 
-    Constructor, // constructor
-    Extends,     // extends
     Super,       // super
 
     Import,   // import
     Extern,   // extern
     As,       // as
     Define,   // define
-    Abstract, // abstract
-    Virtual,  // virtual
-
     New, // new
 
     This,   // this
@@ -283,7 +278,6 @@ pub enum TokenKind {
     TypeStruct,   // struct
     TypeBlock,    // block
     TypeMacro,    // macro
-    TypeClass,    // class
     TypeEnum,     // enum
     TypeFn,       // Fn
     TypeLambda,   // lambda
@@ -292,11 +286,10 @@ pub enum TokenKind {
     TypeUnknown,  // unknown
     TypeAuto,     // auto
     //scopes fields
-    Init,      // init for getting constructor   //* with  oop scopes and custom
     Static,    // static    //* with  oop scopes and custom
-    Public,    // public    //* with  class and struct and  custom and scope
-    Private,   // private   //* with  class and struct and  custom and scope
-    Protected, // protected //* with  class and struct and  custom and scope
+    Public,    // public    //* with struct and custom scopes
+    Private,   // private   //* with struct and custom scopes
+    Protected, // protected //* with struct and custom scopes
     Handle,    // handle    //* with all meta-block: handle.<flag> -> { ... }
     Share,     // share
 
@@ -393,15 +386,11 @@ impl TokenKind {
             TokenKind::Return => "return",
             TokenKind::Fn => "fn",
             TokenKind::Del => "del",
-            TokenKind::Extends => "extends",
             TokenKind::Super => "super",
             TokenKind::Import => "import",
             TokenKind::Extern => "extern",
             TokenKind::As => "as",
             TokenKind::Define => "define",
-            TokenKind::Abstract => "abstract",
-            TokenKind::Virtual => "virtual",
-
             TokenKind::New => "new",
             TokenKind::This => "this",
             TokenKind::Global => "global",
@@ -416,7 +405,6 @@ impl TokenKind {
             TokenKind::TokenStream(_) => "TokenStream",
             TokenKind::RawText { content, .. } => content,
             TokenKind::Unknown { text, .. } => text,
-            TokenKind::TypeClass => "class",
             TokenKind::TypeMacro => "macro",
             TokenKind::TypeEnum => "enum",
             TokenKind::TypeLambda => "lambda",
@@ -426,9 +414,7 @@ impl TokenKind {
             TokenKind::Protected => "protected",
             TokenKind::Public => "public",
             TokenKind::Static => "static",
-            TokenKind::Init => "init",
             TokenKind::TypeBluePrint => "blueprint",
-            TokenKind::Constructor => "constructor",
             TokenKind::TypeType => "type",
             TokenKind::Assign => "=",
             TokenKind::Arrow => "->",

@@ -1,6 +1,75 @@
 use std::fs;
+use std::io::{Read, Write};
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Output, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
+
+fn run_fixture_with_timeout(
+    mut command: Command,
+    input: Option<&[u8]>,
+    timeout: Duration,
+) -> std::io::Result<(Output, bool)> {
+    command
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let stdout = child.stdout.take().expect("fixture stdout was not piped");
+    let stderr = child.stderr.take().expect("fixture stderr was not piped");
+    let stdout_reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stdout.take(16 * 1024 * 1024).read_to_end(&mut bytes);
+        bytes
+    });
+    let stderr_reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stderr.take(16 * 1024 * 1024).read_to_end(&mut bytes);
+        bytes
+    });
+    if let Some(input) = input
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        let _ = stdin.write_all(input);
+    }
+
+    let deadline = Instant::now() + timeout;
+    let mut timed_out = false;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            timed_out = true;
+            #[cfg(windows)]
+            {
+                let pid = child.id().to_string();
+                let _ = Command::new("taskkill")
+                    .args(["/PID", pid.as_str(), "/T", "/F"])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+            let _ = child.kill();
+            break child.wait()?;
+        }
+        thread::sleep(Duration::from_millis(10));
+    };
+    let stdout = stdout_reader.join().unwrap_or_default();
+    let stderr = stderr_reader.join().unwrap_or_default();
+    Ok((
+        Output {
+            status,
+            stdout,
+            stderr,
+        },
+        timed_out,
+    ))
+}
 
 #[test]
 fn run_all_fs_tests() {
@@ -10,7 +79,7 @@ fn run_all_fs_tests() {
 
 #[test]
 fn run_all_examples() {
-    run_directory_tests(Path::new("examples"), "cpp");
+    run_directory_tests_with_concurrency(Path::new("examples"), "cpp", 1);
 }
 #[test]
 fn run_cranelift_aot_tests() {
@@ -343,6 +412,10 @@ fn test_project_system_cli() {
 }
 
 fn run_directory_tests(test_dir: &Path, backend: &str) {
+    run_directory_tests_with_concurrency(test_dir, backend, 8);
+}
+
+fn run_directory_tests_with_concurrency(test_dir: &Path, backend: &str, max_concurrency: usize) {
     if !test_dir.exists() {
         println!("Directory {:?} not found.", test_dir);
         return;
@@ -363,8 +436,7 @@ fn run_directory_tests(test_dir: &Path, backend: &str) {
     let failed_tests = Arc::new(Mutex::new(0));
     let logs = Arc::new(Mutex::new(String::new()));
 
-    // Limit concurrency to chunks of 8.
-    for chunk in entries.chunks(8) {
+    for chunk in entries.chunks(max_concurrency) {
         let mut chunk_handles = vec![];
         for path in chunk {
             let path = path.clone();
@@ -418,12 +490,20 @@ fn run_directory_tests(test_dir: &Path, backend: &str) {
                     cmd.arg("--backend").arg("cranelift").arg("--aot");
                 }
 
-                let output = cmd.output().expect("failed to execute process");
+                let (output, compile_timed_out) =
+                    run_fixture_with_timeout(cmd, None, Duration::from_secs(20))
+                        .expect("failed to execute compiler");
 
                 let mut local_log = String::new();
                 let mut is_success = true;
 
-                if should_fail {
+                if compile_timed_out {
+                    local_log.push_str(&format!(
+                        "\n FAILED (Compiler Timeout): {} exceeded 20 seconds\n",
+                        filename
+                    ));
+                    is_success = false;
+                } else if should_fail {
                     if output.status.success() {
                         local_log.push_str(&format!(
                             "
@@ -526,29 +606,25 @@ Stderr:
                             ));
                             is_success = true;
                         } else {
-                            let app_output = if !input_lines.is_empty() {
-                                use std::io::Write;
-                                let mut child = Command::new(&build_exe)
-                                    .stdin(std::process::Stdio::piped())
-                                    .stdout(std::process::Stdio::piped())
-                                    .stderr(std::process::Stdio::piped())
-                                    .spawn()
-                                    .expect("failed to spawn compiled app");
-
-                                if let Some(mut stdin) = child.stdin.take() {
-                                    let input_data = input_lines.join("\n") + "\n";
-                                    let _ = stdin.write_all(input_data.as_bytes());
-                                }
-
-                                child
-                                    .wait_with_output()
-                                    .expect("failed to wait on compiled app")
+                            let input_data = if input_lines.is_empty() {
+                                None
                             } else {
-                                Command::new(&build_exe)
-                                    .output()
-                                    .expect("failed to execute compiled app")
+                                Some(input_lines.join("\n") + "\n")
                             };
-                            if !app_output.status.success() {
+                            let command = Command::new(&build_exe);
+                            let (app_output, timed_out) = run_fixture_with_timeout(
+                                command,
+                                input_data.as_deref().map(str::as_bytes),
+                                Duration::from_secs(30),
+                            )
+                            .expect("failed to execute compiled app");
+                            if timed_out {
+                                local_log.push_str(&format!(
+                                    "\n FAILED (Execution Timeout): {} ran for 30 seconds\n",
+                                    filename
+                                ));
+                                is_success = false;
+                            } else if !app_output.status.success() {
                                 let app_stderr = String::from_utf8_lossy(&app_output.stderr);
                                 let app_stdout = String::from_utf8_lossy(&app_output.stdout);
                                 local_log.push_str(&format!(
@@ -686,14 +762,25 @@ fn run_all_c99_tests() {
             let _ = fs::remove_file(std::env::temp_dir().join("lib/fast_runtime.h"));
         }
 
-        let c99 = Command::new(fast_bin)
+        let mut c99_command = Command::new(fast_bin);
+        c99_command
             .arg(&path)
             .arg("--backend")
             .arg("c99")
             .arg("-o")
-            .arg(&c99_exe)
-            .output()
-            .expect("failed to run c99 compile");
+            .arg(&c99_exe);
+        let (c99, compile_timed_out) =
+            run_fixture_with_timeout(c99_command, None, Duration::from_secs(20))
+                .expect("failed to run c99 compiler");
+
+        if compile_timed_out {
+            failed += 1;
+            logs.push_str(&format!(
+                "FAILED: {} C99 compiler exceeded 20 seconds\n",
+                filename
+            ));
+            continue;
+        }
 
         if is_fail {
             if c99.status.success() {
@@ -747,9 +834,17 @@ fn run_all_c99_tests() {
             }
         }
 
-        let c99_stdout = Command::new(&c99_exe)
-            .output()
-            .expect("failed to run c99 binary");
+        let (c99_stdout, execution_timed_out) =
+            run_fixture_with_timeout(Command::new(&c99_exe), None, Duration::from_secs(30))
+                .expect("failed to run c99 binary");
+        if execution_timed_out {
+            failed += 1;
+            logs.push_str(&format!(
+                "FAILED: {} C99 executable exceeded 30 seconds\n",
+                filename
+            ));
+            continue;
+        }
         let c99_str = String::from_utf8_lossy(&c99_stdout.stdout).to_string();
 
         // Parse // EXPECT: annotations from the test source.

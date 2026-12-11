@@ -9,23 +9,27 @@ blueprint PointBp = {
     int32 y;
 }
 
-class Animal -> {
-    public -> {
-        virtual fn speak() -> str {
-            return "Animal sound";
-        }
+struct Animal -> {
+}
+
+impl Animal -> {
+    fn speak() -> str {
+        return "Animal sound";
     }
 }
 
-class Dog extends Animal -> {
-    public -> {
-        fn speak() -> str {
-            return "Woof!";
-        }
+#[extend(Animal)]
+struct Dog -> {
+}
+
+impl Dog -> {
+    #[override]
+    fn speak() -> str {
+        return "Woof!";
     }
 }
 
-class ComplexNumber -> {
+struct ComplexNumber -> {
     public -> {
         int32 r = 0;
         int32 i = 0;

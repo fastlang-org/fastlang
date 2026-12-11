@@ -19,7 +19,7 @@ impl NumberListIter -> {
     }
 }
 
-class NumberList -> {
+struct NumberList -> {
     private -> {
         int32 items[5] = [10, 20, 30, 40, 50];
         int32 limit = 3;
@@ -38,10 +38,12 @@ class NumberList -> {
             return it;
         }
     }
-    constructor -> {
-        init(l: int32) -> {
-            this.limit = l;
-        }
+}
+
+impl NumberList -> {
+    fn init(l: int32) -> NumberList {
+        this.limit = l;
+        return this;
     }
 }
 /* 

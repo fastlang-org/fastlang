@@ -1,0 +1,46 @@
+import std::fmt::*;
+
+fn init(value: int32) -> int32 {
+    return value + 1;
+}
+
+struct Pair -> {
+    public -> {
+        int32 left = 0;
+        int32 right = 0;
+    }
+}
+
+impl Pair -> {
+    fn init(left: int32) -> Pair {
+        this.left = left;
+        this.right = 0;
+        return this;
+    }
+
+    fn init(left: int32, right: int32) -> Pair {
+        this.left = left;
+        this.right = right;
+        return this;
+    }
+}
+
+fn main() -> int32 {
+    int32 init_result = init(9);
+    int32 constructor = 1;
+    int32 class = 2;
+    int32 extends = 3;
+    int32 virtual = 4;
+    int32 abstract = 5;
+    Pair single = Pair(6);
+    Pair pair = Pair(6, 7);
+    Pair* heap_pair = new Pair(8, 9);
+
+    println("free init: ", init_result); // EXPECT: free init: 10
+    println("single: ", single.left, ", ", single.right); // EXPECT: single: 6, 0
+    println("pair: ", pair.left, ", ", pair.right); // EXPECT: pair: 6, 7
+    println("heap pair: ", (*heap_pair).left, ", ", (*heap_pair).right); // EXPECT: heap pair: 8, 9
+    println("identifiers: ", constructor, " ", class, " ", extends, " ", virtual, " ", abstract); // EXPECT: identifiers: 1 2 3 4 5
+    del heap_pair;
+    return 0;
+}

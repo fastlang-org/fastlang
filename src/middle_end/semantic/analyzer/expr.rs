@@ -2,6 +2,177 @@ use super::*;
 use crate::middle_end::interpreter::eval::strip_type_wrapper;
 
 impl SemanticAnalyzer {
+    fn is_struct_constructor_target(&self, type_name: &str) -> bool {
+        let clean_name = type_name
+            .trim_start_matches("blueprint::")
+            .trim_start_matches("struct::")
+            .split('<')
+            .next()
+            .unwrap_or(type_name);
+        self.global_metadata
+            .get(clean_name)
+            .is_some_and(|metadata| matches!(metadata.ty, BaseType::Struct { .. }))
+    }
+
+    fn validate_constructor_call(
+        &mut self,
+        type_name: &str,
+        arg_types: &[String],
+    ) -> Result<bool, String> {
+        if !self.is_struct_constructor_target(type_name) {
+            return Ok(false);
+        }
+        let clean_name = type_name
+            .trim_start_matches("blueprint::")
+            .trim_start_matches("struct::")
+            .split('<')
+            .next()
+            .unwrap_or(type_name);
+        let short_name = clean_name.rsplit("::").next().unwrap_or(clean_name);
+        let mut candidates = vec![clean_name.to_string(), short_name.to_string()];
+        if clean_name != type_name {
+            candidates.push(type_name.to_string());
+        }
+        let mut resolved_overload = None;
+        let mut signatures = Vec::new();
+        for candidate in &candidates {
+            let key = format!("{}::init", candidate);
+            if let Some(found) = self.fn_overloads.get(&key) {
+                resolved_overload = Some(key);
+                signatures = found.clone();
+                break;
+            }
+        }
+        if signatures.is_empty() {
+            for candidate in &candidates {
+                if let Some(method) = self
+                    .current_env
+                    .borrow()
+                    .lookup_blueprint(candidate)
+                    .and_then(|blueprint| {
+                        if blueprint.constructor_overloads.is_empty() {
+                            blueprint.methods.get("init").cloned().map(|method| {
+                                vec![FnSignature {
+                                    name: method.name,
+                                    generics: method.generics,
+                                    params: method.params,
+                                    return_type: method.return_type,
+                                    is_abstract: method.is_abstract,
+                                }]
+                            })
+                        } else {
+                            Some(blueprint.constructor_overloads.clone())
+                        }
+                    })
+                {
+                    let key = format!("{}::init", candidate);
+                    signatures = method;
+                    resolved_overload = Some(key);
+                    break;
+                }
+                if let Some(method) = self.global_metadata.get(candidate) {
+                    let key = format!("{}::init", candidate);
+                    signatures = method
+                        .constructor_overloads
+                        .iter()
+                        .map(|method| FnSignature {
+                            name: key.clone(),
+                            generics: method.generics.clone(),
+                            params: method.params.clone(),
+                            return_type: method.return_type.clone(),
+                            is_abstract: false,
+                        })
+                        .collect();
+                    if signatures.is_empty()
+                        && let Some(method) = method.methods.get("init")
+                    {
+                        signatures.push(FnSignature {
+                            name: key.clone(),
+                            generics: method.generics.clone(),
+                            params: method.params.clone(),
+                            return_type: method.return_type.clone(),
+                            is_abstract: false,
+                        });
+                    }
+                    resolved_overload = Some(key);
+                    break;
+                }
+            }
+        }
+        if signatures.is_empty()
+            && let Some((key, found)) = self
+                .fn_overloads
+                .iter()
+                .find(|(key, _)| key.ends_with(&format!("::{}::init", short_name)))
+        {
+            resolved_overload = Some(key.clone());
+            signatures = found.clone();
+        }
+
+        if signatures.is_empty() {
+            if arg_types.is_empty() {
+                return Ok(false);
+            }
+            return Err(format!(
+                "Semantic Error: Type '{}' has no matching constructor for {} argument(s).",
+                type_name,
+                arg_types.len()
+            ));
+        }
+
+        for signature in &signatures {
+            let variadic = signature
+                .params
+                .last()
+                .is_some_and(|param| param.is_variadic);
+            let required = signature
+                .params
+                .iter()
+                .filter(|param| param.default_value.is_none() && !param.is_variadic)
+                .count();
+            if arg_types.len() < required || (!variadic && arg_types.len() > signature.params.len())
+            {
+                continue;
+            }
+            let matches = arg_types.iter().enumerate().all(|(index, actual)| {
+                let Some(param) = signature
+                    .params
+                    .get(index)
+                    .or_else(|| signature.params.last().filter(|param| param.is_variadic))
+                else {
+                    return false;
+                };
+                let expected = param.type_node.as_str();
+                let string_compatible = actual == "str"
+                    && matches!(expected.as_str(), "str" | "char[]" | "array<char>");
+                matches!(param.type_node, BaseType::GenericParam(_))
+                    || string_compatible
+                    || self.types_are_compatible(&param.type_node.as_str(), actual)
+            });
+            if matches {
+                let overload_name = resolved_overload
+                    .clone()
+                    .unwrap_or_else(|| format!("{}::init", clean_name));
+                self.record_dependency(overload_name.clone());
+                self.record_dependency(crate::middle_end::semantic::analyzer::decl::make_sig_key(
+                    &overload_name,
+                    &signature.params,
+                ));
+                return Ok(true);
+            }
+        }
+
+        if arg_types.is_empty() {
+            return Ok(false);
+        }
+
+        Err(format!(
+            "Semantic Error: Type '{}' has no matching constructor for argument types ({}).",
+            type_name,
+            arg_types.join(", ")
+        ))
+    }
+
     fn current_type_short(&self) -> Option<String> {
         self.scope
             .current_type_name
@@ -20,7 +191,7 @@ impl SemanticAnalyzer {
             if let Some(bp) = self.current_env.borrow().lookup_blueprint(&cur) {
                 parents.extend(bp.parents.iter().cloned());
             }
-            if let Some(p) = self.class_hierarchy.get(&cur) {
+            if let Some(p) = self.type_hierarchy.get(&cur) {
                 parents.push(p.clone());
             }
             for p in parents {
@@ -264,7 +435,7 @@ impl SemanticAnalyzer {
                     }
                 }
 
-                if self.scope.in_struct || self.scope.in_class {
+                if self.scope.in_struct {
                     return Ok("unknown".to_string());
                 }
 
@@ -1331,14 +1502,14 @@ impl SemanticAnalyzer {
                         }
                     }
 
+                    if self.is_struct_constructor_target(name) {
+                        self.validate_constructor_call(name, &arg_types)?;
+                        self.record_dependency(format!("{}::init", name));
+                        return Ok(name.clone());
+                    }
+
                     let bp_call = if let Some(bp) = self.current_env.borrow().lookup_blueprint(name)
                     {
-                        if bp.is_class {
-                            return Err(format!(
-                                "Semantic Error: Class '{}' must be instantiated on the heap using 'new' (e.g. 'new {}(...)').",
-                                name, name
-                            ));
-                        }
                         bp.handle_signatures
                             .get("call")
                             .map(|s| s.return_type.as_str())
@@ -1562,8 +1733,7 @@ impl SemanticAnalyzer {
             Expr::This => {
                 if !self.scope.is_member_context() {
                     return Err(
-                        "Semantic Error: Cannot use 'this' outside of a class or struct"
-                            .to_string(),
+                        "Semantic Error: Cannot use 'this' outside a struct or impl".to_string()
                     );
                 }
                 Ok(self
@@ -1576,8 +1746,8 @@ impl SemanticAnalyzer {
             Expr::Global => Ok("object".to_string()),
 
             Expr::Super => {
-                if !self.scope.in_class {
-                    return Err("Semantic Error: Cannot use 'super' outside of a class".to_string());
+                if !self.scope.in_struct {
+                    return Err("Semantic Error: Cannot use 'super' outside a struct".to_string());
                 }
                 Ok("object".to_string())
             }
@@ -2151,15 +2321,22 @@ impl SemanticAnalyzer {
                         }
                     }
                 }
-                for arg in args {
-                    self.visit_expression(arg)?;
-                }
+                let arg_types = args
+                    .iter()
+                    .map(|arg| self.visit_expression(arg))
+                    .collect::<Result<Vec<_>, _>>()?;
                 if let Expr::Identifier(n) = &**target {
+                    if !args.iter().any(|arg| matches!(arg, Expr::ObjectLiteral(_))) {
+                        self.validate_constructor_call(n, &arg_types)?;
+                    }
                     self.record_dependency(n.clone());
                     self.record_dependency(format!("{}::init", n));
                     return Ok(n.clone());
                 }
                 if let Expr::NamespaceAccess { namespace, .. } = &**target {
+                    if !args.iter().any(|arg| matches!(arg, Expr::ObjectLiteral(_))) {
+                        self.validate_constructor_call(namespace, &arg_types)?;
+                    }
                     self.record_dependency(namespace.clone());
                     self.record_dependency(format!("{}::init", namespace));
                     if self.global_metadata.contains_key(namespace)
@@ -2184,7 +2361,11 @@ impl SemanticAnalyzer {
                     self.record_dependency(dep.clone());
                     self.record_dependency(format!("{}::init", dep));
                 }
-                Ok(type_str)
+                if matches!(type_node, BaseType::Array { .. }) {
+                    Ok(type_str)
+                } else {
+                    Ok(format!("{}*", type_str))
+                }
             }
 
             Expr::Lambda { params, body, .. } => {
@@ -2247,7 +2428,7 @@ impl SemanticAnalyzer {
                     }
                 }
 
-                // Check handle cast on source type (struct, class, blueprint, etc.)
+                // Check handle cast on source type.
                 let has_cast_handle =
                     if let Some(bp) = self.current_env.borrow().lookup_blueprint(&source_base) {
                         bp.has_handle(HandleMethods::Cast)

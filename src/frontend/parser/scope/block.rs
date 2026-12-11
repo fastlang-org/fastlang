@@ -83,8 +83,9 @@ impl Parser {
         while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
             //we have only fn decl and var decl so we will not use the parse_statement ever here
             let stmt = self.parse_statement(ScopeType::Block)?;
-            if let Some(Stmt::Declaration(s)) = stmt {
-                block.push(s);
+            if let Some(Stmt::Declaration(mut decl)) = stmt {
+                super::set_decl_visibility(&mut decl, _field_type.clone());
+                block.push(decl);
             }
         }
         self.consume(TokenKind::RBrace, "Expected '}' to close public block")?;
@@ -197,8 +198,7 @@ impl Parser {
     ) -> Result<Vec<HandleMethods>, String> {
         let mut allowed_handle: Vec<HandleMethods> = Vec::new();
         match base_type {
-            BaseType::Class { .. }
-            | BaseType::Enum { .. }
+            BaseType::Enum { .. }
             | BaseType::Struct { .. }
             | BaseType::Blueprint { .. }
             | BaseType::Array { .. }
@@ -443,7 +443,6 @@ impl Parser {
                     deprecated: None,
                     must_use: false,
                     visibility: Visibility::Private,
-                    is_virtual: false,
                     is_abstract: false,
                     is_prototype: false,
                     name: method_name,
@@ -468,78 +467,6 @@ impl Parser {
         Ok(handle_fn)
     }
 
-    pub(crate) fn parse_constructor_decl(
-        &mut self,
-        meta: &mut TypeMetadata,
-    ) -> Result<Option<Vec<ConstructorDecl>>, String> {
-        self.advance(); // 'constructor'
-        if self.peek().kind == TokenKind::Arrow {
-            self.advance();
-        }
-        self.consume(TokenKind::LBrace, "Expected '{' to open constructor block")?;
-        let mut constructor_list = Vec::new();
-
-        let mut con_meta: Vec<ConstructorType> = Vec::new();
-        let mut init_num = 0;
-        while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
-            if self.peek().kind == TokenKind::Init {
-                self.advance(); // consume 'init'
-                let mut param = Vec::new();
-                self.consume(TokenKind::LParen, "Expected '(' after 'init'")?;
-                if self.peek().kind != TokenKind::RParen {
-                    loop {
-                        let p = self.parse_single_param()?;
-                        param.push(p);
-                        if self.peek().kind == TokenKind::Comma {
-                            self.advance();
-                        } else {
-                            break;
-                        }
-                    }
-                }
-                self.consume(TokenKind::RParen, "Expected ')' after constructor params")?;
-                if self.peek().kind == TokenKind::Arrow {
-                    self.advance();
-                } else {
-                    //?advice: better to add -> after init
-                    println!(
-                        "WARNING:constructors should have a return type after init, adding ->{{ at line {}, column {} ",
-                        self.peek().line,
-                        self.peek().column
-                    );
-                }
-                self.consume(TokenKind::LBrace, "Expected '{' for constructor body")?;
-                let mut body = Vec::new();
-                while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
-                    if let Some(stmt) = self.parse_statement(ScopeType::Fn)? {
-                        body.push(stmt);
-                    }
-                }
-                self.consume(TokenKind::RBrace, "Expected '}' for constructor body")?;
-                constructor_list.push(ConstructorDecl {
-                    expected_types: Vec::new(), // will be populated in analyzer or later
-                    params: param.clone(),
-                    body,
-                });
-                init_num += 1;
-                let unique_name = format!("__init__{}__{}", init_num, param.len());
-                con_meta.push(ConstructorType {
-                    name: unique_name,
-                    params: param,
-                });
-            } else {
-                return Err(format!(
-                    "Syntax Error: this {} is not allowed in constructor block at line {}, column {} \n\t - use 'init(params) -> {{ ... }}' inside constructor block to declare constructors",
-                    self.peek().kind.as_str(),
-                    self.peek().line,
-                    self.peek().column
-                ));
-            }
-        }
-        self.consume(TokenKind::RBrace, "Expected '}' to close constructor block")?;
-        meta.constructor = Some(con_meta);
-        Ok(Some(constructor_list))
-    }
     pub(crate) fn parse_block(&mut self, _scope: String) -> Result<Vec<Stmt>, String> {
         let mut stmts: Vec<Stmt> = Vec::new();
         while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {

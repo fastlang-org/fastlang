@@ -70,21 +70,39 @@ impl SemanticAnalyzer {
         body: &[Stmt],
         labels: &[Decl],
         handle_block: &[Decl],
-        is_virtual: bool,
         is_abstract: bool,
         is_prototype: bool,
         generics: &[BaseType],
         generic_defaults: &[(String, BaseType)],
     ) -> Result<(), String> {
+        if name == "init"
+            && let Some(type_name) = &self.scope.current_type_name
+        {
+            let return_name = return_type.as_str();
+            let return_name = return_name
+                .rsplit("::")
+                .next()
+                .unwrap_or(&return_name)
+                .split('<')
+                .next()
+                .unwrap_or(&return_name);
+            let short_type_name = type_name
+                .rsplit("::")
+                .next()
+                .unwrap_or(type_name)
+                .split('<')
+                .next()
+                .unwrap_or(type_name);
+            if return_name != "Self" && return_name != short_type_name {
+                return Err(format!(
+                    "Semantic Error: Constructor 'init' for '{}' must return '{}' or 'Self', found '{}'.",
+                    short_type_name, short_type_name, return_name
+                ));
+            }
+        }
         if !generic_defaults.is_empty() {
             self.fn_generic_defaults
                 .insert(name.to_string(), generic_defaults.iter().cloned().collect());
-        }
-        if is_virtual && self.scope.current_context.is_none() {
-            return Err(format!(
-                "Semantic Error: 'virtual' modifier is only allowed in 'class' methods, not in standalone function '{}'",
-                name
-            ));
         }
         let mut resolved_params = params.to_vec();
         for p in &mut resolved_params {
@@ -117,40 +135,25 @@ impl SemanticAnalyzer {
                         });
                     if let Some(name) = generic_name {
                         p.type_node = BaseType::GenericParam(name);
-                    } else if let Some(bp) = self.current_env.borrow().lookup_blueprint(&inferred) {
-                        if bp.is_class {
-                            p.type_node = BaseType::Class {
-                                name: inferred.clone(),
-                                fields: Box::new(HashMap::new()),
-                                methods: Box::new(HashMap::new()),
-                                constructor: None,
-                                generics: Vec::new(),
-                            };
-                        } else {
-                            p.type_node = BaseType::Struct {
-                                name: inferred.clone(),
-                                fields: Box::new(HashMap::new()),
-                                methods: Box::new(HashMap::new()),
-                                generics: Vec::new(),
-                            };
-                        }
-                    } else if let Some(meta) = self.global_metadata.get(&inferred) {
-                        if meta.ty.as_str().starts_with("class") {
-                            p.type_node = BaseType::Class {
-                                name: inferred.clone(),
-                                fields: Box::new(HashMap::new()),
-                                methods: Box::new(HashMap::new()),
-                                constructor: None,
-                                generics: Vec::new(),
-                            };
-                        } else {
-                            p.type_node = BaseType::Struct {
-                                name: inferred.clone(),
-                                fields: Box::new(HashMap::new()),
-                                methods: Box::new(HashMap::new()),
-                                generics: Vec::new(),
-                            };
-                        }
+                    } else if self
+                        .current_env
+                        .borrow()
+                        .lookup_blueprint(&inferred)
+                        .is_some()
+                    {
+                        p.type_node = BaseType::Struct {
+                            name: inferred.clone(),
+                            fields: Box::new(HashMap::new()),
+                            methods: Box::new(HashMap::new()),
+                            generics: Vec::new(),
+                        };
+                    } else if self.global_metadata.contains_key(&inferred) {
+                        p.type_node = BaseType::Struct {
+                            name: inferred.clone(),
+                            fields: Box::new(HashMap::new()),
+                            methods: Box::new(HashMap::new()),
+                            generics: Vec::new(),
+                        };
                     } else {
                         p.type_node = match inferred.as_str() {
                             "int" | "int32" => BaseType::Int(Size::S32),
@@ -208,7 +211,6 @@ impl SemanticAnalyzer {
                 generics: generics.to_vec(),
                 params: resolved_params.clone(),
                 return_type: return_type.clone(),
-                is_virtual,
                 is_abstract,
             };
             if is_prototype {
@@ -272,7 +274,6 @@ impl SemanticAnalyzer {
                     generics: generics.to_vec(),
                     params: resolved_params.clone(),
                     return_type: return_type.clone(),
-                    is_virtual,
                     is_abstract,
                 });
             }

@@ -1,6 +1,6 @@
-// Fail Test 98: Cannot access private field from outside class
+// Fail Test 98: Cannot access private field from outside a struct
 
-class SecretVault -> {
+struct SecretVault -> {
     private -> {
         int32 secret_code = 1234;
     }

@@ -233,9 +233,6 @@ impl Parser {
                             TokenKind::TypeStruct => {
                                 return self.parse_struct_decl().map(Stmt::Declaration).map(Some);
                             }
-                            TokenKind::TypeClass => {
-                                return self.parse_class_decl().map(Stmt::Declaration).map(Some);
-                            }
                             TokenKind::TypeBluePrint => {
                                 return self
                                     .parse_blueprint_decl()
@@ -287,9 +284,6 @@ impl Parser {
             TokenKind::TypeBluePrint
             | TokenKind::Impl
             | TokenKind::Fn
-            | TokenKind::Virtual
-            | TokenKind::Abstract
-            | TokenKind::TypeClass
             | TokenKind::TypeStruct
             | TokenKind::TypeEnum
             | TokenKind::TypeBlock
@@ -298,7 +292,6 @@ impl Parser {
                 if !matches!(
                     scope,
                     ScopeType::Global
-                        | ScopeType::Class
                         | ScopeType::Struct
                         | ScopeType::Blueprint
                         | ScopeType::Handle
@@ -315,7 +308,7 @@ impl Parser {
                 match self.peek().kind {
                     TokenKind::TypeBluePrint => self.parse_blueprint_decl().map(Stmt::Declaration),
                     TokenKind::Impl => self.parse_impl_decl().map(Stmt::Declaration),
-                    TokenKind::Fn | TokenKind::Virtual | TokenKind::Abstract => {
+                    TokenKind::Fn => {
                         if self.peek().kind == TokenKind::Fn
                             && self
                                 .peek_ahead(1)
@@ -327,7 +320,6 @@ impl Parser {
                             self.parse_fn_decl().map(Stmt::Declaration)
                         }
                     }
-                    TokenKind::TypeClass => self.parse_class_decl().map(Stmt::Declaration),
                     TokenKind::TypeStruct => self.parse_struct_decl().map(Stmt::Declaration),
                     TokenKind::TypeEnum => self.parse_enum_decl().map(Stmt::Declaration),
                     TokenKind::TypeBlock => self.parse_block_scope_decl().map(Stmt::Declaration),
@@ -347,7 +339,6 @@ impl Parser {
                     scope,
                     ScopeType::Global
                         | ScopeType::Fn
-                        | ScopeType::Class
                         | ScopeType::Blueprint
                         | ScopeType::Block
                         | ScopeType::Label
@@ -626,8 +617,7 @@ impl Parser {
             TokenKind::Super => {
                 if !matches!(
                     scope,
-                    ScopeType::Class
-                        | ScopeType::Struct
+                    ScopeType::Struct
                         | ScopeType::Blueprint
                         | ScopeType::Handle
                         | ScopeType::Label
@@ -783,14 +773,6 @@ impl Parser {
             TokenKind::Del => {
                 self.advance();
                 Ok("del".to_string())
-            }
-            TokenKind::Init => {
-                self.advance();
-                Ok("init".to_string())
-            }
-            TokenKind::Constructor => {
-                self.advance();
-                Ok("constructor".to_string())
             }
             TokenKind::Match => {
                 self.advance();

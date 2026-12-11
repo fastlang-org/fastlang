@@ -10,17 +10,8 @@ impl Parser {
         let mut params: Vec<Param> = Vec::new();
         let mut return_type: BaseType = BaseType::Unknown;
 
-        let mut is_virtual = false;
-        let mut is_abstract = false;
+        let is_abstract = false;
         let mut is_prototype = false;
-        if self.peek().kind == TokenKind::Virtual {
-            self.advance();
-            is_virtual = true;
-        } else if self.peek().kind == TokenKind::Abstract {
-            self.advance();
-            is_abstract = true;
-        }
-
         if self.peek().kind == TokenKind::Fn {
             self.advance();
         } else if !matches!(self.peek().kind, TokenKind::Identifier(_)) {
@@ -30,7 +21,7 @@ impl Parser {
             self.advance();
             "undefined".to_string()
         } else {
-            self.get_identifier("Expected function name")?
+            self.get_member_identifier("Expected function name")?
         };
         if self.peek().kind == TokenKind::Using {
             self.advance();
@@ -205,7 +196,6 @@ impl Parser {
             deprecated: None,
             must_use: false,
             visibility: Visibility::Private,
-            is_virtual,
             is_abstract,
             is_prototype,
             name,

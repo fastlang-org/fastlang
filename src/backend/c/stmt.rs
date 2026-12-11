@@ -1,5 +1,6 @@
 //! Statement emission for the C99 backend.
 
+use crate::backend::c::expr::expr_name;
 use crate::backend::c::generator::C99Generator;
 use crate::backend::c::types;
 use crate::frontend::parser::ast::*;
@@ -65,12 +66,7 @@ impl C99Generator {
                         // `this` is `Type*` but the function returns `Type`.
                         let needs_deref = matches!(e, Expr::This)
                             && self.current_return_type.as_ref().is_some_and(|rt| {
-                                matches!(
-                                    rt,
-                                    BaseType::Struct { .. }
-                                        | BaseType::Class { .. }
-                                        | BaseType::Blueprint { .. }
-                                )
+                                matches!(rt, BaseType::Struct { .. } | BaseType::Blueprint { .. })
                             });
                         if needs_deref {
                             self.emit_line(&format!("return *{};", code));
@@ -305,14 +301,7 @@ impl C99Generator {
                     .unwrap_or(false);
                 let is_struct = self
                     .expr_type(expr)
-                    .map(|bt| {
-                        matches!(
-                            bt,
-                            BaseType::Struct { .. }
-                                | BaseType::Class { .. }
-                                | BaseType::Blueprint { .. }
-                        )
-                    })
+                    .map(|bt| matches!(bt, BaseType::Struct { .. } | BaseType::Blueprint { .. }))
                     .unwrap_or(false);
                 let store_val = if is_struct {
                     // Struct values are stored by pointer to avoid copying.
@@ -538,7 +527,43 @@ impl C99Generator {
                 let is_uninit = matches!(value, Expr::Default(_))
                     || matches!(value, Expr::LiteralUndefined)
                     || assign_op.is_empty();
-                if is_uninit {
+                if let Expr::New { target, .. } = value {
+                    let constructor = match &**target {
+                        Expr::Instantiate { target, args } => {
+                            let type_name = expr_name(target);
+                            Some((
+                                type_name
+                                    .strip_prefix("struct::")
+                                    .unwrap_or(&type_name)
+                                    .to_string(),
+                                args,
+                            ))
+                        }
+                        Expr::Call { callee, args, .. } => Some((expr_name(callee), args)),
+                        _ => None,
+                    };
+                    if let Some((type_name, args)) = constructor
+                        && let Some(signature) = self
+                            .resolve_constructor_sig(&type_name, args.len())
+                            .cloned()
+                    {
+                        let storage_type = ct.trim_end_matches('*');
+                        self.emit_line(&format!(
+                            "{} {} = ({}*)malloc(sizeof({}));",
+                            ct, name, storage_type, storage_type
+                        ));
+                        let mut call_args = vec![name.clone()];
+                        call_args.extend(self.visit_call_args(args, Some(&signature), 1)?);
+                        self.emit_line(&format!(
+                            "*{} = {}({});",
+                            name,
+                            signature.c_name,
+                            call_args.join(", ")
+                        ));
+                    } else {
+                        self.emit_line(&format!("{} {};", ct, name));
+                    }
+                } else if is_uninit {
                     self.emit_line(&format!("{} {};", ct, name));
                 } else {
                     let val = self.visit_expr(value)?;
@@ -666,10 +691,7 @@ impl C99Generator {
                 let ct = types::c_type(pt)?;
                 let is_ptr = types::is_string(pt)
                     || matches!(pt, BaseType::RawPointer(_) | BaseType::Address(_));
-                let is_struct = matches!(
-                    pt,
-                    BaseType::Struct { .. } | BaseType::Class { .. } | BaseType::Blueprint { .. }
-                );
+                let is_struct = matches!(pt, BaseType::Struct { .. } | BaseType::Blueprint { .. });
                 let bind_val = if is_struct {
                     // Struct values were stored by pointer; dereference.
                     format!("(*({}*)__fast_exc_vals[{}])", ct, idx_var)

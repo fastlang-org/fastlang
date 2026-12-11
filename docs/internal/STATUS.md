@@ -1,8 +1,8 @@
 # FastLang Status Ledger (Update at the End of Every Unit)
 
-## Baseline
+## Last Verified
 
-- Green Suites: FS `104/104`, C99 `18/18`, Examples `7/7`, Golden `1/1`, CLI `1/1`, Clippy `298`
+- Unit A2: FS `114/114`, C99 suite passed, Examples `7/7` (`40.15s`, serialized), Clippy `290`. C99 fixture-level counts were not printed by the runner.
 
 ## Done
 
@@ -21,16 +21,16 @@
 - `Unit T-fix`: `Option`/`Result.get_or()` accept zero arguments using `T.default()` while retaining explicit fallback support; guarded collection accesses use `get_or()`, and unguarded accesses preserve `Error` propagation.
 - `Unit M1`: function-local labels, dispatcher-based `goto`/`continue`, bounded counters, implicit leave, and `error`/`leave` handles in C++ and C99. C99 bounded-label overflow propagates a `labelLimitError` payload through the per-function `setjmp`/`longjmp` wrapper; handler gotos re-enter the dispatcher.
 - `Unit M2`: removed the `machine` keyword/declaration and its parser, semantic, interpreter, and backend support; migrated Suite 09 to function-local labels; C99 label comparisons use `Expr::Label` and the pure-C99 `__fl_str_eq` helper.
+- `Unit A1`: unified built-in attribute validation/lowering before semantic analysis and codegen; normalized inline/instance/deprecated/must-use/extend/override/sealed/abstract metadata; flattened `#[extend(Base)]` fields base-first and inherited impl methods; rejected cycles, non-struct bases, field collisions, missing overrides, sealed overrides, and unimplemented inherited abstract methods; rewrote `Base::method(this)` super calls to flattened base helpers.
+- `Unit A2`: completed `init`-by-convention construction (`Type(...)` and `new Type(...)`, including overloads) across interpreter, C++, and C99; kept free `init` ordinary; migrated standard-library errors and examples to `struct`/`#[extend]`; added 20-second compiler and 30-second executable fixture guards with Windows process-tree termination. Serialized examples-only test compilation to avoid parallel C++ compiler resource contention.
 
 ## Decided, Not Started
 
-- `#[extend(Base)]` semantics: field flattening (base first), name collision = error, `#[override]` required on redefined methods, `#[sealed]` forbids override, `Base::method(this)` super calls.
-- `init` inside `impl Type` as constructor by convention (no reserved keyword/block; free `fn init` is ordinary).
 - Optional `#[bit_pack]` / `#[uint64_key]` attribute for short string enum keys.
 - Shared `extern` exception `jmp_buf` stack across C99 translation units.
 
 - User-defined attributes (`attribute name(params) for item : [targets] -> { }`), real `TokenStream` + `##{ }##`, macro determinism `R1-R7`, hygiene via `SyntaxContext`.
-- `Diagnostic` error codes/notes + span coverage across AST; incremental build fingerprint (`fast run`); `#[test]` + `[scripts]` in manifest; `#[must_use]` & `#[deprecated]` warnings.
+- `Diagnostic` error codes/notes + span coverage across AST; incremental build fingerprint (`fast run`); `#[test]` + `[scripts]` in manifest.
 
 ## Known Bugs / Gaps
 
@@ -40,4 +40,4 @@
 
 ## Parked Ideas
 
-- Removal of `class`/`extends`/`abstract`/`virtual` after `struct` OOP lands; structural aliases (`Dog == Cat`); `#[generic(void*)]`; SROA optimizer pass; `std` directory reorganization; research paper.
+- Structural aliases (`Dog == Cat`); `#[generic(void*)]`; SROA optimizer pass; `std` directory reorganization; research paper.

@@ -1,0 +1,22 @@
+// Extending structs must implement inherited #[abstract] methods.
+struct AbstractBase -> {
+    public int32 value = 0;
+}
+
+impl AbstractBase -> {
+    #[abstract]
+    fn required_value() -> int32 {
+        return this.value;
+    }
+}
+
+#[extend(AbstractBase)]
+struct AbstractChild -> {
+    public int32 extra = 0;
+}
+
+fn main() -> int32 {
+    return 0;
+}
+
+// EXPECT_ERROR: must implement abstract method 'required_value'

@@ -31,7 +31,7 @@ extern @c :: {
     fn fast_sql_changes(db: auto) -> int32;
 }
 
-public class Statement -> {
+public struct Statement -> {
     public -> {
         void* stmt_handle = undefined;
         bool is_valid = false;
@@ -104,13 +104,6 @@ public class Statement -> {
         }
     }
 
-    constructor -> {
-        init() -> {}
-        init(h: void*) -> {
-            this.stmt_handle = h;
-            this.is_valid = true;
-        }
-    }
 
     handle -> {
         fn drop() -> void {
@@ -119,7 +112,16 @@ public class Statement -> {
     }
 }
 
-public class Database -> {
+public impl Statement -> {
+    fn init() -> Statement { return this; }
+    fn init(h: void*) -> Statement {
+        this.stmt_handle = h;
+        this.is_valid = true;
+        return this;
+    }
+}
+
+public struct Database -> {
     public -> {
         void* db_handle = undefined;
         bool is_open = false;
@@ -170,19 +172,21 @@ public class Database -> {
         }
     }
 
-    constructor -> {
-        init() -> {}
-        init(path: str) -> {
-            void* db_ptr = @c::fast_sql_open(path);
-            this.db_handle = db_ptr;
-            this.is_open = true;
-        }
-    }
 
     handle -> {
         fn drop() -> void {
             this.close();
         }
+    }
+}
+
+public impl Database -> {
+    fn init() -> Database { return this; }
+    fn init(path: str) -> Database {
+        void* db_ptr = @c::fast_sql_open(path);
+        this.db_handle = db_ptr;
+        this.is_open = true;
+        return this;
     }
 }
 
