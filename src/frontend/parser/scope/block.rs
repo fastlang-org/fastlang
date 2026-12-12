@@ -103,15 +103,25 @@ impl Parser {
         generics.clear();
         defaults.clear();
         let mut seen_default = false;
+        let mut seen_variadic = false;
 
         self.advance(); // '<'
         while !self.is_at_end() && self.peek().kind != TokenKind::Greater {
-            let is_variadic = if self.peek().kind == TokenKind::DotDotDot {
-                self.advance();
-                true
-            } else {
-                false
-            };
+            if seen_variadic {
+                return Err(format!(
+                    "Syntax Error: variadic generic parameter must be last at line {}, column {}",
+                    self.peek().line,
+                    self.peek().column
+                ));
+            }
+            let is_variadic =
+                if matches!(self.peek().kind, TokenKind::DotDot | TokenKind::DotDotDot) {
+                    self.advance();
+                    true
+                } else {
+                    false
+                };
+            seen_variadic = is_variadic;
             let token = self.peek().kind.clone();
             if matches!(token, TokenKind::Identifier(_)) {
                 let type_name = self.get_identifier("Unexpected error happen")?;
@@ -360,6 +370,8 @@ impl Parser {
                     for g in &generics {
                         if let BaseType::GenericParam(gen_name) = g {
                             self.current_generics.insert(gen_name.clone());
+                            self.current_generics
+                                .insert(gen_name.trim_start_matches("...").to_string());
                         }
                     }
                 }
@@ -373,6 +385,13 @@ impl Parser {
                             method_params.push(p);
                             if self.peek().kind == TokenKind::Comma {
                                 self.advance();
+                                if method_params.last().is_some_and(|p| p.is_variadic) {
+                                    return Err(format!(
+                                        "Syntax Error: variadic parameter must be last at line {}, column {}",
+                                        self.peek().line,
+                                        self.peek().column
+                                    ));
+                                }
                             } else {
                                 break;
                             }
@@ -432,6 +451,8 @@ impl Parser {
                 for g in &generics {
                     if let BaseType::GenericParam(gen_name) = g {
                         self.current_generics.remove(gen_name);
+                        self.current_generics
+                            .remove(gen_name.trim_start_matches("..."));
                     }
                 }
 

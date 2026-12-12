@@ -60,7 +60,8 @@ impl C99Generator {
                 self.emit_try_pops();
                 match expr {
                     Some(e) => {
-                        let code = self.visit_expr(e)?;
+                        let return_type = self.current_return_type.clone();
+                        let code = self.visit_expr_with_expected_type(e, return_type.as_ref())?;
                         // `return this` in a method whose return type is a
                         // struct value (not pointer) needs dereferencing:
                         // `this` is `Type*` but the function returns `Type`.
@@ -151,6 +152,120 @@ impl C99Generator {
                 self.loop_depth -= 1;
                 self.indent_level_dec();
                 self.emit_line("}");
+                Ok(())
+            }
+            Stmt::ForInStmt {
+                item,
+                iterable,
+                body,
+            } => {
+                if let Expr::Identifier(pack_name) = iterable
+                    && let Some(pack_values) = self.generic_variadic_packs.get(pack_name).cloned()
+                {
+                    let item_name = match item.as_ref() {
+                        Stmt::Declaration(Decl::VarDecl { name, .. }) => name.clone(),
+                        Stmt::ExpressionStmt(Expr::Identifier(name))
+                        | Stmt::CallStmt(Expr::Identifier(name)) => name.clone(),
+                        _ => {
+                            return Err(self.unsupported_with_context(
+                                "heterogeneous variadic loop item must be an identifier",
+                            ));
+                        }
+                    };
+                    for (value_name, value_type) in pack_values {
+                        let item_c_type = types::c_type(&value_type)?;
+                        let previous_type = self.var_types.insert(item_name.clone(), value_type);
+                        self.emit_line("do {");
+                        self.indent_level_inc();
+                        self.emit_line(&format!("{} {} = {};", item_c_type, item_name, value_name));
+                        self.emit_line(&format!("(void){};", item_name));
+                        self.loop_depth += 1;
+                        match body {
+                            EitherBlock::Inline(stmts) => {
+                                for statement in stmts {
+                                    self.visit_stmt(statement)?;
+                                }
+                            }
+                            EitherBlock::External(expr) => {
+                                let code = self.visit_expr(expr)?;
+                                self.emit_line(&format!("{};", code));
+                            }
+                        }
+                        self.loop_depth -= 1;
+                        self.indent_level_dec();
+                        self.emit_line("} while (0);");
+                        if let Some(previous_type) = previous_type {
+                            self.var_types.insert(item_name.clone(), previous_type);
+                        } else {
+                            self.var_types.remove(&item_name);
+                        }
+                    }
+                    return Ok(());
+                }
+                let iterable_type = self.expr_type(iterable).ok_or_else(|| {
+                    self.unsupported_with_context("for-in over an untyped C99 value")
+                })?;
+                let BaseType::Array { base_type, size } = iterable_type else {
+                    return Err(self.unsupported_with_context(
+                        "for-in requires an array or homogeneous variadic parameter",
+                    ));
+                };
+                let iterable_code = self.visit_expr(iterable)?;
+                let length_code = if let Expr::Identifier(name) = iterable
+                    && let Some(length_name) = self.variadic_lengths.get(name)
+                {
+                    length_name.clone()
+                } else if let Some(size) = size.as_ref() {
+                    self.visit_expr(size)?
+                } else {
+                    return Err(self.unsupported_with_context(
+                        "for-in requires a statically sized array or variadic parameter",
+                    ));
+                };
+                let item_name = match item.as_ref() {
+                    Stmt::Declaration(Decl::VarDecl { name, .. }) => name.clone(),
+                    Stmt::ExpressionStmt(Expr::Identifier(name))
+                    | Stmt::CallStmt(Expr::Identifier(name)) => name.clone(),
+                    _ => {
+                        return Err(
+                            self.unsupported_with_context("for-in item must be an identifier")
+                        );
+                    }
+                };
+                let item_c_type = types::c_type(&base_type)?;
+                let item_type = *base_type;
+                let previous_type = self.var_types.insert(item_name.clone(), item_type);
+                self.label_counter += 1;
+                let index = format!("__fl_for_index_{}", self.label_counter);
+                self.emit_line(&format!(
+                    "for (size_t {} = 0; {} < ({}); ++{}) {{",
+                    index, index, length_code, index
+                ));
+                self.indent_level_inc();
+                self.emit_line(&format!(
+                    "{} {} = {}[{}];",
+                    item_c_type, item_name, iterable_code, index
+                ));
+                self.loop_depth += 1;
+                match body {
+                    EitherBlock::Inline(stmts) => {
+                        for statement in stmts {
+                            self.visit_stmt(statement)?;
+                        }
+                    }
+                    EitherBlock::External(expr) => {
+                        let code = self.visit_expr(expr)?;
+                        self.emit_line(&format!("{};", code));
+                    }
+                }
+                self.loop_depth -= 1;
+                self.indent_level_dec();
+                self.emit_line("}");
+                if let Some(previous_type) = previous_type {
+                    self.var_types.insert(item_name, previous_type);
+                } else {
+                    self.var_types.remove(&item_name);
+                }
                 Ok(())
             }
             Stmt::LoopStmt { count, body } => {
@@ -327,10 +442,12 @@ impl C99Generator {
             } => {
                 let condition_code = self.visit_expr(condition)?;
                 let condition_type = self.expr_type(condition);
-                let enum_name = condition_type.as_ref().and_then(|ty| match ty {
-                    BaseType::Enum { name, .. } => Some(name.clone()),
+                let enum_name = match condition_type.as_ref() {
+                    Some(ty @ BaseType::Enum { .. }) | Some(ty @ BaseType::Blueprint { .. }) => {
+                        Some(types::c_type(ty)?)
+                    }
                     _ => None,
-                });
+                };
                 let match_temp = if let Some(name) = &enum_name {
                     self.label_counter += 1;
                     let temp = format!("__match_val_{}", self.label_counter);
@@ -387,6 +504,9 @@ impl C99Generator {
                                 _ => String::new(),
                             };
                             (variant, &[][..], Vec::new())
+                        }
+                        Expr::Identifier(name) if name != "void" => {
+                            (name.clone(), &[][..], Vec::new())
                         }
                         _ => (String::new(), &[][..], Vec::new()),
                     };
@@ -523,7 +643,7 @@ impl C99Generator {
                 } else {
                     type_node.clone()
                 };
-                self.var_types.insert(name.clone(), registered_type);
+                self.var_types.insert(name.clone(), registered_type.clone());
                 let is_uninit = matches!(value, Expr::Default(_))
                     || matches!(value, Expr::LiteralUndefined)
                     || assign_op.is_empty();
@@ -566,8 +686,62 @@ impl C99Generator {
                 } else if is_uninit {
                     self.emit_line(&format!("{} {};", ct, name));
                 } else {
-                    let val = self.visit_expr(value)?;
+                    let val = self.visit_expr_with_expected_type(value, Some(&registered_type))?;
                     self.emit_line(&format!("{} {} = {};", ct, name, val));
+                }
+                Ok(())
+            }
+            Decl::ArrayDecl {
+                type_node,
+                name,
+                length,
+                value,
+                ..
+            } => {
+                let values = match value {
+                    Expr::ArrayLiteral(values) => Some(values),
+                    _ => None,
+                };
+                let declared_length = match length {
+                    Expr::LiteralInt(value) if *value > 0 => Some(*value as usize),
+                    _ => None,
+                };
+                let array_length = declared_length
+                    .or_else(|| values.map(|items| items.len()))
+                    .ok_or_else(|| {
+                        self.unsupported_with_context(
+                            "C99 array declaration requires a fixed length or array literal",
+                        )
+                    })?;
+                if values.is_some_and(|items| items.len() > array_length) {
+                    return Err(format!(
+                        "C99 array `{}` has {} initializer elements but length {}",
+                        name,
+                        values.map_or(0, |items| items.len()),
+                        array_length
+                    ));
+                }
+                let element_c_type = types::c_type(type_node)?;
+                let array_type = BaseType::Array {
+                    base_type: Box::new(type_node.clone()),
+                    size: Box::new(Some(Expr::LiteralInt(array_length as i128))),
+                };
+                self.var_types.insert(name.clone(), array_type);
+                if let Some(values) = values {
+                    let mut initializers = Vec::with_capacity(values.len());
+                    for value in values {
+                        initializers
+                            .push(self.visit_expr_with_expected_type(value, Some(type_node))?);
+                    }
+                    self.emit_line(&format!(
+                        "{} {}[{}] = {{{}}};",
+                        element_c_type,
+                        name,
+                        array_length,
+                        initializers.join(", ")
+                    ));
+                } else {
+                    self.emit_line(&format!("{} {}[{}];", element_c_type, name, array_length));
                 }
                 Ok(())
             }

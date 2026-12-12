@@ -487,9 +487,7 @@ impl Parser {
                     methods: Box::new(std::collections::HashMap::new()),
                 })
             }
-            TokenKind::TypeStruct
-            | TokenKind::TypeBluePrint
-            | TokenKind::TypeEnum => {
+            TokenKind::TypeStruct | TokenKind::TypeBluePrint | TokenKind::TypeEnum => {
                 let token_kind = self.peek().kind.clone();
                 self.advance();
                 let mut obj_name = String::new();
@@ -1040,9 +1038,13 @@ impl Parser {
                 })
             }
             TokenKind::DotDotDot => {
-                self.advance();
+                let spread_token = self.advance().clone();
                 let operand = self.parse_expr(7)?;
-                Ok(Expr::Spread(Box::new(operand)))
+                Ok(Expr::Spread {
+                    operand: Box::new(operand),
+                    line: spread_token.line,
+                    column: spread_token.column,
+                })
             }
 
             // --- Arrays: [1, 2, 3] ---

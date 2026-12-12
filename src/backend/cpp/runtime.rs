@@ -406,6 +406,19 @@ struct has_display : std::false_type {};
 template <typename T>
 struct has_display<T, std::void_t<decltype(std::declval<T>().display())>> : std::true_type {};
 #endif
+template <typename T, typename = void>
+struct fastlang_has_as_str : std::false_type {};
+template <typename T>
+struct fastlang_has_as_str<T, std::void_t<decltype(std::declval<T>().as_str())>> : std::true_type {};
+template <typename T>
+constexpr bool fastlang_type_printable() {
+    using Decayed = std::decay_t<T>;
+    return std::is_arithmetic_v<Decayed>
+        || std::is_same_v<Decayed, char*>
+        || std::is_same_v<Decayed, const char*>
+        || fastlang_has_as_str<Decayed>::value
+        || has_display<Decayed>::value;
+}
 
 inline char* fastlang_as_str(bool b) { return fastlang_string_create_from_ptr(b ? "true" : "false"); }
 inline char* fastlang_as_str(char* s) { return s ? s : fastlang_string_create_from_ptr(""); }
@@ -551,6 +564,8 @@ inline char* fastlang_as_str(const T& val) {
         char buf[64];
         snprintf(buf, sizeof(buf), "%g", (double)val);
         return fastlang_string_create_from_ptr(buf);
+    } else if constexpr (fastlang_has_as_str<Decayed>::value) {
+        return const_cast<Decayed&>(val).as_str();
     } else if constexpr (has_display<Decayed>::value) {
         return fastlang_string_create_from_ptr(const_cast<Decayed&>(val).display());
     } else if constexpr (std::is_same_v<Decayed, char32_t>) {
@@ -724,6 +739,29 @@ struct fastlang_spread_acc {
         }
     }
 };
+
+template <typename T>
+struct fastlang_spread_t {
+    T value;
+};
+
+template <typename T>
+inline auto fastlang_spread(T&& value) {
+    return fastlang_spread_t<std::decay_t<T>>{std::forward<T>(value)};
+}
+
+template <typename T, typename U>
+inline void fastlang_push_variadic_arg(fastlang_spread_acc<T>& acc, const U& value) {
+    acc.push_one(value);
+}
+
+template <typename T, typename U>
+inline void fastlang_push_variadic_arg(
+    fastlang_spread_acc<T>& acc,
+    const fastlang_spread_t<U>& value
+) {
+    acc.push_spread(value.value);
+}
 
 template<typename T, typename = void>
 struct fastlang_type_default_helper {

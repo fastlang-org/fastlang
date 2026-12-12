@@ -53,12 +53,17 @@ pub fn c_type(bt: &BaseType) -> Result<String, String> {
         BaseType::Address(inner) => Ok(format!("{}*", c_type(inner)?)),
         // Dynamic arrays lower to pointers to the element type in C99.
         BaseType::Array { base_type, .. } => Ok(format!("{}*", c_type(base_type)?)),
-        BaseType::Struct { name, .. }
-        | BaseType::Block { name, .. } => Ok(name.clone()),
+        BaseType::Struct { name, .. } | BaseType::Block { name, .. } => Ok(name.clone()),
         // Blueprints that refer to user-defined types map
         // to their name; generic parameters and unresolved blueprints are
         // not implemented yet (needs monomorphization).
-        BaseType::Blueprint { name, .. } => {
+        BaseType::Blueprint { name, generics, .. } => {
+            if matches!(name.as_str(), "Option" | "Result") && !generics.is_empty() {
+                return Ok(generic_enum_c_name(
+                    name,
+                    &generic_enum_args(name, generics),
+                ));
+            }
             if is_generic_param_name(name) {
                 Err(unsupported("generic type parameter"))
             } else {
@@ -67,12 +72,50 @@ pub fn c_type(bt: &BaseType) -> Result<String, String> {
                 Ok(stripped.to_string())
             }
         }
-        BaseType::Enum { name, .. } => Ok(name.clone()),
+        BaseType::Enum { name, generics, .. } => {
+            if generics.is_empty() {
+                Ok(name.clone())
+            } else {
+                Ok(generic_enum_c_name(
+                    name,
+                    &generic_enum_args(name, generics),
+                ))
+            }
+        }
         BaseType::Type(inner) => c_type(inner),
         // Generic parameters, function types, and other complex types are
         // unsupported in C99.
         _ => Err(unsupported("complex type")),
     }
+}
+
+pub fn generic_enum_args(name: &str, generics: &[BaseType]) -> Vec<BaseType> {
+    let mut args = generics.to_vec();
+    if name == "Result" && args.len() == 1 {
+        args.push(BaseType::Array {
+            base_type: Box::new(BaseType::Char),
+            size: Box::new(None),
+        });
+    }
+    args
+}
+
+pub fn generic_enum_c_name(name: &str, generics: &[BaseType]) -> String {
+    let canonical = format!(
+        "{}<{}>",
+        name,
+        generics
+            .iter()
+            .map(BaseType::as_str)
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    let encoded = canonical
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{:02x}", byte))
+        .collect::<String>();
+    format!("__fl_enum_{}", encoded)
 }
 
 /// Returns true when the type is a signed integer type.

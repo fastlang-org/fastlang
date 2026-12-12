@@ -193,6 +193,8 @@ impl CodeGenerator {
                         .unwrap_or(&item_code)
                         .trim_start_matches('*')
                         .trim_start_matches('&');
+                    let previously_registered =
+                        !self.variadic_item_vars.insert(item_var.to_string());
                     self.emit(&format!("([&](auto&& {}) {{", item_var));
                     self.indent_level += 1;
                     match body {
@@ -208,6 +210,9 @@ impl CodeGenerator {
                     }
                     self.indent_level -= 1;
                     self.emit(&format!("}}({}), ...);", iterable_code));
+                    if !previously_registered {
+                        self.variadic_item_vars.remove(item_var);
+                    }
                 } else {
                     let it_idx = self.iter_counter;
                     self.iter_counter += 1;

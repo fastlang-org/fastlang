@@ -70,7 +70,6 @@ impl SemanticAnalyzer {
                 ..
             } => self.visit_array_decl(visibility, editability, type_node, name, length, value),
 
-
             Decl::StructDecl {
                 parent,
                 visibility,

@@ -19,6 +19,8 @@ pub struct FnSig {
     pub ret: BaseType,
     /// Parameters as (name, type); instance methods include `this` first.
     pub params: Vec<(String, BaseType)>,
+    /// Parameter index for a trailing homogeneous variadic array.
+    pub variadic_index: Option<usize>,
     /// Default expressions aligned with `params`; implicit `this` has no default.
     pub default_values: Vec<Option<Expr>>,
     /// True when this is an `impl` method lowered to `Target__method`.
@@ -60,8 +62,57 @@ pub struct StructDef {
 #[derive(Debug, Clone)]
 pub struct EnumDef {
     pub name: String,
+    pub source_name: String,
+    pub generic_args: Vec<BaseType>,
     pub variants: Vec<EnumVariantDef>,
     pub module: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct GenericEnumDef {
+    pub name: String,
+    pub generic_params: Vec<String>,
+    pub generic_defaults: HashMap<String, BaseType>,
+    pub variants: Vec<EnumVariantDef>,
+    pub module: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct GenericVariadicTemplate {
+    pub c_name: String,
+    pub base_name: String,
+    pub ns: String,
+    pub module: String,
+    pub return_type: BaseType,
+    pub params: Vec<Param>,
+    pub body: Vec<Stmt>,
+    pub labels: Vec<Decl>,
+    pub handle_block: Vec<Decl>,
+    pub is_inline: bool,
+    pub is_public: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct GenericVariadicInstance {
+    pub c_name: String,
+    pub return_type: BaseType,
+    pub params: Vec<Param>,
+    pub body: Vec<Stmt>,
+    pub labels: Vec<Decl>,
+    pub handle_block: Vec<Decl>,
+    pub pack_param_name: String,
+    pub pack_values: Vec<(String, BaseType)>,
+    pub template_ns: String,
+}
+
+#[derive(Clone)]
+struct LateGenericMethodDefinition {
+    signature: FnSig,
+    target: String,
+    params: Vec<Param>,
+    body: Vec<Stmt>,
+    is_inline: bool,
+    is_instance: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -81,10 +132,25 @@ pub struct C99Generator {
     pub structs: Vec<StructDef>,
     /// Flat tagged enum definitions emitted as C structs.
     pub enums: Vec<EnumDef>,
+    /// Generic enum templates specialized for concrete C99 uses.
+    pub generic_enums: HashMap<String, GenericEnumDef>,
+    /// Generated helpers for concrete generic enum method calls.
+    pub generic_enum_functions: Vec<String>,
+    /// Generic heterogeneous variadic templates specialized at C99 call sites.
+    pub generic_variadic_templates: HashMap<String, GenericVariadicTemplate>,
+    pub generic_variadic_instances: Vec<GenericVariadicInstance>,
+    pub generic_variadic_instance_names: std::collections::HashSet<String>,
+    pub generic_variadic_prototypes: Vec<String>,
+    /// Methods first reached while specializing heterogeneous variadic packs.
+    pub late_generic_methods: std::collections::HashSet<String>,
+    /// Concrete argument packs active while emitting a specialized template.
+    pub generic_variadic_packs: HashMap<String, Vec<(String, BaseType)>>,
     /// Extern prototypes to emit verbatim, tagged by owning module.
     pub extern_protos: Vec<(String, String)>,
     /// Variable name -> declared type (for println inference / method calls).
     pub var_types: HashMap<String, BaseType>,
+    /// Hidden length parameter names for homogeneous variadic arrays.
+    pub variadic_lengths: HashMap<String, String>,
     /// Current namespace prefix while walking declarations.
     pub ns_prefix: String,
     /// Current `impl` target while emitting methods.
@@ -96,6 +162,7 @@ pub struct C99Generator {
     /// Return type of the function currently being emitted (for `return this`
     /// dereferencing when the return type is a struct value, not a pointer).
     pub current_return_type: Option<BaseType>,
+    pub current_expected_type: Option<BaseType>,
     /// Names of types that are unsupported in C99 (enums, blueprints with
     /// generics, etc.). Impl blocks targeting these are skipped.
     pub unsupported_types: std::collections::HashSet<String>,
@@ -121,8 +188,17 @@ pub struct C99Generator {
 fn collect_body_type_names(stmts: &[Stmt], out: &mut std::collections::HashSet<String>) {
     fn collect_ty(ty: &BaseType, out: &mut std::collections::HashSet<String>) {
         match ty {
-            BaseType::Struct { name, .. } | BaseType::Blueprint { name, .. } => {
+            BaseType::Struct { name, .. } => {
                 out.insert(name.clone());
+            }
+            BaseType::Blueprint { name, generics, .. } | BaseType::Enum { name, generics, .. } => {
+                out.insert(name.clone());
+                if !generics.is_empty() {
+                    out.insert(format!("__fl_enum_inst:{}", ty.as_str()));
+                    for generic in generics {
+                        collect_ty(generic, out);
+                    }
+                }
             }
             BaseType::Tuple(fields) => {
                 if let Some(tuple_name) = ty.tuple_struct_name() {
@@ -185,7 +261,8 @@ fn collect_body_type_names(stmts: &[Stmt], out: &mut std::collections::HashSet<S
                 collect_expr(right, out);
             }
             Expr::UnaryOp { operand, .. } => collect_expr(operand, out),
-            Expr::Spread(e) | Expr::QuestionMark(e) => collect_expr(e, out),
+            Expr::Spread { operand, .. } => collect_expr(operand, out),
+            Expr::QuestionMark(e) => collect_expr(e, out),
             Expr::ArrayLiteral(elems) => {
                 for e in elems {
                     collect_expr(e, out);
@@ -396,13 +473,23 @@ impl C99Generator {
             fns: Vec::new(),
             structs: Vec::new(),
             enums: Vec::new(),
+            generic_enums: HashMap::new(),
+            generic_enum_functions: Vec::new(),
+            generic_variadic_templates: HashMap::new(),
+            generic_variadic_instances: Vec::new(),
+            generic_variadic_instance_names: std::collections::HashSet::new(),
+            generic_variadic_prototypes: Vec::new(),
+            late_generic_methods: std::collections::HashSet::new(),
+            generic_variadic_packs: HashMap::new(),
             extern_protos: Vec::new(),
             var_types: HashMap::new(),
+            variadic_lengths: HashMap::new(),
             ns_prefix: String::new(),
             impl_target: None,
             loop_depth: 0,
             label_counter: 0,
             current_return_type: None,
+            current_expected_type: None,
             unsupported_types: std::collections::HashSet::new(),
             current_fn_name: String::new(),
             needed_fns: std::collections::HashSet::new(),
@@ -442,7 +529,8 @@ impl C99Generator {
 
         // Phase A2: reachability (single DCE pass over the C call graph).
         self.compute_needed_fns(modules, main_ast);
-        let needed_structs = self.compute_needed_structs(modules, main_ast);
+        let mut needed_structs = self.compute_needed_structs(modules, main_ast);
+        self.instantiate_generic_enums(&mut needed_structs)?;
 
         // Modules with zero reachable declarations emit no files at all.
         let mut used_modules: Vec<String> = Vec::new();
@@ -460,6 +548,14 @@ impl C99Generator {
                 && !used_modules.contains(&s.module)
             {
                 used_modules.push(s.module.clone());
+            }
+        }
+        for e in &self.enums {
+            if needed_structs.contains(&e.name)
+                && !e.module.is_empty()
+                && !used_modules.contains(&e.module)
+            {
+                used_modules.push(e.module.clone());
             }
         }
         used_modules.sort();
@@ -488,6 +584,7 @@ impl C99Generator {
             self.emit_extern_protos_for(&safe);
             self.emit_enums_for(&safe)?;
             self.emit_structs_for(&safe, &needed_structs);
+            self.emit_generic_enums_for(&safe)?;
             self.emit_fn_prototypes_for(&safe, true);
             self.header_inline_only = true;
             self.current_module = safe.clone();
@@ -553,9 +650,18 @@ impl C99Generator {
         self.emit_extern_protos_for("");
         self.emit_enums_for("")?;
         self.emit_structs_for("", &needed_structs);
+        self.emit_generic_enums_for("")?;
+        self.emit_generic_enum_functions();
         self.emit_fn_prototypes_for("", false);
+        let main_definitions_start = self.output.len();
         self.emit_bodies_for(main_ast)?;
+        self.emit_generic_variadic_instances()?;
+        self.emit_late_generic_method_definitions(modules, main_ast)?;
         let mut main_c = std::mem::take(&mut self.output);
+        if !self.generic_variadic_prototypes.is_empty() {
+            let prototypes = format!("{}\n", self.generic_variadic_prototypes.join("\n"));
+            main_c.insert_str(main_definitions_start, &prototypes);
+        }
         let runtime_header = crate::backend::c::runtime::emit_runtime_header(&self.runtime_helpers);
         if !runtime_header.is_empty() {
             for (_, source) in lib_files
@@ -570,40 +676,243 @@ impl C99Generator {
         Ok(C99Output { main_c, lib_files })
     }
 
-    fn emit_enums_for(&mut self, module: &str) -> Result<(), String> {
-        let enums = self.enums.clone();
-        for def in enums.iter().filter(|def| def.module == module) {
-            self.emit_line(&format!("typedef struct {} {{", def.name));
-            self.indent_level_inc();
-            self.emit_line("int32_t tag;");
-            for variant in &def.variants {
-                match &variant.payload {
-                    EnumVariantPayload::None => {}
-                    EnumVariantPayload::Tuple(tuple_types) => {
-                        for (index, ty) in tuple_types.iter().enumerate() {
-                            let c_ty = types::c_type(ty)?;
-                            self.emit_line(&format!("{} {}_{};", c_ty, variant.name, index));
+    fn emit_generic_variadic_instances(&mut self) -> Result<(), String> {
+        let mut next = 0;
+        let mut emitted = std::collections::HashSet::new();
+        while next < self.generic_variadic_instances.len() {
+            let instance = self.generic_variadic_instances[next].clone();
+            next += 1;
+            if !emitted.insert(instance.c_name.clone()) {
+                continue;
+            }
+            let saved_ns = self.ns_prefix.clone();
+            let saved_module = self.current_module.clone();
+            self.ns_prefix = instance.template_ns.clone();
+            self.current_module.clear();
+            let previous_pack = self.generic_variadic_packs.insert(
+                instance.pack_param_name.clone(),
+                instance.pack_values.clone(),
+            );
+            let result = self.emit_fn_definition(
+                &instance.c_name,
+                &instance.return_type,
+                &instance.params,
+                &instance.body,
+                &instance.labels,
+                &instance.handle_block,
+                None,
+                false,
+                false,
+                true,
+            );
+            if let Some(previous_pack) = previous_pack {
+                self.generic_variadic_packs
+                    .insert(instance.pack_param_name.clone(), previous_pack);
+            } else {
+                self.generic_variadic_packs
+                    .remove(&instance.pack_param_name);
+            }
+            self.ns_prefix = saved_ns;
+            self.current_module = saved_module;
+            result?;
+        }
+        Ok(())
+    }
+
+    fn emit_late_generic_method_definitions(
+        &mut self,
+        modules: &[&crate::loader::LoadedModule],
+        main_ast: &[Stmt],
+    ) -> Result<(), String> {
+        if self.late_generic_methods.is_empty() {
+            return Ok(());
+        }
+        let mut definitions = Vec::new();
+        for module in modules {
+            let namespace = format!("{}__", safe_module_name(&module.name));
+            self.collect_method_definitions(&module.ast, &namespace, &mut definitions);
+        }
+        self.collect_method_definitions(main_ast, "", &mut definitions);
+
+        for definition in &definitions {
+            let signature = &definition.signature;
+            if !self.late_generic_methods.contains(&signature.c_name) {
+                continue;
+            }
+            let prototype = format!(
+                "{} {}({});",
+                types::c_type(&signature.ret)?,
+                signature.c_name,
+                Self::sig_param_str(signature)
+            );
+            if !self.generic_variadic_prototypes.contains(&prototype) {
+                self.generic_variadic_prototypes.push(prototype);
+            }
+
+            let saved_namespace = self.ns_prefix.clone();
+            let saved_module = self.current_module.clone();
+            self.ns_prefix = signature.ns.clone();
+            self.current_module.clear();
+            let result = self.emit_fn_definition(
+                &signature.c_name,
+                &signature.ret,
+                &definition.params,
+                &definition.body,
+                &[],
+                &[],
+                Some(&definition.target),
+                definition.is_inline,
+                definition.is_instance,
+                false,
+            );
+            self.ns_prefix = saved_namespace;
+            self.current_module = saved_module;
+            result?;
+        }
+
+        if let Some(missing) = self.late_generic_methods.iter().find(|name| {
+            !definitions
+                .iter()
+                .any(|definition| &definition.signature.c_name == *name)
+        }) {
+            return Err(format!(
+                "C99 could not find a body for variadic method `{}`",
+                missing
+            ));
+        }
+        Ok(())
+    }
+
+    fn collect_method_definitions(
+        &self,
+        stmts: &[Stmt],
+        namespace: &str,
+        out: &mut Vec<LateGenericMethodDefinition>,
+    ) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Declaration(decl) => {
+                    self.collect_method_declaration(decl, namespace, out);
+                }
+                Stmt::Splice(stmts) => self.collect_method_definitions(stmts, namespace, out),
+                _ => {}
+            }
+        }
+    }
+
+    fn collect_method_declaration(
+        &self,
+        decl: &Decl,
+        namespace: &str,
+        out: &mut Vec<LateGenericMethodDefinition>,
+    ) {
+        match decl {
+            Decl::NamespaceDecl { name, decls, .. } => {
+                let nested_namespace = format!("{}{}__", namespace, name);
+                for decl in decls {
+                    self.collect_method_declaration(decl, &nested_namespace, out);
+                }
+            }
+            Decl::ImplDecl {
+                target, methods, ..
+            } => {
+                for method in methods {
+                    if let Decl::FnDecl {
+                        name,
+                        params,
+                        body,
+                        is_prototype,
+                        is_inline,
+                        ..
+                    } = method
+                    {
+                        let is_instance = method.is_instance_method();
+                        if *is_prototype {
+                            continue;
                         }
-                    }
-                    EnumVariantPayload::Struct(fields) => {
-                        for field in fields {
-                            let c_ty = types::c_type(&field.type_node)?;
-                            self.emit_line(&format!("{} {}_{};", c_ty, variant.name, field.name));
+                        if let Some(signature) = self.fns.iter().find(|signature| {
+                            signature.is_method
+                                && signature.base_name == *name
+                                && signature.ns == namespace
+                                && signature.impl_target.as_deref() == Some(target.as_str())
+                                && signature.params.len() == params.len() + usize::from(is_instance)
+                        }) {
+                            out.push(LateGenericMethodDefinition {
+                                signature: signature.clone(),
+                                target: target.clone(),
+                                params: params.clone(),
+                                body: body.clone(),
+                                is_inline: *is_inline,
+                                is_instance,
+                            });
                         }
                     }
                 }
             }
-            self.indent_level_dec();
-            self.emit_line(&format!("}} {};", def.name));
-            for variant in &def.variants {
-                self.emit_line(&format!(
-                    "#define {}_{} {}",
-                    def.name, variant.name, variant.tag
-                ));
-            }
-            self.emit_line("");
+            _ => {}
+        }
+    }
+
+    fn emit_enums_for(&mut self, module: &str) -> Result<(), String> {
+        let enums = self.enums.clone();
+        for def in enums
+            .iter()
+            .filter(|def| def.module == module && def.generic_args.is_empty())
+        {
+            self.emit_enum_def(def)?;
         }
         Ok(())
+    }
+
+    fn emit_generic_enums_for(&mut self, module: &str) -> Result<(), String> {
+        let enums = self.enums.clone();
+        for def in enums
+            .iter()
+            .filter(|def| def.module == module && !def.generic_args.is_empty())
+        {
+            self.emit_enum_def(def)?;
+        }
+        Ok(())
+    }
+
+    fn emit_enum_def(&mut self, def: &EnumDef) -> Result<(), String> {
+        self.emit_line(&format!("typedef struct {} {{", def.name));
+        self.indent_level_inc();
+        self.emit_line("int32_t tag;");
+        for variant in &def.variants {
+            match &variant.payload {
+                EnumVariantPayload::None => {}
+                EnumVariantPayload::Tuple(tuple_types) => {
+                    for (index, ty) in tuple_types.iter().enumerate() {
+                        let c_ty = types::c_type(ty)?;
+                        self.emit_line(&format!("{} {}_{};", c_ty, variant.name, index));
+                    }
+                }
+                EnumVariantPayload::Struct(fields) => {
+                    for field in fields {
+                        let c_ty = types::c_type(&field.type_node)?;
+                        self.emit_line(&format!("{} {}_{};", c_ty, variant.name, field.name));
+                    }
+                }
+            }
+        }
+        self.indent_level_dec();
+        self.emit_line(&format!("}} {};", def.name));
+        for variant in &def.variants {
+            self.emit_line(&format!(
+                "#define {}_{} {}",
+                def.name, variant.name, variant.tag
+            ));
+        }
+        self.emit_line("");
+        Ok(())
+    }
+
+    fn emit_generic_enum_functions(&mut self) {
+        for function in self.generic_enum_functions.clone() {
+            self.output.push_str(&function);
+            self.output.push('\n');
+        }
     }
 
     fn emit_structs_for(
@@ -678,16 +987,22 @@ impl C99Generator {
         }
     }
 
-    fn sig_param_str(f: &FnSig) -> String {
+    pub(crate) fn sig_param_str(f: &FnSig) -> String {
         let params: Vec<String> = f
             .params
             .iter()
-            .map(|(n, t)| {
+            .enumerate()
+            .flat_map(|(index, (n, t))| {
                 let ct = types::c_type(t).unwrap_or_else(|_| "int".to_string());
-                if n.is_empty() {
+                let parameter = if n.is_empty() {
                     ct
                 } else {
                     format!("{} {}", ct, n)
+                };
+                if f.variadic_index == Some(index) {
+                    vec![parameter, format!("size_t __fl_len_{}", n)]
+                } else {
+                    vec![parameter]
                 }
             })
             .collect();
@@ -865,8 +1180,18 @@ impl C99Generator {
     ) -> std::collections::HashSet<String> {
         fn collect_type_names(ty: &BaseType, out: &mut std::collections::HashSet<String>) {
             match ty {
-                BaseType::Struct { name, .. } | BaseType::Blueprint { name, .. } => {
+                BaseType::Struct { name, .. } => {
                     out.insert(name.clone());
+                }
+                BaseType::Blueprint { name, generics, .. }
+                | BaseType::Enum { name, generics, .. } => {
+                    out.insert(name.clone());
+                    if !generics.is_empty() {
+                        out.insert(format!("__fl_enum_inst:{}", ty.as_str()));
+                        for generic in generics {
+                            collect_type_names(generic, out);
+                        }
+                    }
                 }
                 BaseType::Tuple(fields) => {
                     if let Some(tuple_name) = ty.tuple_struct_name() {
@@ -949,6 +1274,211 @@ impl C99Generator {
             }
         }
         needed
+    }
+
+    fn instantiate_generic_enums(
+        &mut self,
+        needed_types: &mut std::collections::HashSet<String>,
+    ) -> Result<(), String> {
+        let instantiations: Vec<BaseType> = needed_types
+            .iter()
+            .filter_map(|name| name.strip_prefix("__fl_enum_inst:"))
+            .map(BaseType::from_str)
+            .collect();
+
+        for instantiation in instantiations {
+            let (source_name, provided_args) = match &instantiation {
+                BaseType::Blueprint { name, generics, .. }
+                | BaseType::Enum { name, generics, .. } => {
+                    (name.rsplit("::").next().unwrap_or(name), generics)
+                }
+                _ => continue,
+            };
+            let Some(template) = self.generic_enums.get(source_name).cloned() else {
+                continue;
+            };
+
+            let mut concrete_args = provided_args.clone();
+            let mut substitutions = HashMap::new();
+            for (index, param) in template.generic_params.iter().enumerate() {
+                if index >= concrete_args.len() {
+                    let Some(default) = template.generic_defaults.get(param) else {
+                        return Err(format!(
+                            "generic enum `{}` requires a type argument for `{}`",
+                            template.name, param
+                        ));
+                    };
+                    concrete_args.push(default.substitute_generics(&substitutions));
+                }
+                substitutions.insert(param.clone(), concrete_args[index].clone());
+            }
+            if concrete_args.len() != template.generic_params.len() {
+                return Err(format!(
+                    "generic enum `{}` expects {} type arguments, got {}",
+                    template.name,
+                    template.generic_params.len(),
+                    concrete_args.len()
+                ));
+            }
+
+            let c_name = types::generic_enum_c_name(&template.name, &concrete_args);
+            if self.enums.iter().any(|enum_def| enum_def.name == c_name) {
+                continue;
+            }
+            let variants = template
+                .variants
+                .iter()
+                .map(|variant| {
+                    let payload = match &variant.payload {
+                        EnumVariantPayload::None => EnumVariantPayload::None,
+                        EnumVariantPayload::Tuple(fields) => EnumVariantPayload::Tuple(
+                            fields
+                                .iter()
+                                .map(|field| field.substitute_generics(&substitutions))
+                                .collect(),
+                        ),
+                        EnumVariantPayload::Struct(fields) => {
+                            let mut fields = fields.clone();
+                            for field in &mut fields {
+                                field.type_node =
+                                    field.type_node.substitute_generics(&substitutions);
+                            }
+                            EnumVariantPayload::Struct(fields)
+                        }
+                    };
+                    EnumVariantDef {
+                        name: variant.name.clone(),
+                        tag: variant.tag,
+                        payload,
+                    }
+                })
+                .collect();
+            self.enums.push(EnumDef {
+                name: c_name.clone(),
+                source_name: template.name.clone(),
+                generic_args: concrete_args.clone(),
+                variants,
+                module: String::new(),
+            });
+            needed_types.insert(c_name.clone());
+            self.register_generic_enum_helpers(
+                &template.name,
+                &c_name,
+                &concrete_args,
+                needed_types,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn register_generic_enum_helpers(
+        &mut self,
+        source_name: &str,
+        enum_c_name: &str,
+        generic_args: &[BaseType],
+        needed_types: &mut std::collections::HashSet<String>,
+    ) -> Result<(), String> {
+        if !matches!(source_name, "Option" | "Result") {
+            return Ok(());
+        }
+        let value_type = generic_args
+            .first()
+            .ok_or_else(|| format!("generic enum `{}` requires a value type", source_name))?;
+        let value_c_type = types::c_type(value_type)?;
+        let (success_variant, failure_variant, error_type) = if source_name == "Option" {
+            ("Some", "None", None)
+        } else {
+            ("Ok", "Err", generic_args.get(1))
+        };
+        self.enum_variant_tag(enum_c_name, success_variant)?;
+        self.enum_variant_tag(enum_c_name, failure_variant)?;
+        let tuple_type = BaseType::Tuple(vec![
+            (Some("val".to_string()), value_type.clone()),
+            (Some("ok".to_string()), BaseType::Bool),
+        ]);
+        let tuple_name = tuple_type
+            .tuple_struct_name()
+            .ok_or_else(|| "could not name generic enum result tuple".to_string())?;
+        self.register_tuple_structs(&tuple_type);
+        needed_types.insert(tuple_name);
+        let tuple_c_type = types::c_type(&tuple_type)?;
+        let zero_value = format!("(({}){{0}})", value_c_type);
+
+        let success_field = format!("{}_0", success_variant);
+        self.generic_enum_functions.push(format!(
+            "{} {}__get(const {}* self) {{\n    if (self->tag == {}_{}) return ({}){{.val = self->{}, .ok = true}};\n    return ({}){{.val = {}, .ok = false}};\n}}",
+            tuple_c_type,
+            enum_c_name,
+            enum_c_name,
+            enum_c_name,
+            success_variant,
+            tuple_c_type,
+            success_field,
+            tuple_c_type,
+            zero_value
+        ));
+        let helper_args = format!("const {}* self, {} fallback", enum_c_name, value_c_type);
+        for method in ["get_or", "unwrap_or"] {
+            self.generic_enum_functions.push(format!(
+                "{} {}__{}({}) {{\n    if (self->tag == {}_{}) return self->{};\n    return fallback;\n}}",
+                value_c_type,
+                enum_c_name,
+                method,
+                helper_args,
+                enum_c_name,
+                success_variant,
+                success_field
+            ));
+        }
+
+        if let Some(error_type) = error_type {
+            let error_c_type = types::c_type(error_type)?;
+            let error_tuple_type = BaseType::Tuple(vec![
+                (Some("err".to_string()), error_type.clone()),
+                (Some("ok".to_string()), BaseType::Bool),
+            ]);
+            let error_tuple_name = error_tuple_type
+                .tuple_struct_name()
+                .ok_or_else(|| "could not name generic enum error tuple".to_string())?;
+            self.register_tuple_structs(&error_tuple_type);
+            needed_types.insert(error_tuple_name);
+            let error_tuple_c_type = types::c_type(&error_tuple_type)?;
+            self.generic_enum_functions.push(format!(
+                "{} {}__get_err(const {}* self) {{\n    if (self->tag == {}_{}) return ({}){{.err = self->{}_0, .ok = true}};\n    return ({}){{.err = (({}){{0}}), .ok = false}};\n}}",
+                error_tuple_c_type,
+                enum_c_name,
+                enum_c_name,
+                enum_c_name,
+                failure_variant,
+                error_tuple_c_type,
+                failure_variant,
+                error_tuple_c_type,
+                error_c_type
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn enum_variant_tag(
+        &self,
+        enum_name: &str,
+        variant_name: &str,
+    ) -> Result<i128, String> {
+        self.enums
+            .iter()
+            .find(|def| def.name == enum_name)
+            .and_then(|def| {
+                def.variants
+                    .iter()
+                    .find(|variant| variant.name == variant_name)
+            })
+            .map(|variant| variant.tag)
+            .ok_or_else(|| {
+                format!(
+                    "generic enum `{}` is missing variant `{}`",
+                    enum_name, variant_name
+                )
+            })
     }
 
     /// Emits function bodies and global initializers for one AST.
@@ -1688,7 +2218,15 @@ impl C99Generator {
         }
         for p in params {
             let param_type = self.inferred_parameter_type(p);
-            let ct = types::c_type(&param_type)
+            let registered_type = if p.is_variadic {
+                BaseType::Array {
+                    base_type: Box::new(param_type.clone()),
+                    size: Box::new(None),
+                }
+            } else {
+                param_type.clone()
+            };
+            let ct = types::c_type(&registered_type)
                 .map_err(|e| format!("{} (in function `{}`, param `{}`)", e, c_name, p.name))?;
             let pname = if p.name.is_empty() {
                 format!("arg{}", param_strs.len())
@@ -1697,7 +2235,13 @@ impl C99Generator {
             };
             param_strs.push(format!("{} {}", ct, pname));
             param_names.push(pname.clone());
-            self.var_types.insert(pname, param_type);
+            self.var_types.insert(pname.clone(), registered_type);
+            if p.is_variadic {
+                let length_name = format!("__fl_len_{}", pname);
+                param_strs.push(format!("size_t {}", length_name));
+                param_names.push(length_name.clone());
+                self.variadic_lengths.insert(pname, length_name);
+            }
         }
         let param_str = if param_strs.is_empty() {
             "void".to_string()
@@ -1716,10 +2260,22 @@ impl C99Generator {
         if impl_target.is_some() && is_instance && !self.method_uses_this(body) {
             self.emit_line("(void)this;");
         }
+        for param in params.iter().filter(|param| param.is_variadic) {
+            self.emit_line(&format!("(void){};", param.name));
+            self.emit_line(&format!("(void)__fl_len_{};", param.name));
+        }
         // Register param types for println inference.
         for p in params {
             let param_type = self.inferred_parameter_type(p);
-            self.var_types.insert(p.name.clone(), param_type);
+            let registered_type = if p.is_variadic {
+                BaseType::Array {
+                    base_type: Box::new(param_type),
+                    size: Box::new(None),
+                }
+            } else {
+                param_type
+            };
+            self.var_types.insert(p.name.clone(), registered_type);
         }
         let saved_ret = self.current_return_type.replace(return_type.clone());
         let saved_fn = std::mem::replace(&mut self.current_fn_name, c_name.to_string());
@@ -1885,7 +2441,7 @@ fn expr_uses_this(expr: &Expr) -> bool {
             expr_uses_this(target) || args.iter().any(expr_uses_this)
         }
         Expr::ObjectLiteral(stmts) => stmts.iter().any(stmt_uses_this),
-        Expr::Spread(inner) => expr_uses_this(inner),
+        Expr::Spread { operand, .. } => expr_uses_this(operand),
         Expr::BinaryOp { left, right, .. } => expr_uses_this(left) || expr_uses_this(right),
         Expr::UnaryOp { operand, .. } => expr_uses_this(operand),
         Expr::Cast { expr, .. } => expr_uses_this(expr),

@@ -1,0 +1,31 @@
+import std::fmt::*;
+
+fn sum(...nums: int32) -> int32 {
+    int32 total = 0;
+    for (n in nums) {
+        total += n;
+    }
+    return total;
+}
+
+fn inspect(...nums: int32) -> int32 {
+    if (nums.len == 0) {
+        return 0;
+    }
+    return nums[0];
+}
+
+fn count_chars(...chars: char) -> int32 {
+    return chars.len;
+}
+
+fn main() -> int32 {
+    int32 values[] = [5, 6];
+    println("empty: ", sum()); // EXPECT: empty: 0
+    println("values: ", sum(1, 2, 3)); // EXPECT: values: 6
+    println("array spread: ", sum(...values)); // EXPECT: array spread: 11
+    println("array literal spread: ", sum(...[2, 3, 4])); // EXPECT: array literal spread: 9
+    println("index: ", inspect(7, 8)); // EXPECT: index: 7
+    println("string spread: ", count_chars(..."hey")); // EXPECT: string spread: 3
+    return 0;
+}

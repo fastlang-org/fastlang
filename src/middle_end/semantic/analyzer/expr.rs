@@ -252,7 +252,7 @@ impl SemanticAnalyzer {
                 }
                 let mut element_type: Option<String> = None;
                 for el in elements {
-                    let inferred = if let Expr::Spread(inner) = el {
+                    let inferred = if let Expr::Spread { operand: inner, .. } = el {
                         let inner_t = self.visit_expression(inner)?;
                         if inner_t.starts_with("array<") {
                             inner_t
@@ -282,7 +282,7 @@ impl SemanticAnalyzer {
                 ))
             }
 
-            Expr::Spread(inner) => {
+            Expr::Spread { operand: inner, .. } => {
                 let inner_t = self.visit_expression(inner)?;
                 if inner_t.starts_with("array<") {
                     Ok(inner_t
@@ -528,6 +528,27 @@ impl SemanticAnalyzer {
             }
 
             Expr::Call { callee, args, .. } | Expr::MacroCall { callee, args } => {
+                if matches!(expr, Expr::Call { .. }) {
+                    for arg in args {
+                        if let Expr::Spread {
+                            operand: inner,
+                            line,
+                            column,
+                        } = arg
+                        {
+                            let spread_type = self.visit_expression(inner)?;
+                            if !matches!(
+                                BaseType::from_str(&spread_type),
+                                BaseType::Array { .. } | BaseType::Str | BaseType::UStr
+                            ) {
+                                return Err(format!(
+                                    "Semantic Error: cannot spread non-iterable value of type '{}' at line {}, column {}",
+                                    spread_type, line, column
+                                ));
+                            }
+                        }
+                    }
+                }
                 let call_generics = if let Expr::Call { generics, .. } = expr {
                     generics.clone()
                 } else {
@@ -1936,6 +1957,13 @@ impl SemanticAnalyzer {
                 }
 
                 let obj_type = self.visit_expression(object)?;
+                if let Expr::Identifier(name) = &**object
+                    && let Some(info) = self.current_env.borrow().lookup(name)
+                    && let SymbolKind::Variable { type_node, .. } = info.kind
+                    && let BaseType::Array { base_type, .. } = type_node
+                {
+                    return Ok(base_type.as_str());
+                }
 
                 if let Expr::Identifier(name) = &**object {
                     if let Some(meta) = self.global_metadata.get(name) {
@@ -2063,7 +2091,10 @@ impl SemanticAnalyzer {
                     }
                     return Ok("uchar".to_string());
                 }
-                if current_type.starts_with("array<") || current_type == "array" {
+                if current_type.starts_with("array<")
+                    || current_type == "array"
+                    || obj_type.starts_with("array<")
+                {
                     if indices.len() > 1 {
                         return Err(
                             "Semantic Error: Multi-index access [a, b] is only supported for custom types with an 'index_access' handle. Built-in arrays must use [a][b].".to_string()
@@ -2072,7 +2103,12 @@ impl SemanticAnalyzer {
                     if current_type == "array" {
                         return Ok("unknown".to_string());
                     }
-                    return Ok(strip_wrapper(&current_type, "array<").to_string());
+                    let array_type = if current_type.starts_with("array<") {
+                        &current_type
+                    } else {
+                        &obj_type
+                    };
+                    return Ok(strip_wrapper(array_type, "array<").to_string());
                 }
                 if obj_type.ends_with('*') {
                     return Ok(obj_type[..obj_type.len() - 1].trim().to_string());
@@ -2287,8 +2323,10 @@ impl SemanticAnalyzer {
                 if let Some(Expr::ObjectLiteral(stmts)) = args.first() {
                     for stmt in stmts {
                         let spread_src = match stmt {
-                            Stmt::ExpressionStmt(Expr::Spread(src))
-                            | Stmt::CallStmt(Expr::Spread(src)) => Some(src.as_ref()),
+                            Stmt::ExpressionStmt(Expr::Spread { operand: src, .. })
+                            | Stmt::CallStmt(Expr::Spread { operand: src, .. }) => {
+                                Some(src.as_ref())
+                            }
                             _ => None,
                         };
                         if let Some(src) = spread_src {

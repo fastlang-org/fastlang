@@ -486,11 +486,12 @@ fn run_directory_tests_with_options(
                     || filename.contains("fail");
 
                 let parent = path.parent().unwrap_or(Path::new(""));
-                let build_dir = parent.join("build");
                 let base_name = filename
                     .strip_suffix(".fast")
                     .or_else(|| filename.strip_suffix(".fs"))
                     .unwrap_or(&filename);
+                let build_dir = parent.join("build").join(format!("test_{}", base_name));
+                fs::create_dir_all(&build_dir).expect("failed to create fixture build directory");
                 let build_exe = build_dir.join(if cfg!(windows) {
                     format!("{}.exe", base_name)
                 } else {

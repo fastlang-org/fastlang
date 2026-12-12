@@ -99,7 +99,15 @@ pub fn substitute_expr(expr: &Expr, param_map: &HashMap<String, Expr>) -> Expr {
                 .map(|e| substitute_expr(e, param_map))
                 .collect(),
         ),
-        Expr::Spread(e) => Expr::Spread(Box::new(substitute_expr(e, param_map))),
+        Expr::Spread {
+            operand,
+            line,
+            column,
+        } => Expr::Spread {
+            operand: Box::new(substitute_expr(operand, param_map)),
+            line: *line,
+            column: *column,
+        },
         Expr::ObjectLiteral(stmts) => Expr::ObjectLiteral(
             stmts
                 .iter()

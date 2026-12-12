@@ -3,6 +3,43 @@ use crate::backend::cpp::stmt::{cpp_safe_name, type_to_cpp};
 use crate::frontend::parser::ast::*;
 use std::mem::take;
 impl CodeGenerator {
+    fn visit_call_arguments(&mut self, args: &[Expr]) -> Vec<String> {
+        let mut args_code = Vec::new();
+        for arg in args {
+            if let Expr::Spread { operand, .. } = arg {
+                if let Expr::Identifier(name) = &**operand
+                    && self.variadic_packs.contains(name)
+                {
+                    args_code.push(format!("{}...", name));
+                    continue;
+                }
+                if let Expr::ArrayLiteral(elements) = &**operand {
+                    args_code.extend(
+                        elements
+                            .iter()
+                            .map(|element| self.visit_expression(element)),
+                    );
+                    continue;
+                }
+                if let Expr::LiteralString(value) | Expr::LiteralUString(value) = &**operand {
+                    let source = self.visit_expression(operand);
+                    args_code
+                        .extend((0..value.len()).map(|index| format!("({})[{}]", source, index)));
+                    continue;
+                }
+                if let Expr::Identifier(name) = &**operand
+                    && let Some(length) = self.array_lengths.get(name).copied()
+                {
+                    let source = self.visit_expression(operand);
+                    args_code.extend((0..length).map(|index| format!("({})[{}]", source, index)));
+                    continue;
+                }
+            }
+            args_code.push(self.visit_expression(arg));
+        }
+        args_code
+    }
+
     pub(crate) fn visit_expression(&mut self, expr: &Expr) -> String {
         match expr {
             Expr::LiteralInt(val) => val.to_string(),
@@ -60,18 +97,18 @@ impl CodeGenerator {
                         elements.iter().map(|e| self.visit_expression(e)).collect();
                     return format!("{}({{{}}})", tuple_name, elems_code.join(", "));
                 }
-                let has_spread = elements.iter().any(|e| matches!(e, Expr::Spread(_)));
+                let has_spread = elements.iter().any(|e| matches!(e, Expr::Spread { .. }));
                 if has_spread {
                     self.runtime_helpers
                         .insert(crate::backend::cpp::runtime::CppRuntimeHelper::Spread);
                     let first = elements
                         .iter()
-                        .find(|e| !matches!(e, Expr::Spread(_)))
+                        .find(|e| !matches!(e, Expr::Spread { .. }))
                         .or_else(|| elements.first());
                     let mut stmts = Vec::new();
                     let first_type_decl = if let Some(f) = first {
                         match f {
-                            Expr::Spread(inner) => {
+                            Expr::Spread { operand: inner, .. } => {
                                 let c = self.visit_expression(inner);
                                 format!("using __elem_t = std::decay_t<decltype(*({}))>;", c)
                             }
@@ -87,7 +124,7 @@ impl CodeGenerator {
                     stmts.push("fastlang_spread_acc<__elem_t> __acc;".to_string());
                     for el in elements {
                         match el {
-                            Expr::Spread(inner) => {
+                            Expr::Spread { operand: inner, .. } => {
                                 let inner_code = self.visit_expression(inner);
                                 stmts.push(format!("__acc.push_spread({});", inner_code));
                             }
@@ -114,11 +151,13 @@ impl CodeGenerator {
                     )
                 }
             }
-            Expr::Spread(inner) => {
+            Expr::Spread { operand: inner, .. } => {
                 let inner_code = self.visit_expression(inner);
                 if self.variadic_packs.contains(&inner_code) {
                     format!("{}...", inner_code)
                 } else {
+                    self.runtime_helpers
+                        .insert(crate::backend::cpp::runtime::CppRuntimeHelper::Spread);
                     format!("fastlang_spread({})", inner_code)
                 }
             }
@@ -351,10 +390,7 @@ impl CodeGenerator {
             }
             Expr::MacroCall { callee, args } => {
                 let callee_code = self.visit_expression(callee);
-                let mut args_code = Vec::new();
-                for arg in args {
-                    args_code.push(self.visit_expression(arg));
-                }
+                let args_code = self.visit_call_arguments(args);
                 format!("{}({})", callee_code, args_code.join(", "))
             }
 
@@ -363,6 +399,20 @@ impl CodeGenerator {
                 generics,
                 args,
             } => {
+                if let Expr::PropertyAccess { object, property } = &**callee
+                    && property == "printable"
+                    && args.is_empty()
+                    && let Expr::Call {
+                        callee: type_callee,
+                        args: type_args,
+                        ..
+                    } = &**object
+                    && matches!(&**type_callee, Expr::Identifier(name) if name == "typeof")
+                    && let Some(Expr::Identifier(name)) = type_args.first()
+                    && self.variadic_item_vars.contains(name)
+                {
+                    return format!("fastlang_type_printable<decltype({})>()", name);
+                }
                 if let Expr::IndexAccess { object, indices } = &**callee {
                     let obj_code = self.visit_expression(object);
                     if (self.enum_types.contains(&obj_code)
@@ -504,10 +554,7 @@ impl CodeGenerator {
                         };
 
                         if let Some(target) = matched_target {
-                            let mut args_code = Vec::new();
-                            for arg in args {
-                                args_code.push(self.visit_expression(arg));
-                            }
+                            let args_code = self.visit_call_arguments(args);
                             let mut all_args = vec![obj_code];
                             all_args.extend(args_code);
                             return format!(
@@ -685,10 +732,7 @@ impl CodeGenerator {
                     _ => self.visit_expression(callee),
                 };
 
-                let mut args_code = Vec::new();
-                for arg in args {
-                    args_code.push(self.visit_expression(arg));
-                }
+                let args_code = self.visit_call_arguments(args);
 
                 let gen_code = if !generics.is_empty() {
                     let gen_strs: Vec<String> = generics.iter().map(type_to_cpp).collect();
@@ -808,8 +852,8 @@ impl CodeGenerator {
                                         let v = r#gen.visit_expression(value);
                                         r#gen.emit(&format!("__obj.{} {} {};", t, op, v));
                                     }
-                                    Stmt::ExpressionStmt(Expr::Spread(src))
-                                    | Stmt::CallStmt(Expr::Spread(src)) => {
+                                    Stmt::ExpressionStmt(Expr::Spread { operand: src, .. })
+                                    | Stmt::CallStmt(Expr::Spread { operand: src, .. }) => {
                                         // Positional struct spread: copy fields
                                         // whose name and type match the target.
                                         let src_code = r#gen.visit_expression(src);

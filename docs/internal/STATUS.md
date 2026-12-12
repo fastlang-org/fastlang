@@ -2,7 +2,7 @@
 
 ## Last Verified
 
-- Unit R1: FS `114 passed / 0 failed` (web fixture skipped by default), C99 `28/28`, Examples `7/7` (`36.91s`), Clippy `289`.
+- Unit B2: FS `118 passed / 1 failed` (`31_sqlite_database.fast`: local SQLite link library unavailable; web fixture skipped), C99 `32/32`, Examples `7/7`, Clippy `289`.
 
 ## Done
 
@@ -24,6 +24,7 @@
 - `Unit A1`: unified built-in attribute validation/lowering before semantic analysis and codegen; normalized inline/instance/deprecated/must-use/extend/override/sealed/abstract metadata; flattened `#[extend(Base)]` fields base-first and inherited impl methods; rejected cycles, non-struct bases, field collisions, missing overrides, sealed overrides, and unimplemented inherited abstract methods; rewrote `Base::method(this)` super calls to flattened base helpers.
 - `Unit A2`: completed `init`-by-convention construction (`Type(...)` and `new Type(...)`, including overloads) across interpreter, C++, and C99; kept free `init` ordinary; migrated standard-library errors and examples to `struct`/`#[extend]`; added 20-second compiler and 30-second executable fixture guards with Windows process-tree termination. Serialized examples-only test compilation to avoid parallel C++ compiler resource contention.
 - `Unit R1`: added dependency-aware C99 and C++ runtime helper registries; emit `build/lib/runtime.h` / `runtime.hpp` only when required and include them from generated translation units; registered C++ interpolation/spread and `fmt.h` runtime needs; verified C99 `std::fmt` + `std::error` multi-TU linking; bounded test-output reader waits, terminated Windows compiler process trees, and made the web fixture opt-in via `FASTLANG_RUN_WEB_TESTS`.
+- `Unit B2`: monomorphized C99 `Option<T>` / `Result<T, E>` tagged unions and methods across concrete types; added homogeneous and heterogeneous variadics, array/string spread, and per-element generic reflection to C++ and C99. Current verification: C99 `32/32`, examples `7/7`, FS `118 passed / 1 failed` (local SQLite linker dependency unavailable; web fixture skipped), Clippy `289`.
 
 ## Decided, Not Started
 
@@ -36,8 +37,9 @@
 ## Known Bugs / Gaps
 
 - `evaluate_decl` does not recurse into `Blueprint`/`Label` decls; `evaluate_ast` lacks `Splice` arm.
-- C99: `Option`/`Result` generic monomorphization and std-module linking remain incomplete; default generic type arguments need broader backend validation.
+- C99: std-module linking remains incomplete; default generic type arguments need broader backend validation.
 - Cranelift suite failures (`io.rs:42`); flaky `test_project_system_cli`; macro scoping across imports untested.
+- `tests/31_sqlite_database.fast`: fails linking on Windows/MinGW when only `sqlite3.dll` (without `libsqlite3.a`) is present; C++ linker needs direct `.dll` linking or import-lib fallback.
 
 ## Parked Ideas
 

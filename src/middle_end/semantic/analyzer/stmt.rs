@@ -667,8 +667,8 @@ impl SemanticAnalyzer {
                         || type_str.ends_with("[]")
                         || *is_array;
 
-                    let is_on_heap = self.memory.heap_allocated_vars.contains(name)
-                        || is_pointer_or_ref;
+                    let is_on_heap =
+                        self.memory.heap_allocated_vars.contains(name) || is_pointer_or_ref;
 
                     // Stage 2: Non-heap primitive check
                     if self.is_primitive_stack_type(&type_str) && !is_pointer_or_ref && !is_on_heap

@@ -221,13 +221,13 @@ pub enum TokenKind {
     Fn,       // fn
     Del,      // del
 
-    Super,       // super
+    Super, // super
 
-    Import,   // import
-    Extern,   // extern
-    As,       // as
-    Define,   // define
-    New, // new
+    Import, // import
+    Extern, // extern
+    As,     // as
+    Define, // define
+    New,    // new
 
     This,   // this
     Global, // global

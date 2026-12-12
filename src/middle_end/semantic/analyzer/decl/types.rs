@@ -1,7 +1,6 @@
 use super::super::*;
 
 impl SemanticAnalyzer {
-
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn visit_struct_decl(
         &mut self,
@@ -364,7 +363,6 @@ impl SemanticAnalyzer {
         {
             self.visit_declaration(d)?;
         }
-
 
         self.leave_scope();
         self.scope.in_struct = prev_in_struct;

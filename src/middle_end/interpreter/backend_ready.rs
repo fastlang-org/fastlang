@@ -244,7 +244,8 @@ fn sweep_expr(expr: &mut Expr) {
                 sweep_expr(elem);
             }
         }
-        Expr::Spread(inner) | Expr::QuestionMark(inner) => sweep_expr(inner),
+        Expr::Spread { operand, .. } => sweep_expr(operand),
+        Expr::QuestionMark(inner) => sweep_expr(inner),
         Expr::ObjectLiteral(stmts) => sweep_compile_time_nodes(stmts),
         Expr::Instantiate { target, args } => {
             sweep_expr(target);
@@ -693,7 +694,8 @@ fn check_expr(expr: &Expr, generic: bool) -> Result<(), String> {
             }
             Ok(())
         }
-        Expr::Spread(inner) | Expr::QuestionMark(inner) => check_expr(inner, generic),
+        Expr::Spread { operand, .. } => check_expr(operand, generic),
+        Expr::QuestionMark(inner) => check_expr(inner, generic),
         Expr::ObjectLiteral(stmts) => check_stmts(stmts, false, generic),
         Expr::Instantiate { target, args } => {
             check_expr(target, generic)?;

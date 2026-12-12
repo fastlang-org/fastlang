@@ -1194,8 +1194,10 @@ impl Interpreter {
                 let mut i = 0;
                 while i < stmts.len() {
                     let spread_src = match &stmts[i] {
-                        Stmt::ExpressionStmt(Expr::Spread(src))
-                        | Stmt::CallStmt(Expr::Spread(src)) => Some((**src).clone()),
+                        Stmt::ExpressionStmt(Expr::Spread { operand: src, .. })
+                        | Stmt::CallStmt(Expr::Spread { operand: src, .. }) => {
+                            Some((**src).clone())
+                        }
                         _ => None,
                     };
                     if let Some(mut src_expr) = spread_src {

@@ -481,6 +481,16 @@ impl CodeGenerator {
                 assign_op: _,
             } => {
                 let cpp_type = type_to_cpp(type_node);
+                let known_length = match length {
+                    Expr::LiteralInt(value) if *value > 0 => Some(*value as usize),
+                    _ => match value {
+                        Expr::ArrayLiteral(elements) => Some(elements.len()),
+                        _ => None,
+                    },
+                };
+                if let Some(known_length) = known_length {
+                    self.array_lengths.insert(name.clone(), known_length);
+                }
                 self.vars
                     .insert(name.clone(), format!("fast_std::array<{}>", cpp_type));
                 let is_const = editability == &Editability::NotEditable;
@@ -491,7 +501,7 @@ impl CodeGenerator {
                         format!("fastlang_array_alloc<{}>(0)", cpp_type)
                     }
                     Expr::ArrayLiteral(elems)
-                        if !elems.iter().any(|e| matches!(e, Expr::Spread(_))) =>
+                        if !elems.iter().any(|e| matches!(e, Expr::Spread { .. })) =>
                     {
                         let elems_code: Vec<String> =
                             elems.iter().map(|e| self.visit_expression(e)).collect();
@@ -557,6 +567,9 @@ impl CodeGenerator {
                 }
 
                 let has_variadic_param = params.iter().any(|p| p.is_variadic);
+                let has_variadic_generic = generics
+                    .iter()
+                    .any(|generic| generic.as_str().starts_with("..."));
                 let mut gen_names: Vec<String> = generics
                     .iter()
                     .map(|g| {
@@ -568,7 +581,7 @@ impl CodeGenerator {
                         }
                     })
                     .collect();
-                if gen_names.is_empty() && has_variadic_param {
+                if has_variadic_param && !has_variadic_generic {
                     gen_names.push("typename... __Args".to_string());
                 }
                 if !gen_names.is_empty() {
@@ -588,9 +601,10 @@ impl CodeGenerator {
 
                 let mut param_strs = Vec::new();
                 let mut added_variadics = Vec::new();
+                let mut homogeneous_variadics = Vec::new();
                 let is_already_fwd = self.forward_declared_fns.contains(name);
                 for param in params {
-                    if param.is_variadic {
+                    if param.is_variadic && has_variadic_generic {
                         self.variadic_packs.insert(param.name.clone());
                         added_variadics.push(param.name.clone());
                     }
@@ -603,28 +617,45 @@ impl CodeGenerator {
                     {
                         self.address_vars.insert(param.name.clone());
                     }
-                    self.vars.insert(param.name.clone(), cpp_pt);
+                    self.vars.insert(
+                        param.name.clone(),
+                        if param.is_variadic && !has_variadic_generic {
+                            format!("{}*", cpp_pt)
+                        } else {
+                            cpp_pt.clone()
+                        },
+                    );
                     if is_already_fwd {
                         let cpp_t = type_to_cpp(&param.type_node);
                         if param.is_variadic {
-                            let base_pack_type =
-                                if cpp_t.is_empty() || cpp_t == "any" || cpp_t == "auto" {
-                                    "__Args".to_string()
-                                } else {
-                                    cpp_t
-                                        .trim_start_matches('.')
-                                        .trim_end_matches('*')
-                                        .trim()
-                                        .to_string()
-                                };
-                            param_strs.push(format!(
-                                "{}... {}",
-                                base_pack_type,
-                                cpp_safe_name(&param.name)
-                            ));
+                            if has_variadic_generic {
+                                let base_pack_type =
+                                    if cpp_t.is_empty() || cpp_t == "any" || cpp_t == "auto" {
+                                        "__Args".to_string()
+                                    } else {
+                                        cpp_t.trim_start_matches('.').trim().to_string()
+                                    };
+                                param_strs.push(format!(
+                                    "{}... {}",
+                                    base_pack_type,
+                                    cpp_safe_name(&param.name)
+                                ));
+                            } else {
+                                let pack_name = format!("__fast_pack_{}", param.name);
+                                homogeneous_variadics.push((
+                                    param.name.clone(),
+                                    cpp_t,
+                                    pack_name.clone(),
+                                ));
+                                param_strs.push(format!("__Args... {}", pack_name));
+                            }
                         } else {
                             param_strs.push(format!("{} {}", cpp_t, cpp_safe_name(&param.name)));
                         }
+                    } else if param.is_variadic && !has_variadic_generic {
+                        let pack_name = format!("__fast_pack_{}", param.name);
+                        homogeneous_variadics.push((param.name.clone(), cpp_pt, pack_name.clone()));
+                        param_strs.push(format!("__Args... {}", pack_name));
                     } else {
                         param_strs.push(self.format_param(param));
                     }
@@ -676,6 +707,23 @@ impl CodeGenerator {
 
                 self.indent_level += 1;
                 let prev_return_type = self.current_return_type.replace(return_type.clone());
+                for (name, cpp_type, pack_name) in &homogeneous_variadics {
+                    self.runtime_helpers
+                        .insert(crate::backend::cpp::runtime::CppRuntimeHelper::Spread);
+                    let accumulator = format!("__fast_acc_{}", name);
+                    self.emit(&format!(
+                        "fastlang_spread_acc<{}> {};",
+                        cpp_type, accumulator
+                    ));
+                    self.emit(&format!(
+                        "(fastlang_push_variadic_arg<{}>({}, {}), ...);",
+                        cpp_type, accumulator, pack_name
+                    ));
+                    self.emit(&format!(
+                        "{}* {} = {}.to_array();",
+                        cpp_type, name, accumulator
+                    ));
+                }
                 if !self.in_type_scope {
                     if stmts_use_flag(body, &Flag::Broken) {
                         self.emit("bool broken = false;");

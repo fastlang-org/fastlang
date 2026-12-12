@@ -1,6 +1,8 @@
 //! Declaration collection and emission for the C99 backend.
 
-use crate::backend::c::generator::{C99Generator, EnumDef, EnumVariantDef, FnSig, StructDef};
+use crate::backend::c::generator::{
+    C99Generator, EnumDef, EnumVariantDef, FnSig, GenericEnumDef, StructDef,
+};
 use crate::backend::c::types;
 use crate::frontend::parser::ast::*;
 
@@ -73,7 +75,7 @@ impl C99Generator {
 
     /// Registers synthetic struct definitions for tuple types appearing in
     /// a signature/local type (deduped by synthetic name).
-    fn register_tuple_structs(&mut self, ty: &BaseType) {
+    pub(crate) fn register_tuple_structs(&mut self, ty: &BaseType) {
         match ty {
             BaseType::Tuple(fields) => {
                 let name = ty.tuple_struct_name().unwrap();
@@ -200,11 +202,35 @@ impl C99Generator {
                 extern_name,
                 is_inline,
                 visibility,
+                body,
+                labels,
+                handle_block,
                 ..
             } => {
-                // Skip generic functions; not implemented yet (needs
-                // monomorphization).
                 if !generics.is_empty() {
+                    if !*is_prototype
+                        && params.len() == 1
+                        && params[0].is_variadic
+                        && matches!(params[0].type_node, BaseType::GenericParam(_))
+                    {
+                        let key = format!("{}{}", self.ns_prefix, name);
+                        self.generic_variadic_templates.insert(
+                            key.clone(),
+                            crate::backend::c::generator::GenericVariadicTemplate {
+                                c_name: key,
+                                base_name: name.clone(),
+                                ns: self.ns_prefix.clone(),
+                                module: self.current_module.clone(),
+                                return_type: return_type.clone(),
+                                params: params.clone(),
+                                body: body.clone(),
+                                labels: labels.clone(),
+                                handle_block: handle_block.clone(),
+                                is_inline: *is_inline,
+                                is_public: *visibility == Visibility::Public,
+                            },
+                        );
+                    }
                     return Ok(());
                 }
                 if *is_prototype {
@@ -213,7 +239,18 @@ impl C99Generator {
                 }
                 let sig_params: Vec<(String, BaseType)> = params
                     .iter()
-                    .map(|p| (p.name.clone(), self.inferred_parameter_type(p)))
+                    .map(|p| {
+                        let param_type = self.inferred_parameter_type(p);
+                        let signature_type = if p.is_variadic {
+                            BaseType::Array {
+                                base_type: Box::new(param_type),
+                                size: Box::new(None),
+                            }
+                        } else {
+                            param_type
+                        };
+                        (p.name.clone(), signature_type)
+                    })
                     .collect();
                 let default_values = params
                     .iter()
@@ -232,6 +269,7 @@ impl C99Generator {
                     ns: self.ns_prefix.clone(),
                     ret: return_type.clone(),
                     params: sig_params,
+                    variadic_index: params.iter().position(|param| param.is_variadic),
                     default_values,
                     is_method: false,
                     impl_target: None,
@@ -297,12 +335,9 @@ impl C99Generator {
                 name,
                 variants,
                 generics,
+                generic_defaults,
                 ..
             } => {
-                if !generics.is_empty() {
-                    self.unsupported_types.insert(name.clone());
-                    return Ok(());
-                }
                 let mut next_tag = 0_i128;
                 let enum_variants = variants
                     .iter()
@@ -319,11 +354,33 @@ impl C99Generator {
                         }
                     })
                     .collect();
-                self.enums.push(EnumDef {
-                    name: name.clone(),
-                    variants: enum_variants,
-                    module: self.current_module.clone(),
-                });
+                if generics.is_empty() {
+                    self.enums.push(EnumDef {
+                        name: name.clone(),
+                        source_name: name.clone(),
+                        generic_args: Vec::new(),
+                        variants: enum_variants,
+                        module: self.current_module.clone(),
+                    });
+                } else {
+                    let generic_params = generics
+                        .iter()
+                        .filter_map(|generic| match generic {
+                            BaseType::GenericParam(name) => Some(name.clone()),
+                            _ => None,
+                        })
+                        .collect();
+                    self.generic_enums.insert(
+                        name.clone(),
+                        GenericEnumDef {
+                            name: name.clone(),
+                            generic_params,
+                            generic_defaults: generic_defaults.iter().cloned().collect(),
+                            variants: enum_variants,
+                            module: self.current_module.clone(),
+                        },
+                    );
+                }
             }
             // All other declaration kinds are compile-time constructs or
             // outside the C99 subset; emit a clean error.
@@ -369,7 +426,16 @@ impl C99Generator {
                     default_values.push(None);
                 }
                 for p in params {
-                    sig_params.push((p.name.clone(), self.inferred_parameter_type(p)));
+                    let param_type = self.inferred_parameter_type(p);
+                    let signature_type = if p.is_variadic {
+                        BaseType::Array {
+                            base_type: Box::new(param_type),
+                            size: Box::new(None),
+                        }
+                    } else {
+                        param_type
+                    };
+                    sig_params.push((p.name.clone(), signature_type));
                     default_values.push(p.default_value.clone());
                 }
                 self.register_tuple_structs(return_type);
@@ -383,6 +449,10 @@ impl C99Generator {
                     ns: self.ns_prefix.clone(),
                     ret: return_type.clone(),
                     params: sig_params,
+                    variadic_index: params
+                        .iter()
+                        .position(|param| param.is_variadic)
+                        .map(|index| index + usize::from(is_instance)),
                     default_values,
                     is_method: true,
                     impl_target: Some(target.to_string()),

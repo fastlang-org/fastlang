@@ -376,6 +376,13 @@ impl Parser {
                 params.push(p);
                 if self.peek().kind == TokenKind::Comma {
                     self.advance();
+                    if params.last().is_some_and(|p| p.is_variadic) {
+                        return Err(format!(
+                            "Syntax Error: variadic parameter must be last at line {}, column {}",
+                            self.peek().line,
+                            self.peek().column
+                        ));
+                    }
                     continue;
                 }
                 break;

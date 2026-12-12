@@ -1085,8 +1085,7 @@ impl BaseType {
         let mut res = Vec::new();
         match self {
             BaseType::GenericParam(name) => res.push(name.clone()),
-            BaseType::Struct { generics, .. }
-            | BaseType::Enum { generics, .. } => {
+            BaseType::Struct { generics, .. } | BaseType::Enum { generics, .. } => {
                 for g in generics {
                     let g_name = g
                         .type_name()
@@ -1179,7 +1178,7 @@ pub struct TypeMetadata {
     pub name: String, // "Node"
     pub ty: BaseType,
     pub fields: HashMap<String, BaseType>, // {"data": Int, "next": UserType("Node")}
-    pub methods: HashMap<String, FnType>, // {"set_next": Node.set_next -> void}
+    pub methods: HashMap<String, FnType>,  // {"set_next": Node.set_next -> void}
     pub constructor_overloads: Vec<FnType>,
     pub handles: Vec<HandleMethods>,
     pub handle_signatures: HashMap<String, FnType>,
@@ -1597,7 +1596,11 @@ pub enum Expr {
     LiteralVoid,
     LiteralUndefined,
     ArrayLiteral(Vec<Expr>),
-    Spread(Box<Expr>),
+    Spread {
+        operand: Box<Expr>,
+        line: usize,
+        column: usize,
+    },
     Identifier(String),
     Label(String),
     Super,
@@ -1738,7 +1741,7 @@ impl Expr {
                 }
                 format!("[{}]", elems_code.join(", "))
             }
-            Expr::Spread(operand) => format!("...{}", operand.as_str()),
+            Expr::Spread { operand, .. } => format!("...{}", operand.as_str()),
             Expr::ObjectLiteral(_stmts) => "unimplemented".to_string(),
             Expr::Identifier(name) => name.to_string(),
             Expr::This => "this".to_string(),
@@ -2514,7 +2517,7 @@ impl Expr {
         match self {
             Expr::This => true,
             Expr::ArrayLiteral(exprs) => exprs.iter().any(Expr::uses_this),
-            Expr::Spread(inner) => inner.uses_this(),
+            Expr::Spread { operand, .. } => operand.uses_this(),
             Expr::ObjectLiteral(stmts) => stmts.iter().any(Stmt::uses_this),
             Expr::Instantiate { target, args } => {
                 target.uses_this() || args.iter().any(Expr::uses_this)
@@ -2682,7 +2685,6 @@ pub enum EitherBlock {
     /// `scope_name(args)`
     External(Expr),
 }
-
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct HandleDecl {

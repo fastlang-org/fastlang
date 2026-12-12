@@ -18,6 +18,7 @@ pub struct CodeGenerator {
     pub(crate) raw_pointer_vars: HashSet<String>,
     pub(crate) address_vars: HashSet<String>,
     pub(crate) vars: HashMap<String, String>,
+    pub(crate) array_lengths: HashMap<String, usize>,
     pub(crate) function_handles: HashMap<String, Vec<Decl>>,
     pub(crate) struct_field_counts: HashMap<String, usize>,
     pub(crate) struct_field_types: HashMap<String, HashMap<String, String>>,
@@ -35,6 +36,7 @@ pub struct CodeGenerator {
 
     pub(crate) current_block_vars: Option<HashSet<String>>,
     pub(crate) variadic_packs: HashSet<String>,
+    pub(crate) variadic_item_vars: HashSet<String>,
     pub(crate) target_impl_methods: HashMap<String, Vec<Decl>>,
     pub(crate) target_static_methods: HashMap<String, Vec<Decl>>,
     pub(crate) target_handle_methods: HashMap<String, Vec<Decl>>,
@@ -80,6 +82,7 @@ impl CodeGenerator {
             raw_pointer_vars: HashSet::new(),
             address_vars: HashSet::new(),
             vars: HashMap::new(),
+            array_lengths: HashMap::new(),
             function_handles: HashMap::new(),
             struct_field_counts: HashMap::new(),
             struct_field_types: HashMap::new(),
@@ -97,6 +100,7 @@ impl CodeGenerator {
 
             current_block_vars: None,
             variadic_packs: HashSet::new(),
+            variadic_item_vars: HashSet::new(),
             target_impl_methods: HashMap::new(),
             target_static_methods: HashMap::new(),
             target_handle_methods: HashMap::new(),
@@ -1623,6 +1627,9 @@ impl CodeGenerator {
                     && detect_execution_mode(body) != ExecutionMode::FullyCompilable
                 {
                     let has_variadic_param = params.iter().any(|p| p.is_variadic);
+                    let has_variadic_generic = generics
+                        .iter()
+                        .any(|generic| generic.as_str().starts_with("..."));
                     let mut gen_names: Vec<String> = generics
                         .iter()
                         .map(|g| {
@@ -1634,7 +1641,7 @@ impl CodeGenerator {
                             }
                         })
                         .collect();
-                    if gen_names.is_empty() && has_variadic_param {
+                    if has_variadic_param && !has_variadic_generic {
                         gen_names.push("typename... __Args".to_string());
                     }
                     if !gen_names.is_empty() {
@@ -1645,17 +1652,17 @@ impl CodeGenerator {
                     for p in params {
                         let cpp_t = type_to_cpp(&p.type_node);
                         if p.is_variadic {
-                            let base_pack = if cpp_t.is_empty() || cpp_t == "any" || cpp_t == "auto"
-                            {
-                                "__Args".to_string()
+                            if has_variadic_generic {
+                                let base_pack =
+                                    if cpp_t.is_empty() || cpp_t == "any" || cpp_t == "auto" {
+                                        "__Args".to_string()
+                                    } else {
+                                        cpp_t.trim_start_matches('.').trim().to_string()
+                                    };
+                                param_strs.push(format!("{}... {}", base_pack, p.name));
                             } else {
-                                cpp_t
-                                    .trim_start_matches('.')
-                                    .trim_end_matches('*')
-                                    .trim()
-                                    .to_string()
-                            };
-                            param_strs.push(format!("{}... {}", base_pack, p.name));
+                                param_strs.push(format!("__Args... __fast_pack_{}", p.name));
+                            }
                         } else if let Some(ref def_val) = p.default_value {
                             let def_code = self.visit_expression(def_val);
                             param_strs.push(format!("{} {} = {}", cpp_t, p.name, def_code));

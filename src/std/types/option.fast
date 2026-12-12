@@ -7,6 +7,12 @@ public enum Option<T> -> {
 }
 
 public impl Option<T> -> {
+    fn is_some() -> bool {
+        return this.is_Some();
+    }
+    fn is_none() -> bool {
+        return this.is_None();
+    }
     fn is_Some() -> bool {
         match this {
             Some(_) => return true,
@@ -41,6 +47,9 @@ public impl Option<T> -> {
                 return default_val;
             }
         }
+    }
+    fn unwrap_or(default_val: T) -> T {
+        return this.get_or(default_val);
     }
     fn get_else(msg: fn<() -> void>) -> T {
         match this {

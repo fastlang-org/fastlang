@@ -110,7 +110,6 @@ impl SemanticAnalyzer {
             ));
         }
 
-
         let spec_key = if target_generics.is_empty()
             || target_generics
                 .iter()

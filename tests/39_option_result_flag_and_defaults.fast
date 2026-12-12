@@ -18,7 +18,10 @@ fn main() -> int32 {
 
     println("is_Some: ", some_val.is_Some()); // EXPECT: is_Some: true
     println("is_None: ", none_val.is_None()); // EXPECT: is_None: true
+    println("is_some: ", some_val.is_some()); // EXPECT: is_some: true
+    println("is_none: ", none_val.is_none()); // EXPECT: is_none: true
     println("get_or: ", none_val.get_or(7)); // EXPECT: get_or: 7
+    println("unwrap_or: ", none_val.unwrap_or(8)); // EXPECT: unwrap_or: 8
 
     // Default E = char[]
     Result<int32> ok_res = Ok(10);
@@ -26,6 +29,7 @@ fn main() -> int32 {
     println("result v: ", rv); // EXPECT: result v: 10
     println("result ok: ", rok); // EXPECT: result ok: true
     println("result is_Ok: ", ok_res.is_Ok()); // EXPECT: result is_Ok: true
+    println("result is_ok: ", ok_res.is_ok()); // EXPECT: result is_ok: true
 
     Result<int32> err_res = Err("boom");
     (ev, eok) := err_res.get();
@@ -34,8 +38,10 @@ fn main() -> int32 {
     (emsg, emok) := err_res.get_err();
     println("err msg: ", emsg); // EXPECT: err msg: boom
     println("err is_Err: ", err_res.is_Err()); // EXPECT: err is_Err: true
+    println("err is_err: ", err_res.is_err()); // EXPECT: err is_err: true
     println("err get_or default: ", err_res.get_or()); // EXPECT: err get_or default: 0
     println("err get_or explicit: ", err_res.get_or(99)); // EXPECT: err get_or explicit: 99
+    println("err unwrap_or: ", err_res.unwrap_or(98)); // EXPECT: err unwrap_or: 98
 
     // Explicit custom error type
     Result<int32, int32> custom_err = Err(404);

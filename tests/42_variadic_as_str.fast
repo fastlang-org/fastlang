@@ -1,0 +1,32 @@
+extern @c "stdio.h" :: {
+    fn puts(text: char[]) -> int32;
+}
+
+struct Label -> {
+    public -> {
+        str value;
+    }
+}
+
+impl Label -> {
+    fn as_str() -> char[] {
+        return this.value;
+    }
+}
+
+fn print_as_str<...T>(...args: ...T) -> void {
+    for arg in args {
+        puts(arg.as_str());
+    }
+}
+
+fn main() -> int32 {
+    Label label;
+    label.value = "custom-label";
+    print_as_str(17, "text", true, label);
+    // EXPECT: 17
+    // EXPECT: text
+    // EXPECT: true
+    // EXPECT: custom-label
+    return 0;
+}

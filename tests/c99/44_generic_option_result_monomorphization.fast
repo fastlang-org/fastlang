@@ -1,0 +1,117 @@
+import std::fmt::*;
+import std::types::*;
+using types;
+
+struct Payload -> {
+    public -> {
+        int32 value = 0;
+    }
+}
+
+struct CustomErr -> {
+    public -> {
+        int32 code = 0;
+    }
+}
+
+fn main() -> int32 {
+    Option<int32> integer_option = Some(42);
+    Option<int32> empty_option = None;
+    Option<char[]> text = Some("hello");
+    Payload payload;
+    payload.value = 7;
+    Option<Payload> payload_option = Some(payload);
+    Result<int32> default_error = Ok(9);
+    Result<int32> default_failure = Err("bad");
+    CustomErr custom_error;
+    custom_error.code = 404;
+    Result<Payload, CustomErr> custom_result = Err(custom_error);
+
+    println("is some: ", integer_option.is_some()); // EXPECT: is some: true
+    (number_value, number_ok) := integer_option.get();
+    println("get value: ", number_value); // EXPECT: get value: 42
+    println("get flag: ", number_ok); // EXPECT: get flag: true
+    println("is none: ", empty_option.is_none()); // EXPECT: is none: true
+    println("fallback default: ", empty_option.get_or()); // EXPECT: fallback default: 0
+    println("fallback explicit: ", empty_option.get_or(5)); // EXPECT: fallback explicit: 5
+    (error_value, error_ok) := custom_result.get_err();
+    println("custom error tuple: ", error_value.code); // EXPECT: custom error tuple: 404
+    println("custom error flag: ", error_ok); // EXPECT: custom error flag: true
+    (result_value, result_ok) := default_error.get();
+    println("result tuple: ", result_value); // EXPECT: result tuple: 9
+    println("result flag: ", result_ok); // EXPECT: result flag: true
+    println("result is ok: ", default_error.is_ok()); // EXPECT: result is ok: true
+    (failed_value, failed_ok) := custom_result.get();
+    println("failed value: ", failed_value.value); // EXPECT: failed value: 0
+    println("failed flag: ", failed_ok); // EXPECT: failed flag: false
+    println("result fallback: ", custom_result.get_or(payload).value); // EXPECT: result fallback: 7
+    println("unwrap fallback: ", empty_option.unwrap_or(8)); // EXPECT: unwrap fallback: 8
+
+    match (integer_option) -> {
+        Some(value) => {
+            println("integer: ", value); // EXPECT: integer: 42
+        }
+        None => {
+            println("integer: none");
+        }
+        _ => {
+            println("integer: unknown");
+        }
+    }
+    match (text) -> {
+        Some(value) => {
+            println("text: ", value); // EXPECT: text: hello
+        }
+        None => {
+            println("text: none");
+        }
+        _ => {
+            println("text: unknown");
+        }
+    }
+    match (payload_option) -> {
+        Some(value) => {
+            println("payload: ", value.value); // EXPECT: payload: 7
+        }
+        None => {
+            println("payload: none");
+        }
+        _ => {
+            println("payload: unknown");
+        }
+    }
+    match (default_error) -> {
+        Ok(value) => {
+            println("default result: ", value); // EXPECT: default result: 9
+        }
+        Err(_) => {
+            println("default result: error");
+        }
+        _ => {
+            println("default result: unknown");
+        }
+    }
+    match (default_failure) -> {
+        Ok(_) => {
+            println("default failure: ok");
+        }
+        Err(message) => {
+            println("default error: ", message); // EXPECT: default error: bad
+        }
+        _ => {
+            println("default failure: unknown");
+        }
+    }
+    match (custom_result) -> {
+        Ok(_) => {
+            println("custom result: ok");
+        }
+        Err(error) => {
+            println("custom error: ", error.code); // EXPECT: custom error: 404
+        }
+        _ => {
+            println("custom result: unknown");
+        }
+    }
+    return 0;
+}

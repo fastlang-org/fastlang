@@ -43,6 +43,8 @@ impl Parser {
             for g in &generics {
                 if let BaseType::GenericParam(gen_name) = g {
                     self.current_generics.insert(gen_name.clone());
+                    self.current_generics
+                        .insert(gen_name.trim_start_matches("...").to_string());
                 }
             }
         }
@@ -64,6 +66,13 @@ impl Parser {
                 params.extend(p_list);
                 if self.peek().kind == TokenKind::Comma {
                     self.advance();
+                    if params.last().is_some_and(|p| p.is_variadic) {
+                        return Err(format!(
+                            "Syntax Error: variadic parameter must be last at line {}, column {}",
+                            self.peek().line,
+                            self.peek().column
+                        ));
+                    }
                 } else {
                     break;
                 }
@@ -185,6 +194,8 @@ impl Parser {
         for g in &generics {
             if let BaseType::GenericParam(gen_name) = g {
                 self.current_generics.remove(gen_name);
+                self.current_generics
+                    .remove(gen_name.trim_start_matches("..."));
             }
         }
 

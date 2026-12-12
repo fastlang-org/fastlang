@@ -116,12 +116,16 @@ impl Parser {
         // Struct spread statement inside an object literal: `...source`
         // optionally followed by a `,`/`;` separator.
         if self.peek().kind == TokenKind::DotDotDot {
-            self.advance();
+            let spread_token = self.advance().clone();
             let src = self.parse_expression()?;
             if matches!(self.peek().kind, TokenKind::Comma | TokenKind::SemiColon) {
                 self.advance();
             }
-            return Ok(Some(Stmt::ExpressionStmt(Expr::Spread(Box::new(src)))));
+            return Ok(Some(Stmt::ExpressionStmt(Expr::Spread {
+                operand: Box::new(src),
+                line: spread_token.line,
+                column: spread_token.column,
+            })));
         }
         // General pattern-driven macro matching: any registered macro pattern
         // may start with the current token (keyword, operator, or leading
@@ -617,10 +621,7 @@ impl Parser {
             TokenKind::Super => {
                 if !matches!(
                     scope,
-                    ScopeType::Struct
-                        | ScopeType::Blueprint
-                        | ScopeType::Handle
-                        | ScopeType::Label
+                    ScopeType::Struct | ScopeType::Blueprint | ScopeType::Handle | ScopeType::Label
                 ) {
                     return Err("Syntax Error: 'super' is not allowed in this scope".to_string());
                 }

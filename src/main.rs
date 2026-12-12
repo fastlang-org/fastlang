@@ -1817,7 +1817,7 @@ fn main() {
             .collect();
         let c99_modules: Vec<&crate::loader::LoadedModule> = pruned_modules.iter().collect();
         let mut cgen = crate::backend::c::generator::C99Generator::new();
-        let c99_output = match cgen.generate_modules(&c99_modules, &pruned_main_ast) {
+        let mut c99_output = match cgen.generate_modules(&c99_modules, &pruned_main_ast) {
             Ok(out) => out,
             Err(e) => {
                 eprintln!("error: {}", e);
@@ -1829,19 +1829,36 @@ fn main() {
             eprintln!("Failed to create {}: {}", lib_dir.display(), e);
             std::process::exit(1);
         }
+        let has_module_files = c99_output
+            .lib_files
+            .iter()
+            .any(|(name, _)| name != "runtime.h");
+        let runtime_header_name = if has_module_files {
+            "runtime.h".to_string()
+        } else {
+            let stem = std::path::Path::new(&out_path_base)
+                .file_name()
+                .unwrap_or(std::ffi::OsStr::new("output"))
+                .to_string_lossy();
+            format!("runtime_{}.h", stem)
+        };
+        if !has_module_files && runtime_header_name != "runtime.h" {
+            for (name, _) in &mut c99_output.lib_files {
+                if name == "runtime.h" {
+                    *name = runtime_header_name.clone();
+                }
+            }
+            c99_output.main_c = c99_output.main_c.replace(
+                "\"lib/runtime.h\"",
+                &format!("\"lib/{}\"", runtime_header_name),
+            );
+        }
         for (lib_name, lib_content) in &c99_output.lib_files {
             let lib_path = lib_dir.join(lib_name);
             if let Err(e) = fs::write(&lib_path, lib_content) {
                 eprintln!("Failed to write {}: {}", lib_path.display(), e);
                 std::process::exit(1);
             }
-        }
-        if !c99_output
-            .lib_files
-            .iter()
-            .any(|(name, _)| name == "runtime.h")
-        {
-            let _ = fs::remove_file(lib_dir.join("runtime.h"));
         }
         let c_path = format!("{}.c", out_path_base);
         if let Err(e) = fs::write(&c_path, &c99_output.main_c) {
@@ -2148,18 +2165,27 @@ fn main() {
         .any(|dep| dep.module == "std" || dep.module.starts_with("std/"))
         || main_cpp.contains("std_fmt")
         || main_cpp.contains("fast_print");
-    let runtime_path = lib_dir.join("runtime.hpp");
+    let runtime_header_name = if needs_loaded_modules {
+        "runtime.hpp".to_string()
+    } else {
+        let stem = std::path::Path::new(&out_path_base)
+            .file_name()
+            .unwrap_or(std::ffi::OsStr::new("output"))
+            .to_string_lossy();
+        format!("runtime_{}.hpp", stem)
+    };
+    let runtime_path = lib_dir.join(&runtime_header_name);
     let runtime_header = generate_runtime_header(&runtime_helpers);
-    if runtime_header.is_empty() {
-        let _ = fs::remove_file(&runtime_path);
-    } else if fs::read_to_string(&runtime_path).ok().as_deref() != Some(&runtime_header) {
+    if !runtime_header.is_empty()
+        && fs::read_to_string(&runtime_path).ok().as_deref() != Some(&runtime_header)
+    {
         let _ = fs::write(&runtime_path, &runtime_header);
     }
 
     let mut final_cpp = String::new();
     final_cpp.push_str("#include <cstddef>\n#include <cstdint>\n#include <cstdio>\n#include <cstdlib>\n#include <cstring>\n#include <exception>\n#include <new>\n#include <utility>\n#include <initializer_list>\n#include <type_traits>\n");
     if !runtime_helpers.is_empty() {
-        final_cpp.push_str("#include <lib/runtime.hpp>\n");
+        final_cpp.push_str(&format!("#include <lib/{}>\n", runtime_header_name));
     }
 
     if needs_std_modules {

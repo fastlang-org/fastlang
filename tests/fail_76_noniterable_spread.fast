@@ -1,0 +1,7 @@
+fn accept(...nums: int32) -> int32 {
+    return nums.len;
+}
+
+fn main() -> int32 {
+    return accept(...42);
+}

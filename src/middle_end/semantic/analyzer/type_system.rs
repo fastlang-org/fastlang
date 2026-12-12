@@ -282,7 +282,6 @@ impl SemanticAnalyzer {
         false
     }
 
-
     pub(crate) fn is_struct_or_blueprint_type(&self, type_name: &str) -> bool {
         let clean_name = BaseType::from_str(type_name)
             .blueprint_name()
@@ -393,9 +392,7 @@ impl SemanticAnalyzer {
         if matches!(actual, BaseType::Object) {
             if matches!(
                 expected,
-                BaseType::Struct { .. }
-                    | BaseType::Blueprint { .. }
-                    | BaseType::Enum { .. }
+                BaseType::Struct { .. } | BaseType::Blueprint { .. } | BaseType::Enum { .. }
             ) {
                 return true;
             }
@@ -1178,13 +1175,7 @@ pub(crate) fn strip_wrapper<'a>(s: &'a str, prefix: &str) -> &'a str {
 
 pub(crate) fn extract_type_args_from_str(s: &str) -> (String, Vec<BaseType>) {
     let mut trimmed = s.trim();
-    for prefix in &[
-        "blueprint::",
-        "struct::",
-        "enum::",
-        "block::",
-        "object::",
-    ] {
+    for prefix in &["blueprint::", "struct::", "enum::", "block::", "object::"] {
         if let Some(rest) = trimmed.strip_prefix(prefix) {
             trimmed = rest.trim();
             break;

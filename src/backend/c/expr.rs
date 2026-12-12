@@ -6,6 +6,17 @@ use crate::frontend::parser::ast::*;
 use crate::middle_end::semantic::handle_resolver::op_to_handle;
 
 impl C99Generator {
+    pub(crate) fn visit_expr_with_expected_type(
+        &mut self,
+        expr: &Expr,
+        expected_type: Option<&BaseType>,
+    ) -> Result<String, String> {
+        let previous = std::mem::replace(&mut self.current_expected_type, expected_type.cloned());
+        let result = self.visit_expr(expr);
+        self.current_expected_type = previous;
+        result
+    }
+
     /// Emits an expression as a C expression string.
     pub(crate) fn visit_expr(&mut self, expr: &Expr) -> Result<String, String> {
         match expr {
@@ -30,7 +41,15 @@ impl C99Generator {
                     .replace('"', "\\\"");
                 Ok(format!("\"{}\"", label))
             }
-            Expr::Identifier(name) => Ok(name.clone()),
+            Expr::Identifier(name) => {
+                if let Some(enum_name) = self.expected_enum_source_name()
+                    && let Some(constructor) =
+                        self.enum_variant_constructor(&enum_name, name, Vec::new())?
+                {
+                    return Ok(constructor);
+                }
+                Ok(name.clone())
+            }
             Expr::This => Ok("this".to_string()),
             Expr::Super => Err(self.unsupported_with_context("super")),
             Expr::Global => Err(self.unsupported_with_context("global")),
@@ -124,6 +143,18 @@ impl C99Generator {
             Expr::Call { callee, args, .. } => self.visit_call(callee, args),
 
             Expr::PropertyAccess { object, property } => {
+                if property == "len"
+                    && let Expr::Identifier(name) = &**object
+                    && let Some(length_name) = self.variadic_lengths.get(name)
+                {
+                    return Ok(length_name.clone());
+                }
+                if property == "len"
+                    && let Some(BaseType::Array { size, .. }) = self.expr_type(object)
+                    && let Some(size) = size.as_ref()
+                {
+                    return self.visit_expr(size);
+                }
                 // `this.field` -> `this->field`; `obj.field` -> `obj.field`.
                 if matches!(**object, Expr::This) {
                     Ok(format!("this->{}", property))
@@ -268,8 +299,8 @@ impl C99Generator {
                                 let v = self.visit_expr(value)?;
                                 inits.push((fname.clone(), format!(".{} = {}", fname, v)));
                             }
-                            Stmt::ExpressionStmt(Expr::Spread(src))
-                            | Stmt::CallStmt(Expr::Spread(src)) => {
+                            Stmt::ExpressionStmt(Expr::Spread { operand: src, .. })
+                            | Stmt::CallStmt(Expr::Spread { operand: src, .. }) => {
                                 // Positional spread: copy fields whose
                                 // name and type match the target struct.
                                 let src_code = self.visit_expr(src)?;
@@ -370,7 +401,22 @@ impl C99Generator {
         variant_name: &str,
         values: Vec<(String, Expr)>,
     ) -> Result<Option<String>, String> {
-        let Some(def) = self.enums.iter().find(|def| def.name == enum_name).cloned() else {
+        let expected_c_name = self.current_expected_type.as_ref().and_then(|ty| {
+            ty.type_name()
+                .map(|name| name.rsplit("::").next().unwrap_or(name))
+                .filter(|name| *name == enum_name)
+                .and_then(|_| types::c_type(ty).ok())
+        });
+        let def = expected_c_name
+            .as_ref()
+            .and_then(|name| self.enums.iter().find(|def| def.name == *name))
+            .or_else(|| {
+                let mut candidates = self.enums.iter().filter(|def| def.source_name == enum_name);
+                let candidate = candidates.next()?;
+                candidates.next().is_none().then_some(candidate)
+            })
+            .cloned();
+        let Some(def) = def else {
             return Ok(None);
         };
         let Some(variant) = def
@@ -423,7 +469,7 @@ impl C99Generator {
             }
         };
 
-        let mut initializer_list = vec![format!(".tag = {}_{}", enum_name, variant_name)];
+        let mut initializer_list = vec![format!(".tag = {}_{}", def.name, variant_name)];
         initializer_list.extend(
             initializers
                 .into_iter()
@@ -431,8 +477,117 @@ impl C99Generator {
         );
         Ok(Some(format!(
             "(({}){{{}}})",
-            enum_name,
+            def.name,
             initializer_list.join(", ")
+        )))
+    }
+
+    fn expected_enum_source_name(&self) -> Option<String> {
+        self.current_expected_type
+            .as_ref()
+            .and_then(BaseType::type_name)
+            .map(|name| name.rsplit("::").next().unwrap_or(name).to_string())
+    }
+
+    fn visit_generic_enum_method(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Result<Option<String>, String> {
+        let Some(object_type) = self.expr_type(object) else {
+            return Ok(None);
+        };
+        let enum_c_name = types::c_type(&object_type)?;
+        let Some(enum_def) = self
+            .enums
+            .iter()
+            .find(|def| def.name == enum_c_name)
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        let method_supported = match enum_def.source_name.as_str() {
+            "Option" => matches!(
+                method,
+                "is_some" | "is_Some" | "is_none" | "is_None" | "get" | "get_or" | "unwrap_or"
+            ),
+            "Result" => matches!(
+                method,
+                "is_ok"
+                    | "is_Ok"
+                    | "is_err"
+                    | "is_Err"
+                    | "get"
+                    | "get_err"
+                    | "get_or"
+                    | "unwrap_or"
+            ),
+            _ => false,
+        };
+        if !method_supported {
+            return Ok(None);
+        }
+        let predicate_variant = match (enum_def.source_name.as_str(), method) {
+            ("Option", "is_some" | "is_Some") | ("Result", "is_ok" | "is_Ok") => {
+                enum_def.variants.first()
+            }
+            ("Option", "is_none" | "is_None") | ("Result", "is_err" | "is_Err") => {
+                enum_def.variants.get(1)
+            }
+            _ => None,
+        };
+        if let Some(variant) = predicate_variant {
+            let object_code = self.visit_expr(object)?;
+            let receiver = if matches!(object, Expr::This) {
+                object_code
+            } else {
+                format!("&({})", object_code)
+            };
+            let tag = self.enum_variant_tag(&enum_c_name, &variant.name)?;
+            return Ok(Some(format!("(({})->tag == {})", receiver, tag)));
+        }
+        let expects_fallback = matches!(method, "get_or" | "unwrap_or");
+        if args.len() > usize::from(expects_fallback) {
+            return Err(format!(
+                "C99 generic enum method `{}.{}` accepts at most {} argument(s)",
+                enum_def.source_name,
+                method,
+                usize::from(expects_fallback)
+            ));
+        }
+        if !expects_fallback && !args.is_empty() {
+            return Err(format!(
+                "C99 generic enum method `{}.{}` does not accept arguments",
+                enum_def.source_name, method
+            ));
+        }
+
+        let object_code = self.visit_expr(object)?;
+        let receiver = if matches!(object, Expr::This) {
+            object_code
+        } else {
+            format!("&({})", object_code)
+        };
+        let mut call_args = vec![receiver];
+        if expects_fallback {
+            if let Some(fallback) = args.first() {
+                call_args.push(self.visit_expr(fallback)?);
+            } else {
+                let value_type = enum_def.generic_args.first().ok_or_else(|| {
+                    format!(
+                        "generic enum `{}` has no concrete value type",
+                        enum_def.source_name
+                    )
+                })?;
+                call_args.push(format!("(({}){{0}})", types::c_type(value_type)?));
+            }
+        }
+        Ok(Some(format!(
+            "{}__{}({})",
+            enum_c_name,
+            method,
+            call_args.join(", ")
         )))
     }
 
@@ -447,6 +602,24 @@ impl C99Generator {
                 call_name(callee).unwrap_or_else(|| "unknown".to_string())
             ));
         }
+        if let Expr::PropertyAccess { object, property } = callee
+            && property == "printable"
+            && args.is_empty()
+            && let Expr::Call {
+                callee: type_callee,
+                args: type_args,
+                ..
+            } = &**object
+            && matches!(&**type_callee, Expr::Identifier(name) if name == "typeof")
+            && let Some(Expr::Identifier(name)) = type_args.first()
+            && let Some(value_type) = self.var_types.get(name)
+        {
+            return Ok(crate::middle_end::interpreter::fast_type::FastType::new(
+                value_type.clone(),
+            )
+            .printable()
+            .to_string());
+        }
         // println / print interception.
         if let Some(fname) = call_name(callee) {
             if fname == "println" || fname.ends_with("::println") || fname.ends_with("__println") {
@@ -457,8 +630,126 @@ impl C99Generator {
             }
         }
 
+        if let Expr::Identifier(name) = callee
+            && let Some(template) = self.resolve_generic_variadic_template(name)
+        {
+            return self.visit_generic_variadic_call(&template, args);
+        }
+
+        if let Expr::Identifier(variant) = callee
+            && let Some(enum_name) = self.expected_enum_source_name()
+            && self.enums.iter().any(|def| {
+                def.source_name == enum_name
+                    && def.variants.iter().any(|item| item.name == *variant)
+            })
+        {
+            let values = args
+                .iter()
+                .enumerate()
+                .map(|(index, value)| (index.to_string(), value.clone()))
+                .collect();
+            if let Some(constructor) = self.enum_variant_constructor(&enum_name, variant, values)? {
+                return Ok(constructor);
+            }
+        }
+
         // Method call: `obj.method(args)`.
         if let Expr::PropertyAccess { object, property } = callee {
+            if let Some(lowered) = self.visit_generic_enum_method(object, property, args)? {
+                return Ok(lowered);
+            }
+            if property == "as_str" && args.is_empty() {
+                let object_type = self.expr_type(object).ok_or_else(|| {
+                    "C99 cannot determine the concrete type for `as_str()`".to_string()
+                })?;
+                let object_code = self.visit_expr(object)?;
+                match &object_type {
+                    BaseType::Str | BaseType::UStr => return Ok(object_code),
+                    BaseType::Array { base_type, .. }
+                        if matches!(base_type.as_ref(), BaseType::Char | BaseType::UChar) =>
+                    {
+                        return Ok(object_code);
+                    }
+                    BaseType::Bool => {
+                        return Ok(format!("(({}) ? \"true\" : \"false\")", object_code));
+                    }
+                    BaseType::Int(_) | BaseType::ISize => {
+                        self.runtime_helpers
+                            .insert(crate::backend::c::runtime::C99RuntimeHelper::AsStr);
+                        return Ok(format!(
+                            "__fl_as_str_primitive((__fl_as_str_value){{.signed_value = (long long)({})}}, 0)",
+                            object_code
+                        ));
+                    }
+                    BaseType::UInt(_) | BaseType::USize => {
+                        self.runtime_helpers
+                            .insert(crate::backend::c::runtime::C99RuntimeHelper::AsStr);
+                        return Ok(format!(
+                            "__fl_as_str_primitive((__fl_as_str_value){{.unsigned_value = (unsigned long long)({})}}, 1)",
+                            object_code
+                        ));
+                    }
+                    BaseType::Float(_) => {
+                        self.runtime_helpers
+                            .insert(crate::backend::c::runtime::C99RuntimeHelper::AsStr);
+                        return Ok(format!(
+                            "__fl_as_str_primitive((__fl_as_str_value){{.float_value = (double)({})}}, 2)",
+                            object_code
+                        ));
+                    }
+                    BaseType::Char | BaseType::UChar => {
+                        self.runtime_helpers
+                            .insert(crate::backend::c::runtime::C99RuntimeHelper::AsStr);
+                        return Ok(format!(
+                            "__fl_as_str_primitive((__fl_as_str_value){{.char_value = (char)({})}}, 3)",
+                            object_code
+                        ));
+                    }
+                    _ => {}
+                }
+
+                let type_name = object_type
+                    .blueprint_name()
+                    .map(|name| name.to_string())
+                    .unwrap_or_default();
+                if let Some(signature) = self
+                    .fns
+                    .iter()
+                    .find(|signature| {
+                        signature.is_method
+                            && signature.impl_target.as_deref() == Some(type_name.as_str())
+                            && signature.base_name == "as_str"
+                            && signature.params.len() == 1
+                    })
+                    .cloned()
+                {
+                    if !self.needed_fns.contains(&signature.c_name)
+                        && !self.generic_variadic_packs.is_empty()
+                    {
+                        self.late_generic_methods.insert(signature.c_name.clone());
+                    }
+                    self.needed_fns.insert(signature.c_name.clone());
+                    let prototype = format!(
+                        "{} {}({});",
+                        types::c_type(&signature.ret)?,
+                        signature.c_name,
+                        C99Generator::sig_param_str(&signature)
+                    );
+                    if !self.generic_variadic_prototypes.contains(&prototype) {
+                        self.generic_variadic_prototypes.push(prototype);
+                    }
+                    let receiver = if matches!(&**object, Expr::This) {
+                        object_code
+                    } else {
+                        format!("&({})", object_code)
+                    };
+                    return Ok(format!("{}({})", signature.c_name, receiver));
+                }
+                return Err(format!(
+                    "C99 has no `as_str()` implementation for `{:?}`",
+                    object_type
+                ));
+            }
             let obj_code = self.visit_expr(object)?;
             let obj_ty = self.expr_type(object);
             let type_name = obj_ty
@@ -493,9 +784,23 @@ impl C99Generator {
             property,
         } = callee
         {
+            if let Expr::Identifier(name) = &**property
+                && let Some(template) = self
+                    .generic_variadic_templates
+                    .values()
+                    .find(|template| {
+                        template.base_name == *name
+                            && (template.ns == self.ns_prefix
+                                || template.ns.trim_end_matches("__").ends_with(namespace))
+                    })
+                    .cloned()
+            {
+                return self.visit_generic_variadic_call(&template, args);
+            }
             if let Expr::Identifier(variant) = &**property
                 && self.enums.iter().any(|def| {
-                    def.name == *namespace && def.variants.iter().any(|item| item.name == *variant)
+                    def.source_name == *namespace
+                        && def.variants.iter().any(|item| item.name == *variant)
                 })
             {
                 let values = args
@@ -547,6 +852,176 @@ impl C99Generator {
             arg_codes.push(self.visit_expr(a)?);
         }
         Ok(format!("{}({})", callee_code, arg_codes.join(", ")))
+    }
+
+    fn resolve_generic_variadic_template(
+        &self,
+        name: &str,
+    ) -> Option<crate::backend::c::generator::GenericVariadicTemplate> {
+        self.generic_variadic_templates
+            .get(&format!("{}{}", self.ns_prefix, name))
+            .or_else(|| {
+                self.generic_variadic_templates
+                    .values()
+                    .find(|template| template.base_name == name)
+            })
+            .cloned()
+    }
+
+    fn visit_generic_variadic_call(
+        &mut self,
+        template: &crate::backend::c::generator::GenericVariadicTemplate,
+        args: &[Expr],
+    ) -> Result<String, String> {
+        let values = self.expand_heterogeneous_arguments(args)?;
+        let canonical_types = values
+            .iter()
+            .map(|(_, ty)| ty.as_str())
+            .collect::<Vec<_>>()
+            .join(",");
+        let canonical = format!("{}<{}>", template.c_name, canonical_types);
+        let mangled = canonical
+            .as_bytes()
+            .iter()
+            .map(|byte| format!("{:02x}", byte))
+            .collect::<String>();
+        let c_name = format!("__fl_varg_{}", mangled);
+
+        if self.generic_variadic_instance_names.insert(c_name.clone()) {
+            let mut params = Vec::with_capacity(values.len());
+            let mut signature_params = Vec::with_capacity(values.len());
+            let mut pack_values = Vec::with_capacity(values.len());
+            for (index, (_, value_type)) in values.iter().enumerate() {
+                let name = format!("__fl_arg_{}", index);
+                types::c_type(value_type)?;
+                params.push(Param {
+                    name: name.clone(),
+                    type_node: value_type.clone(),
+                    default_value: None,
+                    is_variadic: false,
+                });
+                signature_params.push((name.clone(), value_type.clone()));
+                pack_values.push((name, value_type.clone()));
+            }
+            let signature = crate::backend::c::generator::FnSig {
+                c_name: c_name.clone(),
+                base_name: template.base_name.clone(),
+                ns: template.ns.clone(),
+                ret: template.return_type.clone(),
+                params: signature_params,
+                variadic_index: None,
+                default_values: vec![None; values.len()],
+                is_method: false,
+                impl_target: None,
+                is_inline: false,
+                module: self.current_module.clone(),
+                is_public: false,
+            };
+            let ret = types::c_type(&template.return_type)?;
+            let linkage = if self.current_module.is_empty() {
+                "static "
+            } else {
+                ""
+            };
+            let prototype = format!(
+                "{}{} {}({});",
+                linkage,
+                ret,
+                c_name,
+                C99Generator::sig_param_str(&signature)
+            );
+            if !self.generic_variadic_prototypes.contains(&prototype) {
+                self.generic_variadic_prototypes.push(prototype);
+            }
+            self.needed_fns.insert(c_name.clone());
+            self.fns.push(signature);
+            self.generic_variadic_instances.push(
+                crate::backend::c::generator::GenericVariadicInstance {
+                    c_name: c_name.clone(),
+                    return_type: template.return_type.clone(),
+                    params,
+                    body: template.body.clone(),
+                    labels: template.labels.clone(),
+                    handle_block: template.handle_block.clone(),
+                    pack_param_name: template.params[0].name.clone(),
+                    pack_values,
+                    template_ns: template.ns.clone(),
+                },
+            );
+        }
+        Ok(format!(
+            "{}({})",
+            c_name,
+            values
+                .iter()
+                .map(|(value, _)| value.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))
+    }
+
+    fn expand_heterogeneous_arguments(
+        &mut self,
+        args: &[Expr],
+    ) -> Result<Vec<(String, BaseType)>, String> {
+        let mut values = Vec::new();
+        for arg in args {
+            if let Expr::Spread { operand, .. } = arg {
+                if let Expr::Identifier(name) = &**operand
+                    && let Some(pack) = self.generic_variadic_packs.get(name)
+                {
+                    values.extend(pack.iter().cloned());
+                    continue;
+                }
+                if let Expr::ArrayLiteral(elements) = &**operand {
+                    for element in elements {
+                        let value_type = self.expr_type(element).ok_or_else(|| {
+                            "C99 heterogeneous variadic argument has no concrete type".to_string()
+                        })?;
+                        values.push((self.visit_expr(element)?, value_type));
+                    }
+                    continue;
+                }
+                if let Expr::LiteralString(value) | Expr::LiteralUString(value) = &**operand {
+                    let source = self.visit_expr(operand)?;
+                    for index in 0..value.len() {
+                        values.push((format!("({})[{}]", source, index), BaseType::Char));
+                    }
+                    continue;
+                }
+                let Some(BaseType::Array { base_type, size }) = self.expr_type(operand) else {
+                    return Err(
+                        "C99 heterogeneous spread requires a fixed-size array or string literal"
+                            .to_string(),
+                    );
+                };
+                let length = match size.as_ref() {
+                    Some(Expr::LiteralInt(length)) if *length >= 0 => *length as usize,
+                    _ => {
+                        return Err(
+                            "C99 heterogeneous spread requires a fixed-size array or string literal"
+                                .to_string(),
+                        );
+                    }
+                };
+                let source = self.visit_expr(operand)?;
+                for index in 0..length {
+                    values.push((
+                        format!("({})[{}]", source, index),
+                        base_type.as_ref().clone(),
+                    ));
+                }
+                continue;
+            }
+            let value_type = self.expr_type(arg).ok_or_else(|| {
+                format!(
+                    "C99 heterogeneous variadic argument `{}` has no concrete type",
+                    arg.as_str()
+                )
+            })?;
+            values.push((self.visit_expr(arg)?, value_type));
+        }
+        Ok(values)
     }
 
     pub(crate) fn resolve_constructor_sig(
@@ -608,9 +1083,11 @@ impl C99Generator {
             let minimum = signature
                 .default_values
                 .iter()
+                .take(signature.variadic_index.unwrap_or(signature.params.len()))
                 .take_while(|default| default.is_none())
                 .count();
-            arg_count >= minimum && arg_count <= signature.params.len()
+            arg_count >= minimum
+                && (signature.variadic_index.is_some() || arg_count <= signature.params.len())
         });
         if candidates.is_empty() {
             return None;
@@ -633,15 +1110,33 @@ impl C99Generator {
         signature: Option<&crate::backend::c::generator::FnSig>,
         parameter_offset: usize,
     ) -> Result<Vec<String>, String> {
-        let mut codes = args
-            .iter()
-            .map(|arg| self.visit_expr(arg))
-            .collect::<Result<Vec<_>, _>>()?;
+        let mut codes = Vec::with_capacity(args.len());
         let Some(signature) = signature else {
+            for arg in args {
+                codes.push(self.visit_expr(arg)?);
+            }
             return Ok(codes);
         };
-        let expected = signature.params.len().saturating_sub(parameter_offset);
-        for arg_index in args.len()..expected {
+        let variadic_index = signature
+            .variadic_index
+            .filter(|index| *index >= parameter_offset);
+        let fixed_count = variadic_index
+            .map(|index| index - parameter_offset)
+            .unwrap_or_else(|| {
+                args.len()
+                    .min(signature.params.len().saturating_sub(parameter_offset))
+            });
+        for (arg_index, arg) in args.iter().take(fixed_count).enumerate() {
+            let expected_type = signature
+                .params
+                .get(arg_index + parameter_offset)
+                .map(|(_, ty)| ty.clone());
+            codes.push(self.visit_expr_with_expected_type(arg, expected_type.as_ref())?);
+        }
+        let expected = variadic_index
+            .unwrap_or(signature.params.len())
+            .saturating_sub(parameter_offset);
+        for arg_index in args.len().min(fixed_count)..expected {
             let param_index = arg_index + parameter_offset;
             let default = signature
                 .default_values
@@ -653,9 +1148,101 @@ impl C99Generator {
                         signature.base_name, signature.params[param_index].0
                     )
                 })?;
-            codes.push(self.visit_expr(default)?);
+            codes.push(self.visit_expr_with_expected_type(
+                default,
+                signature.params.get(param_index).map(|(_, ty)| ty),
+            )?);
+        }
+        if let Some(variadic_index) = variadic_index {
+            let (name, declared_type) = signature
+                .params
+                .get(variadic_index)
+                .ok_or_else(|| "C99 variadic signature has no variadic parameter".to_string())?;
+            let element_type = match declared_type {
+                BaseType::Array { base_type, .. } => base_type.as_ref(),
+                other => other,
+            };
+            let mut values = Vec::new();
+            for arg in args.iter().skip(fixed_count) {
+                match arg {
+                    Expr::Spread { operand, .. } => {
+                        values.extend(self.expand_fixed_spread(operand, element_type)?);
+                    }
+                    value => {
+                        values.push(self.visit_expr_with_expected_type(value, Some(element_type))?)
+                    }
+                }
+            }
+            let element_c_type = types::c_type(element_type)?;
+            if values.is_empty() {
+                codes.push("NULL".to_string());
+            } else {
+                codes.push(format!("(({}[]){{{}}})", element_c_type, values.join(", ")));
+            }
+            codes.push(values.len().to_string());
+            let _ = name;
         }
         Ok(codes)
+    }
+
+    fn expand_fixed_spread(
+        &mut self,
+        operand: &Expr,
+        expected_type: &BaseType,
+    ) -> Result<Vec<String>, String> {
+        if let Expr::ArrayLiteral(elements) = operand {
+            return elements
+                .iter()
+                .map(|element| self.visit_expr_with_expected_type(element, Some(expected_type)))
+                .collect();
+        }
+        if let Expr::LiteralString(value) | Expr::LiteralUString(value) = operand {
+            if *expected_type != BaseType::Char {
+                return Err(format!(
+                    "C99 variadic string spread requires `char` elements, found `{}`",
+                    expected_type.as_str()
+                ));
+            }
+            let source = self.visit_expr(operand)?;
+            return Ok((0..value.len())
+                .map(|index| format!("({})[{}]", source, index))
+                .collect());
+        }
+        let length = match self.expr_type(operand) {
+            Some(BaseType::Array { base_type, size }) if *base_type == *expected_type => {
+                match size.as_ref() {
+                    Some(Expr::LiteralInt(length)) if *length >= 0 => *length as usize,
+                    _ => {
+                        return Err(
+                            "C99 variadic spread requires a fixed-size array or string literal"
+                                .to_string(),
+                        );
+                    }
+                }
+            }
+            Some(BaseType::Array { base_type, .. }) => {
+                return Err(format!(
+                    "C99 variadic spread has element type `{}`, expected `{}`",
+                    base_type.as_str(),
+                    expected_type.as_str()
+                ));
+            }
+            Some(other) => {
+                return Err(format!(
+                    "C99 variadic spread requires a fixed-size array or string literal, found `{}`",
+                    other.as_str()
+                ));
+            }
+            None => {
+                return Err(
+                    "C99 variadic spread requires a fixed-size array or string literal".to_string(),
+                );
+            }
+        };
+        let source = self.visit_expr(operand)?;
+        Ok((0..length)
+            .map(|index| format!("({})[{}]", source, index))
+            .collect())
     }
 
     /// Lowers println/print to a printf call with canonical argument casts so
@@ -712,6 +1299,9 @@ impl C99Generator {
             }
             Expr::Cast { target_type, .. } => base_type_printf_cat(target_type),
             Expr::Call { callee, args, .. } => {
+                if let Some(return_type) = self.expr_type(expr) {
+                    return base_type_printf_cat(&return_type);
+                }
                 if let Some(name) = call_name(callee) {
                     let base = name.rsplit("::").next().unwrap_or(name.as_str());
                     if let Some(sig) = self.resolve_fn_sig(base, args.len()) {
@@ -779,6 +1369,78 @@ impl C99Generator {
                 }
             }
             Expr::Call { callee, args, .. } => {
+                if let Expr::PropertyAccess { object, property } = &**callee
+                    && let Some(object_type) = self.expr_type(object)
+                {
+                    if property == "as_str" {
+                        if matches!(
+                            object_type,
+                            BaseType::Str
+                                | BaseType::UStr
+                                | BaseType::Int(_)
+                                | BaseType::UInt(_)
+                                | BaseType::ISize
+                                | BaseType::USize
+                                | BaseType::Float(_)
+                                | BaseType::Char
+                                | BaseType::UChar
+                                | BaseType::Bool
+                        ) || matches!(
+                            &object_type,
+                            BaseType::Array { base_type, .. }
+                                if matches!(base_type.as_ref(), BaseType::Char | BaseType::UChar)
+                        ) {
+                            return Some(BaseType::Str);
+                        }
+                        let type_name = object_type
+                            .blueprint_name()
+                            .map(|name| name.to_string())
+                            .unwrap_or_default();
+                        if let Some(signature) = self.fns.iter().find(|signature| {
+                            signature.is_method
+                                && signature.impl_target.as_deref() == Some(type_name.as_str())
+                                && signature.base_name == "as_str"
+                        }) {
+                            return Some(signature.ret.clone());
+                        }
+                    }
+                    let (source_name, generic_args): (&str, &[BaseType]) = match &object_type {
+                        BaseType::Blueprint { name, generics, .. }
+                        | BaseType::Enum { name, generics, .. } => (
+                            name.rsplit("::").next().unwrap_or(name),
+                            generics.as_slice(),
+                        ),
+                        _ => ("", &[]),
+                    };
+                    let generics = types::generic_enum_args(source_name, generic_args);
+                    let value_type = generics.first().cloned();
+                    match (source_name, property.as_str()) {
+                        ("Option", "is_some" | "is_Some" | "is_none" | "is_None")
+                        | ("Result", "is_ok" | "is_Ok" | "is_err" | "is_Err") => {
+                            return Some(BaseType::Bool);
+                        }
+                        ("Option" | "Result", "get") => {
+                            if let Some(value_type) = value_type {
+                                return Some(BaseType::Tuple(vec![
+                                    (Some("val".to_string()), value_type),
+                                    (Some("ok".to_string()), BaseType::Bool),
+                                ]));
+                            }
+                        }
+                        ("Result", "get_err") => {
+                            if let Some(error_type) = generics.get(1) {
+                                return Some(BaseType::Tuple(vec![
+                                    (Some("err".to_string()), error_type.clone()),
+                                    (Some("ok".to_string()), BaseType::Bool),
+                                ]));
+                            }
+                        }
+                        ("Option" | "Result", "get_or" | "unwrap_or") => {
+                            return value_type;
+                        }
+                        _ => {}
+                    }
+                }
                 if let Some(name) = call_name(callee) {
                     let base = name.rsplit("::").next().unwrap_or(name.as_str());
                     if let Some(sig) = self.resolve_fn_sig(base, args.len()) {

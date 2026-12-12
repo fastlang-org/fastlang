@@ -371,9 +371,15 @@ pub fn expr_to_json(expr: &Expr) -> Value {
             "type": "ArrayLiteral",
             "elements": elems.iter().map(expr_to_json).collect::<Vec<_>>()
         }),
-        Expr::Spread(operand) => json!({
+        Expr::Spread {
+            operand,
+            line,
+            column,
+        } => json!({
             "type": "Spread",
-            "operand": expr_to_json(operand)
+            "operand": expr_to_json(operand),
+            "line": line,
+            "column": column
         }),
         Expr::This => json!({ "type": "This" }),
         Expr::Super => json!({ "type": "Super" }),

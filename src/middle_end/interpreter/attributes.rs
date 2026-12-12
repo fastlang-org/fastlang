@@ -1321,8 +1321,8 @@ fn warn_expr_calls(expr: &Expr, deprecated: &std::collections::HashMap<String, O
             operand: target, ..
         }
         | Expr::QuestionMark(target)
-        | Expr::Cast { expr: target, .. }
-        | Expr::Spread(target) => warn_expr_calls(target, deprecated),
+        | Expr::Cast { expr: target, .. } => warn_expr_calls(target, deprecated),
+        Expr::Spread { operand, .. } => warn_expr_calls(operand, deprecated),
         Expr::IndexAccess { object, indices } => {
             warn_expr_calls(object, deprecated);
             for index in indices {

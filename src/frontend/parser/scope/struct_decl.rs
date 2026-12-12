@@ -46,7 +46,7 @@ impl Parser {
             fields: HashMap::new(), //[*] we will add all of variables in the struct
             methods: HashMap::new(), //[*]
             constructor_overloads: Vec::new(),
-            handles: Vec::new(),    //[*]
+            handles: Vec::new(), //[*]
             handle_signatures: HashMap::new(),
             vars: HashMap::new(), //[]
             variants: None,

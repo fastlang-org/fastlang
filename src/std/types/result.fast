@@ -8,6 +8,12 @@ public enum Result<T, E = char[]> -> {
 }
 
 public impl Result<T, E> -> {
+    fn is_ok() -> bool {
+        return this.is_Ok();
+    }
+    fn is_err() -> bool {
+        return this.is_Err();
+    }
     fn is_Ok() -> bool {
         match this {
             Ok(_) => return true,
@@ -53,6 +59,9 @@ public impl Result<T, E> -> {
                 return default_val;
             }
         }
+    }
+    fn unwrap_or(default_val: T) -> T {
+        return this.get_or(default_val);
     }
     fn get_else(fallback: fn<() -> T>) -> T {
         match this {

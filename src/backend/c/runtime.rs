@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum C99RuntimeHelper {
     StrEq,
+    AsStr,
     Exception,
 }
 
@@ -12,11 +13,35 @@ impl C99RuntimeHelper {
     pub fn code(self) -> &'static str {
         match self {
             Self::StrEq => {
-                r#"static inline int __fl_str_eq(const char *a, const char *b) {
+                r#"static int __fl_str_eq(const char *a, const char *b) {
     if (a == b) return 1;
     if (a == NULL || b == NULL) return 0;
     while (*a && *b) { if (*a++ != *b++) return 0; }
     return *a == *b;
+}
+"#
+            }
+            Self::AsStr => {
+                r#"typedef union {
+    long long signed_value;
+    unsigned long long unsigned_value;
+    double float_value;
+    char char_value;
+} __fl_as_str_value;
+static char* __fl_as_str_primitive(__fl_as_str_value value, int kind) {
+    int length;
+    if (kind == 0) length = snprintf(NULL, 0, "%lld", value.signed_value);
+    else if (kind == 1) length = snprintf(NULL, 0, "%llu", value.unsigned_value);
+    else if (kind == 2) length = snprintf(NULL, 0, "%.17g", value.float_value);
+    else length = snprintf(NULL, 0, "%c", (int)value.char_value);
+    if (length < 0) abort();
+    char* result = (char*)malloc((size_t)length + 1);
+    if (result == NULL) abort();
+    if (kind == 0) (void)snprintf(result, (size_t)length + 1, "%lld", value.signed_value);
+    else if (kind == 1) (void)snprintf(result, (size_t)length + 1, "%llu", value.unsigned_value);
+    else if (kind == 2) (void)snprintf(result, (size_t)length + 1, "%.17g", value.float_value);
+    else (void)snprintf(result, (size_t)length + 1, "%c", (int)value.char_value);
+    return result;
 }
 "#
             }
@@ -33,21 +58,16 @@ typedef struct {
     int32_t count;
 } __fast_label_limit_error;
 static __fast_label_limit_error __fast_label_limit_errors[FAST_EXC_MAX_DEPTH];
-static inline void __fast_runtime_keep_exception_state(void) {
-    (void)__fast_exc_bufs;
-    (void)__fast_exc_depth;
-    (void)__fast_exc_vals;
-    (void)__fast_exc_types;
+
+static int __fast_exc_push(void) {
     (void)__fast_label_limit_errors;
-}
-static inline int __fast_exc_push(void) {
     if (__fast_exc_depth >= FAST_EXC_MAX_DEPTH) return -1;
     return __fast_exc_depth++;
 }
-static inline void __fast_exc_pop(void) {
+static void __fast_exc_pop(void) {
     if (__fast_exc_depth > 0) __fast_exc_depth--;
 }
-static inline void __fast_exc_uncaught(const char* type_name, void* val) {
+static void __fast_exc_uncaught(const char* type_name, void* val) {
     (void)type_name;
     (void)val;
     fprintf(stderr, "\n[FastLang Runtime Panic] Uncaught Error\n");
@@ -60,13 +80,14 @@ static inline void __fast_exc_uncaught(const char* type_name, void* val) {
 
     pub fn dependencies(self) -> &'static [Self] {
         match self {
-            Self::StrEq | Self::Exception => &[],
+            Self::StrEq | Self::AsStr | Self::Exception => &[],
         }
     }
 
     fn includes(self) -> &'static [&'static str] {
         match self {
             Self::StrEq => &["<stddef.h>"],
+            Self::AsStr => &["<stddef.h>", "<stdio.h>", "<stdlib.h>"],
             Self::Exception => &["<stdint.h>", "<stdio.h>", "<stdlib.h>", "<setjmp.h>"],
         }
     }
@@ -80,7 +101,8 @@ pub fn c99_header_includes() -> &'static str {
 /// Standard includes needed by generated source bodies. Runtime helpers are
 /// emitted separately in `runtime.h` when referenced.
 pub fn c99_source_includes(_uses_exceptions: bool) -> String {
-    "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n".to_string()
+    "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n#include <stddef.h>\n"
+        .to_string()
 }
 
 /// Legacy API retained while generator call sites are migrated.

@@ -1,0 +1,49 @@
+import std::fmt::*;
+
+struct Record -> {
+    public -> {
+        int32 value = 0;
+    }
+}
+
+fn count_args<...T>(...args: ...T) -> int32 {
+    int32 count = 0;
+    for _arg in args {
+        count += 1;
+    }
+    return count;
+}
+
+fn printable_count<...T>(...args: ...T) -> int32 {
+    int32 count = 0;
+    for arg in args {
+        if (typeof(arg).printable()) {
+            count += 1;
+        }
+    }
+    return count;
+}
+
+fn print_args<...T>(...args: ...T) -> void {
+    for arg in args {
+        println(arg);
+    }
+}
+
+fn forward_args<...T>(...args: ...T) -> int32 {
+    return count_args(...args);
+}
+
+fn main() -> int32 {
+    Record record;
+    record.value = 9;
+    println("mixed count: ", count_args(12, "hello", true, record)); // EXPECT: mixed count: 4
+    println("printable count: ", printable_count(12, "hello", true, record)); // EXPECT: printable count: 3
+    print_args("text", 7, false);
+    // EXPECT: text
+    // EXPECT: 7
+    // EXPECT: false
+    int32 values[] = [1, 2, 3];
+    println("forwarded spread: ", forward_args(...values)); // EXPECT: forwarded spread: 3
+    return 0;
+}
