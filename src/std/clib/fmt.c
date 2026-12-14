@@ -1,3 +1,5 @@
+#include "fmt.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
@@ -7,74 +9,82 @@
 #include <windows.h>
 #endif
 
-#ifndef FASTLANG_UTF8_DEFINED
-#define FASTLANG_UTF8_DEFINED
-static void fastlang_enable_utf8_output(void) {
-#ifdef _WIN32
-    static int initialized = 0;
-    if (!initialized) {
-        SetConsoleOutputCP(CP_UTF8);
-        initialized = 1;
-    }
-#endif
-}
-#endif
-
 #ifndef __cplusplus
-void fast_println(const char* s) {
+
+static void fast_print_to(FILE *out, const char *s) {
     fastlang_enable_utf8_output();
-    if (s && *s) {
-        fputs(s, stdout);
+    if (s) {
+        fputs(s, out);
     }
-    putchar('\n');
+}
+
+static void fast_print_i64_to(FILE *out, long long v) {
+    fastlang_enable_utf8_output();
+    fprintf(out, "%lld", v);
+}
+
+static void fast_print_u64_to(FILE *out, unsigned long long v) {
+    fastlang_enable_utf8_output();
+    fprintf(out, "%llu", v);
+}
+
+static void fast_print_f64_to(FILE *out, double v) {
+    fastlang_enable_utf8_output();
+    fprintf(out, "%g", v);
+}
+
+static void fast_print_bool_to(FILE *out, int b) {
+    fastlang_enable_utf8_output();
+    fputs(b ? "true" : "false", out);
+}
+
+static void fast_print_char_to(FILE *out, int c) {
+    fastlang_enable_utf8_output();
+    fputc(c, out);
+}
+
+static void fast_print_ptr_to(FILE *out, const void *p) {
+    fastlang_enable_utf8_output();
+    if (!p) {
+        fputs("None", out);
+    } else {
+        fprintf(out, "%p", p);
+    }
+}
+
+void fast_print_str(const char *s) { fast_print_to(stdout, s); }
+void fast_print_i64(long long v) { fast_print_i64_to(stdout, v); }
+void fast_print_u64(unsigned long long v) { fast_print_u64_to(stdout, v); }
+void fast_print_f64(double v) { fast_print_f64_to(stdout, v); }
+void fast_print_bool(int b) { fast_print_bool_to(stdout, b); }
+void fast_print_char(int c) { fast_print_char_to(stdout, c); }
+void fast_print_ptr(const void *p) { fast_print_ptr_to(stdout, p); }
+void fast_print_nl(void) {
+    fastlang_enable_utf8_output();
+    fputc('\n', stdout);
     fflush(stdout);
 }
 
-void fast_print_int(long long val) {
+void fast_eprint_str(const char *s) { fast_print_to(stderr, s); }
+void fast_eprint_i64(long long v) { fast_print_i64_to(stderr, v); }
+void fast_eprint_u64(unsigned long long v) { fast_print_u64_to(stderr, v); }
+void fast_eprint_f64(double v) { fast_print_f64_to(stderr, v); }
+void fast_eprint_bool(int b) { fast_print_bool_to(stderr, b); }
+void fast_eprint_char(int c) { fast_print_char_to(stderr, c); }
+void fast_eprint_ptr(const void *p) { fast_print_ptr_to(stderr, p); }
+void fast_eprint_nl(void) {
     fastlang_enable_utf8_output();
-    printf("%lld", val);
+    fputc('\n', stderr);
+    fflush(stderr);
 }
 
-void fast_print_uint(unsigned long long val) {
+char *fast_input(const char *prompt) {
     fastlang_enable_utf8_output();
-    printf("%llu", val);
-}
-
-void fast_print_double(double val) {
-    fastlang_enable_utf8_output();
-    printf("%g", val);
-}
-
-void fast_print_char(int c) {
-    fastlang_enable_utf8_output();
-    putchar(c);
-}
-
-void fast_print_bool(int b) {
-    fastlang_enable_utf8_output();
-    fputs(b ? "true" : "false", stdout);
-}
-
-void fast_print_str(const char* s) {
-    fastlang_enable_utf8_output();
-    if (s) {
-        fputs(s, stdout);
-    }
-}
-
-void fast_print(const char* s) {
-    fastlang_enable_utf8_output();
-    if (s) {
-        fputs(s, stdout);
-    }
-}
-
-char* fast_input(const char* prompt) {
     if (prompt && *prompt) {
         fputs(prompt, stdout);
         fflush(stdout);
     }
-    char buf[1024];
+    char buf[4096];
     if (fgets(buf, sizeof(buf), stdin)) {
         size_t len = 0;
         while (buf[len] != '\0') len++;
@@ -82,7 +92,11 @@ char* fast_input(const char* prompt) {
             buf[len - 1] = '\0';
             len--;
         }
-        char* res = (char*)malloc(len + 1);
+        if (len > 0 && buf[len - 1] == '\r') {
+            buf[len - 1] = '\0';
+            len--;
+        }
+        char *res = (char *)malloc(len + 1);
         if (res) {
             for (size_t i = 0; i <= len; i++) {
                 res[i] = buf[i];
@@ -90,8 +104,8 @@ char* fast_input(const char* prompt) {
         }
         return res;
     }
-    char* empty = (char*)malloc(1);
-    if (empty) empty[0] = '\0';
+    static char empty[] = "";
     return empty;
 }
+
 #endif

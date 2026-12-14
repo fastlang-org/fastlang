@@ -1,0 +1,12 @@
+// Multi-module C99 build: each reachable module is emitted as a real
+// build/lib/<module>.{h,c} translation unit and linked with the entry file.
+import "tests/c99/helpers/emit_mod_a";
+import "tests/c99/helpers/emit_mod_b";
+import std::fmt::*;
+
+fn main() -> int32 {
+    emit_mod_a::EmitPoint p = emit_mod_a::emit_make(20, 22);
+    println(emit_mod_a::emit_sum(p)); // EXPECT: 42
+    println(emit_mod_b::emit_double(21)); // EXPECT: 42
+    return 0;
+}

@@ -1,0 +1,194 @@
+// HTTP response type, WebAction and FastReact content injection.
+import std::net::*;
+import std::thread::*;
+import std::types::*;
+import std::document::*;
+import std::error::*;
+import std::fmt::*;
+
+import std::io::*;
+
+public http:: {
+fn _inject_fastreact_script(html: str) -> str {
+    str tag = "</head>";
+    int32 pos = -1;
+    if (html.len >= tag.len) {
+        for (int32 i = 0; i <= html.len - tag.len; i = i + 1) {
+            bool matched = true;
+            for (int32 j = 0; j < tag.len; j = j + 1) {
+                if (html[i + j] != tag[j]) {
+                    matched = false;
+                    break;
+                }
+            }
+            if (matched) {
+                pos = i;
+                break;
+            }
+        }
+    }
+    if (pos == -1) {
+        return html;
+    }
+    str needle = "htmx";
+    bool has_htmx = false;
+    if (html.len >= needle.len) {
+        for (int32 i = 0; i <= html.len - needle.len; i = i + 1) {
+            bool m = true;
+            for (int32 j = 0; j < needle.len; j = j + 1) {
+                if (html[i + j] != needle[j]) {
+                    m = false;
+                    break;
+                }
+            }
+            if (m) {
+                has_htmx = true;
+                break;
+            }
+        }
+    }
+    if (has_htmx) {
+        return html;
+    }
+    str script = "<script src=\"https://unpkg.com/htmx.org@1.9.10\"></script>\n";
+    char pre[] = new char[](pos);
+    for (int32 i = 0; i < pos; i = i + 1) {
+        pre[i] = html[i];
+    }
+    int32 post_len = html.len - pos;
+    char post[] = new char[](post_len);
+    for (int32 i = 0; i < post_len; i = i + 1) {
+        post[i] = html[pos + i];
+    }
+    return pre + script + post;
+}
+
+public struct WebAction -> {
+    public -> {
+        str target = "";
+        str swap = "outerHTML";
+        Document content = Document::Html(DocumentPayload {
+            name = ".html",
+            content = "",
+            created = Time::now(),
+            updated = Time::now(),
+        });
+
+        fn render() -> str {
+            return this.content.as_str();
+        }
+    }
+}
+
+public fn action(target: str, swap: str, content: Document) -> WebAction {
+    WebAction act = new WebAction();
+    act.target = target;
+    act.swap = swap;
+    act.content = content;
+    return act;
+}
+
+public fn action(target: str, content: Document) -> WebAction {
+    WebAction act = new WebAction();
+    act.target = target;
+    act.swap = "outerHTML";
+    act.content = content;
+    return act;
+}
+
+public fn action(target: str, swap: str, content: HtmlDocument) -> WebAction {
+    return action(target, swap, content.to_document());
+}
+
+public fn action(target: str, content: HtmlDocument) -> WebAction {
+    return action(target, content.to_document());
+}
+
+public struct HttpResponse -> {
+    public -> {
+        int32 client_fd = -1;
+
+        fn send(content: str, content_type: str := "text/plain") -> void {
+            if (this.client_fd != -1) {
+                str header = "HTTP/1.1 200 OK\r\nContent-Type: " + content_type + "\r\nContent-Length: " + content.len + "\r\nConnection: close\r\n\r\n";
+                str full_response = header + content;
+                net::write(this.client_fd, full_response, full_response.len);
+                net::close(this.client_fd);
+                this.client_fd = -1;
+            }
+        }
+
+        fn redirect(location: str) -> void {
+            if (this.client_fd != -1) {
+                str full_response = "HTTP/1.1 302 Found\r\nLocation: " + location + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+                net::write(this.client_fd, full_response, full_response.len);
+                net::close(this.client_fd);
+                this.client_fd = -1;
+            }
+        }
+
+        fn send_u(content: uchar[], content_type: str := "text/html; charset=utf-8") -> void {
+            str utf8_content = io::to_utf8(content);
+            this.send(utf8_content, content_type);
+        }
+
+        fn send_html(doc: HtmlDocument) -> void {
+            this.send(_inject_fastreact_script(doc.render()), "text/html; charset=utf-8");
+        }
+
+        fn send_html(doc: Document) -> void {
+            this.send_doc(doc);
+        }
+
+        fn send_page(doc: HtmlDocument) -> void {
+            this.send(_inject_fastreact_script(doc.render()), "text/html; charset=utf-8");
+        }
+
+        fn send_page(doc: Document) -> void {
+            this.send(_inject_fastreact_script(doc.as_str()), "text/html; charset=utf-8");
+        }
+
+        fn send_component(comp: HtmlDocument) -> void {
+            this.send(comp.render(), "text/html; charset=utf-8");
+        }
+
+        fn send_component(comp: Document) -> void {
+            this.send(comp.as_str(), "text/html; charset=utf-8");
+        }
+
+        fn send_action(act: WebAction) -> void {
+            if (this.client_fd != -1) {
+                str body = act.render();
+                str headers = "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n";
+                if (act.target.len > 0) {
+                    headers = headers + "HX-Retarget: " + act.target + "\r\n";
+                }
+                if (act.swap.len > 0) {
+                    headers = headers + "HX-Reswap: " + act.swap + "\r\n";
+                }
+                headers = headers + "Content-Length: " + body.len + "\r\nConnection: close\r\n\r\n";
+                str full_response = headers + body;
+                net::write(this.client_fd, full_response, full_response.len);
+                net::close(this.client_fd);
+                this.client_fd = -1;
+            }
+        }
+
+
+        fn send_json(doc: Document) -> void {
+            this.send(doc.as_str(), "application/json");
+        }
+
+        fn send_doc(doc: Document) -> void {
+            str ct = "text/plain";
+            match doc {
+                Html(p) => { ct = "text/html; charset=utf-8"; }
+                Json(p) => { ct = "application/json"; }
+                Toml(p) => { ct = "application/toml"; }
+                Raw(p)  => { ct = "text/plain"; }
+            }
+            this.send(doc.as_str(), ct);
+        }
+    }
+}
+}

@@ -7,7 +7,7 @@ import @c "clib/io.h";
 using document;
 
 public io:: {
-extern @c :: {
+extern @c "clib/io.h" :: {
     fn fast_open(path: str, flags: int32, mode: int32) -> int32;
     fn fast_close(fd: int32) -> int32;
     fn fast_read(fd: int32, buf: auto, count: usize) -> usize;
@@ -17,21 +17,9 @@ extern @c :: {
     fn fast_uchar_to_utf8(u: auto) -> str;
 }
 
-public @sys :: {
-    fn open(path: str, flags: int32, mode: int32) -> int32;
-    fn close(fd: int32) -> int32;
-    fn read(fd: int32, buf: auto, count: usize) -> usize;
-    fn write(fd: int32, buf: auto, count: usize) -> usize;
-    fn read_all(path: str) -> str;
-}
-
 // Layer 1: Low-level syscalls
 public fn sys_open(path: str, flags: int32 := 0, mode: int32 := 0) -> int32 {
-    if (@compile::backend() == Backend::Cpp) {
-        return @c::fast_open(path, flags, mode);
-    } else {
-        return @sys::open(path, flags, mode);
-    }
+    return @c::fast_open(path, flags, mode);
 }
 
 public fn c_open(path: str, flags: int32 := 0, mode: int32 := 0) -> int32 {
@@ -39,11 +27,7 @@ public fn c_open(path: str, flags: int32 := 0, mode: int32 := 0) -> int32 {
 }
 
 public fn sys_close(fd: int32) -> int32 {
-    if (@compile::backend() == Backend::Cpp) {
-        return @c::fast_close(fd);
-    } else {
-        return @sys::close(fd);
-    }
+    return @c::fast_close(fd);
 }
 
 public fn close(fd: int32) -> int32 {
@@ -51,11 +35,7 @@ public fn close(fd: int32) -> int32 {
 }
 
 public fn sys_read(fd: int32, buf: auto, count: usize) -> usize {
-    if (@compile::backend() == Backend::Cpp) {
-        return @c::fast_read(fd, buf, count);
-    } else {
-        return @sys::read(fd, buf, count);
-    }
+    return @c::fast_read(fd, buf, count);
 }
 
 public fn read(fd: int32, buf: auto, count: usize) -> usize {
@@ -63,11 +43,7 @@ public fn read(fd: int32, buf: auto, count: usize) -> usize {
 }
 
 public fn sys_write(fd: int32, buf: auto, count: usize) -> usize {
-    if (@compile::backend() == Backend::Cpp) {
-        return @c::fast_write(fd, buf, count);
-    } else {
-        return @sys::write(fd, buf, count);
-    }
+    return @c::fast_write(fd, buf, count);
 }
 
 public fn write(fd: int32, buf: auto, count: usize) -> usize {
@@ -75,11 +51,7 @@ public fn write(fd: int32, buf: auto, count: usize) -> usize {
 }
 
 public fn sys_read_all(path: str) -> str {
-    if (@compile::backend() == Backend::Cpp) {
-        return @c::fast_read_all(path);
-    } else {
-        return @sys::read_all(path);
-    }
+    return @c::fast_read_all(path);
 }
 
 public fn read_all(path: str) -> str {

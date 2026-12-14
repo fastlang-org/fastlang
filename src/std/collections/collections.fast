@@ -1,0 +1,19 @@
+// Standard Library: Unified Collections (List, HashSet, HashMap)
+// Directory-module entry: re-exports the split submodules.
+public import std::collections::list::*;
+public import std::collections::set::*;
+public import std::collections::map::*;
+
+macro _map_<K,V> [map : ident]{
+    ...[
+        [key  : K]&[:][val: V]
+    ]
+} -> {
+    int i = 0;
+    for k in key {
+        return in {
+            map.insert(k, val[i]);
+        }
+        i++;
+    }
+}

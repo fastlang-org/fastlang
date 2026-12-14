@@ -1,0 +1,21 @@
+// Generic struct/enum monomorphization in C99: user-defined `Box<T>` and
+// `Either<L, R>` (defined in an imported module) instantiate concrete C
+// types with their impl methods.
+import "tests/c99/helpers/generic_mod";
+import std::fmt::*;
+
+fn main() -> int32 {
+    Box<int32> a = Box<int32>(5);
+    Box<int32> b = Box<int32>(9);
+    b.set(11);
+    println(a.get(), " ", b.get()); // EXPECT: 5 11
+    Either<int32, char[]> e = generic_mod::make_left(3);
+    println(e.is_left()); // EXPECT: true
+    println(e.unwrap_left()); // EXPECT: 3
+    Either<int32, char[]> f = generic_mod::make_right("hi");
+    println(f.is_left()); // EXPECT: false
+    println(f.unwrap_left()); // EXPECT: 0
+    Box<char[]> s = Box<char[]>("yo");
+    println(s.get()); // EXPECT: yo
+    return 0;
+}

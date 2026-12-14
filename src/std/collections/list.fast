@@ -1,0 +1,283 @@
+// Standard Library: Singly-linked list, node and list iterator.
+import std::error::*;
+
+
+public struct node<T> -> {
+    private -> {
+        T value;
+        Option<mutRef<node<T>>> next = None;
+    }
+    public -> {
+        fn get_value() -> T {
+            return this.value;
+        }
+        fn set_value(v: T) -> void {
+            this.value = v;
+        }
+        fn get_next() -> Option<mutRef<node<T>>> {
+            return this.next;
+        }
+        fn set_next(n: Option<mutRef<node<T>>>) -> void {
+            this.next = n;
+        }
+        fn value_mut() -> mutRef<T> {
+            mutRef<T> r;
+            r.ptr = &this.value;
+            return r;
+        }
+        fn as_str() -> str {
+            return "{ value: " + this.value + ", next: " + this.next.as_str() + " }";
+        }
+    }
+    handle -> {
+        fn drop() -> void {
+            if (this.next.is_Some()) {
+                del this.next;
+            }
+        }
+        fn display() -> char[] {
+            return this.as_str();
+        }
+    }
+}
+
+public impl node<T> -> {
+    fn init(v: T) -> node<T> {
+        this.value = v;
+        this.next = None;
+        return this;
+    }
+}
+
+public blueprint list_iter<T> -> {
+    Option<mutRef<node<T>>> current = None;
+}
+
+public impl list_iter<T> -> {
+    handle -> {
+        fn is_done_iter() -> bool {
+            return this.current.is_None();
+        }
+        fn next() -> T {
+            (c, ok) := this.current.get();
+            if (!ok) {
+                throw new Error("Cannot advance an exhausted list iterator");
+            }
+            T val = c.get_value();
+            this.current = c.get_next();
+            return val;
+        }
+    }
+}
+
+public struct list<T> -> {
+    private -> {
+        Option<mutRef<node<T>>> head = None;
+        Option<mutRef<node<T>>> current = None;
+        usize length = 0;
+    }
+    public -> {
+      fn set_head(node_ptr: Option<mutRef<node<T>>>) -> void {
+        if (this.head.is_Some()) {
+            del this.head;
+        }
+        this.head = node_ptr;
+        this.length = this.length + 1;
+      }
+      fn get_head() -> Option<mutRef<node<T>>> {
+        return this.head;
+      }
+      fn push(item: T) -> void {
+        match (this.head) -> {
+          None => {
+            mutRef<node<T>> new_node = new node<T>(item);
+            this.head = Some(new_node);
+            this.length = this.length + 1;
+          }
+          Some(h) => {
+            mutRef<node<T>> new_node = new node<T>(item);
+            new_node.set_next(Some(h));
+            this.head = Some(new_node);
+            this.length = this.length + 1;
+          }
+        }
+      }
+      fn pop() -> Option<T> {
+        match (this.head) -> {
+          Some(h) => {
+            mutRef<node<T>> temp = h;
+            this.head = temp.get_next();
+            T val = temp.get_value();
+            del temp;
+            this.length = this.length - 1;
+            return Some(val);
+          }
+          None => {
+            return None;
+          }
+        }
+      }
+
+      fn extend_from_array(arr: T[]) -> void {
+        for (usize i = 0; i < arr.len; i = i + 1) -> {
+          this.push(arr[i]);
+        }
+      }
+      fn sort(compare: lambda<(T, T) -> int32>) -> void {
+        // Bubble sort swapping node values (relinking nodes would need
+        // prev pointers the list does not store).
+        bool swapped = true;
+        while (swapped) -> {
+          swapped = false;
+          match (this.head) -> {
+            Some(h) => {
+              mutRef<node<T>> temp = h;
+              while (temp.get_next().is_Some()) -> {
+                mutRef<node<T>> next = temp.get_next().get_or();
+                if (compare(temp.get_value(), next.get_value()) > 0) -> {
+                  T a = temp.get_value();
+                  temp.set_value(next.get_value());
+                  next.set_value(a);
+                  swapped = true;
+                }
+                temp = next;
+              }
+            },
+            None => {}
+          }
+        }
+      }
+      fn contains(item: T) -> bool {
+        match (this.head) -> {
+          Some(h) => {
+            mutRef<node<T>> temp = h;
+            if (temp.get_value() == item) {
+              return true;
+            }
+            while (temp.get_next().is_Some()) -> {
+              temp = temp.get_next().get_or();
+              if (temp.get_value() == item) {
+                return true;
+              }
+            }
+            return false;
+          }
+          None => {
+            return false;
+          }
+        }
+      }
+      fn remove_first(item: T) -> bool {
+        bool found = false;
+        match (this.head) -> {
+          Some(h) => {
+            if (h.get_value() == item) {
+              this.pop();
+              return true;
+            }
+            mutRef<node<T>> prev = h;
+            while (prev.get_next().is_Some()) -> {
+              mutRef<node<T>> curr = prev.get_next().get_or();
+              if (curr.get_value() == item) {
+                found = true;
+                prev.set_next(curr.get_next());
+                break;
+              }
+              prev = curr;
+            }
+          },
+          None => {}
+        }
+        if (found) {
+          this.length = this.length - 1;
+        }
+        return found;
+      }
+      fn size() -> usize {
+        return this.length;
+      }
+      fn as_array() -> T[] {
+        T arr[] = new T[this.length];
+        for (usize i = 0; i < this.length; i++) -> {
+          (popped, ok) := this.pop().get();
+          if (!ok) {
+            throw new Error("List changed while converting to an array");
+          }
+          arr[i] = popped;
+        }
+        return arr;
+      }
+      fn as_str() -> str {
+        str result = "[";
+        match (this.head) -> {
+          Some(h) => {
+            mutRef<node<T>> temp = h;
+            result = result + temp.get_value().as_str();
+            this.current = temp.get_next();
+            while (this.current.is_Some()) -> {
+              temp = this.current.get_or();
+              result = result + ", " + temp.get_value().as_str();
+              this.current = temp.get_next();
+            }
+          }
+          None => {}
+        }
+        result = result + "]";
+        return result;
+      }
+    }
+    handle -> {
+      fn index_access(index: usize) -> Option<mutRef<T>> {
+           mutRef<node<T>> cur;
+           match (this.head) -> {
+             Some(h) => { cur = h; },
+             None => { return None; },
+           }
+           usize i = 0;
+           while (i < index) -> {
+             match (cur.get_next()) -> {
+               Some(n) => { cur = n; },
+               None => { return None; },
+             }
+             i = i + 1;
+           }
+           return Some(cur.value_mut());
+      }
+      fn arrow(arr: T[]) -> void {
+        this.extend_from_array(arr);
+      }
+      fn arrow_assign(arr: T[]) -> void {
+        this.extend_from_array(arr);
+      }
+      fn iter() -> list_iter<T> {
+        list_iter<T> it;
+        it.current = this.head;
+        return it;
+      }
+      fn drop() -> void {
+          del this.head;
+          if(this.current.is_Some()){
+            del this.current;
+          }
+      }
+      fn display() -> char[] {
+          return this.as_str();
+      }
+    }
+}
+
+public impl list<T> -> {
+    fn init() -> list<T> {
+        this.head = None;
+        this.current = None;
+        this.length = 0;
+        return this;
+    }
+    fn init(arr: T[]) -> list<T> {
+        this.head = None;
+        this.current = None;
+        this.length = 0;
+        this.extend_from_array(arr);
+        return this;
+    }
+}

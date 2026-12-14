@@ -1,23 +1,15 @@
 
 import @c "clib/io.h";
 
-public @sys :: {
-    fn alloc(size: usize) -> auto;
-    fn free(ptr: auto) -> void;
+extern @c "clib/io.h" :: {
+    fn fast_alloc(size: usize) -> auto;
+    fn fast_free(ptr: auto) -> void;
 }
 
 public fn alloc(s: usize) -> auto {
-    if (@compile::backend() == Backend::Cpp) {
-        return @c::fast_alloc(s);
-    } else {
-        return @sys::alloc(s);
-    }
+    return @c::fast_alloc(s);
 }
 
 public fn free(ptr: auto) -> void {
-    if (@compile::backend() == Backend::Cpp) {
-        @c::fast_free(ptr);
-    } else {
-        @sys::free(ptr);
-    }
+    @c::fast_free(ptr);
 }

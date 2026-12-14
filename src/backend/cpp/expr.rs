@@ -186,6 +186,9 @@ impl CodeGenerator {
                 }
             }
             Expr::Identifier(name) => {
+                if let Some(variant) = self.expected_variant_expr(name) {
+                    return variant;
+                }
                 cpp_safe_name(self.extern_symbols.get(name).map_or(name, String::as_str))
             }
             Expr::Label(name) => {
@@ -205,8 +208,43 @@ impl CodeGenerator {
                 operator,
                 right,
             } => {
-                let l = self.visit_expression(left);
-                let r = self.visit_expression(right);
+                // `this` is a pointer inside member functions; value contexts
+                // (arithmetic, comparisons, operator dispatch) need `(*this)`.
+                let this_val = if self.in_primitive_impl {
+                    "__this".to_string()
+                } else {
+                    "(*this)".to_string()
+                };
+                // For `==`/`!=`, propagate a `__fl_*` operand type as the
+                // expected type of the other operand so bare enum variant
+                // constructors (`Some(10)`, `None`) resolve correctly.
+                let is_eq = matches!(operator.as_str(), "==" | "!=");
+                let eq_left_expected = if is_eq {
+                    self.operand_cpp_type(right)
+                        .filter(|t| t.starts_with("__fl_"))
+                } else {
+                    None
+                };
+                let eq_right_expected = if is_eq {
+                    self.operand_cpp_type(left)
+                        .filter(|t| t.starts_with("__fl_"))
+                } else {
+                    None
+                };
+                let saved_expected = self.expected_type_name.take();
+                self.expected_type_name = eq_left_expected.clone().or(saved_expected.clone());
+                let l = if matches!(&**left, Expr::This) {
+                    this_val.clone()
+                } else {
+                    self.visit_expression(left)
+                };
+                self.expected_type_name = eq_right_expected.clone().or(saved_expected.clone());
+                let r = if matches!(&**right, Expr::This) {
+                    this_val
+                } else {
+                    self.visit_expression(right)
+                };
+                self.expected_type_name = saved_expected;
                 if operator == "->" {
                     let l_type = if let Expr::Identifier(var_name) = &**left {
                         self.vars.get(var_name).cloned()
@@ -412,6 +450,55 @@ impl CodeGenerator {
                     && self.variadic_item_vars.contains(name)
                 {
                     return format!("fastlang_type_printable<decltype({})>()", name);
+                }
+                // Bare enum variant constructor (`Some(42)`, `Ok(x)`) resolved
+                // against the expected monomorphized `__fl_*` enum type.
+                if let Expr::Identifier(name) = &**callee
+                    && let Some(expected) = self.expected_type_name.clone()
+                    && expected.starts_with("__fl_")
+                    && self
+                        .enum_variant_defs
+                        .get(&expected)
+                        .is_some_and(|vs| vs.iter().any(|v| v.name == *name))
+                {
+                    if self.simple_enum_types.contains(&expected) {
+                        return format!("{}::{}", expected, name);
+                    }
+                    let args_code = self.visit_call_arguments(args);
+                    return format!("{}::{}({})", expected, name, args_code.join(", "));
+                }
+                // Generic struct instantiation `Box<int32>(args)` lowered to a
+                // concrete `__fl_struct_*` aggregate initialization.
+                if let Expr::Identifier(name) = &**callee
+                    && !generics.is_empty()
+                {
+                    use crate::middle_end::monomorphize as mono;
+                    let leaf = name.rsplit("::").next().unwrap_or(name);
+                    for cand in [
+                        mono::mono_struct_name(leaf, generics),
+                        mono::mono_enum_name(leaf, generics),
+                        mono::mono_enum_name(leaf, &mono::generic_enum_args(leaf, generics)),
+                    ] {
+                        if self.is_known_type_name(&cand) {
+                            let args_code = self.visit_call_arguments(args);
+                            // C++20 aggregates reject user-declared ctors, so
+                            // `T{...}` cannot initialize `__fl_*` structs in
+                            // expression position; assign fields positionally
+                            // inside a lambda instead.
+                            let field_order = self
+                                .struct_field_order
+                                .get(&cand)
+                                .cloned()
+                                .unwrap_or_default();
+                            let mut body = format!("{} __o{{}};", cand);
+                            for (i, arg) in args_code.iter().enumerate() {
+                                if let Some(fname) = field_order.get(i) {
+                                    body.push_str(&format!(" __o.{} = {};", fname, arg));
+                                }
+                            }
+                            return format!("([&]() {{ {} return __o; }}())", body);
+                        }
+                    }
                 }
                 if let Expr::IndexAccess { object, indices } = &**callee {
                     let obj_code = self.visit_expression(object);
@@ -707,6 +794,8 @@ impl CodeGenerator {
                             clean_prop.to_string()
                         } else if namespace == "@sys" {
                             format!("fast_{}", clean_prop)
+                        } else if let Some(mono) = self.resolve_mono_type_name(namespace) {
+                            format!("{}::{}", mono, clean_prop)
                         } else {
                             let effective_ns = if namespace.starts_with("std::") {
                                 namespace.replacen("std::", "fast_std::", 1)
@@ -754,9 +843,8 @@ impl CodeGenerator {
             }
             Expr::Instantiate { target, args } => {
                 let target_code = self.visit_expression(target);
-                if args.len() == 1 && matches!(args[0], Expr::ObjectLiteral(_)) {
-                    if let Expr::ObjectLiteral(ref stmts) = args[0] {
-                        if target_code.contains("::") {
+                if args.len() == 1 && let Expr::ObjectLiteral(ref stmts) = args[0] {
+                    if target_code.contains("::") {
                             let parts: Vec<&str> = target_code.split("::").collect();
                             if parts.len() == 2 && self.enum_types.contains(parts[0]) {
                                 let enum_name = parts[0];
@@ -914,7 +1002,6 @@ impl CodeGenerator {
                         ));
                         return struct_code;
                     }
-                }
                 let mut args_code = Vec::new();
                 for arg in args {
                     args_code.push(self.visit_expression(arg));
@@ -923,10 +1010,10 @@ impl CodeGenerator {
                 format!("{}({})", target_code, args_code.join(", "))
             }
             Expr::PropertyAccess { object, property } => {
-                if property == "default" {
-                    if let Some(cpp_t) = self.extract_cpp_type_from_expr(object) {
-                        return format!("fastlang_type_default<{}>()", cpp_t);
-                    }
+                if property == "default"
+                    && let Some(cpp_t) = self.extract_cpp_type_from_expr(object)
+                {
+                    return format!("fastlang_type_default<{}>()", cpp_t);
                 }
                 if property == "len" {
                     let obj_code = self.visit_expression(object);
@@ -987,6 +1074,8 @@ impl CodeGenerator {
                     format!("fast_{}", prop_code)
                 } else if namespace.starts_with('@') {
                     format!("this->{}", prop_code)
+                } else if let Some(mono) = self.resolve_mono_type_name(namespace) {
+                    format!("{}::{}()", mono, prop_code.trim_end_matches("()"))
                 } else if self.payload_enum_types.contains(namespace) {
                     format!("{}::{}()", namespace, prop_code)
                 } else {
@@ -1392,6 +1481,173 @@ impl CodeGenerator {
         }
     }
 
+    /// `__fl_*` concrete type names whose FastLang source name matches
+    /// `source` (compared on the last `::` segment, generic args stripped).
+    fn mono_types_for_source(&self, source: &str) -> Vec<String> {
+        let leaf = source
+            .rsplit("::")
+            .next()
+            .unwrap_or(source)
+            .split('<')
+            .next()
+            .unwrap_or(source)
+            .trim();
+        let mut out: Vec<String> = self
+            .enum_types
+            .iter()
+            .chain(self.payload_enum_types.iter())
+            .chain(self.simple_enum_types.iter())
+            .chain(self.struct_field_types.keys())
+            .chain(self.type_own_members.keys())
+            .filter(|name| name.starts_with("__fl_"))
+            .filter(|name| {
+                crate::middle_end::monomorphize::mono_source_name(name).as_deref() == Some(leaf)
+            })
+            .cloned()
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Best-effort C++ type name of a simple operand expression (variables,
+    /// `this`, and struct field accesses). Used to propagate `__fl_*`
+    /// monomorphized enum types into sibling operands of `==`/`!=`.
+    fn operand_cpp_type(&self, expr: &Expr) -> Option<String> {
+        match expr {
+            Expr::Identifier(name) => self.vars.get(name).cloned(),
+            Expr::This => self.current_type_name.clone(),
+            Expr::PropertyAccess { object, property } => {
+                if matches!(**object, Expr::This) {
+                    self.current_type_name.as_ref().and_then(|cls| {
+                        self.struct_field_types
+                            .get(cls)
+                            .and_then(|fields| fields.get(property).cloned())
+                    })
+                } else if let Expr::Identifier(obj_name) = &**object {
+                    self.vars.get(obj_name.as_str()).and_then(|obj_ty| {
+                        let base = Self::clean_type_name(obj_ty);
+                        self.struct_field_types
+                            .get(&base)
+                            .and_then(|fields| fields.get(property).cloned())
+                    })
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether `name` is a known emitted type in this generator.
+    fn is_known_type_name(&self, name: &str) -> bool {
+        self.enum_types.contains(name)
+            || self.payload_enum_types.contains(name)
+            || self.simple_enum_types.contains(name)
+            || self.struct_field_types.contains_key(name)
+            || self.type_own_members.contains_key(name)
+    }
+
+    /// Splits a top-level comma-separated generic argument list.
+    fn split_generic_args_str(args: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut depth = 0i32;
+        let mut cur = String::new();
+        for c in args.chars() {
+            match c {
+                '<' | '(' | '[' => {
+                    depth += 1;
+                    cur.push(c);
+                }
+                '>' | ')' | ']' => {
+                    depth -= 1;
+                    cur.push(c);
+                }
+                ',' if depth == 0 => {
+                    out.push(cur.trim().to_string());
+                    cur.clear();
+                }
+                _ => cur.push(c),
+            }
+        }
+        if !cur.trim().is_empty() {
+            out.push(cur.trim().to_string());
+        }
+        out
+    }
+
+    /// Resolves a source type spelling used as a namespace (e.g. `Option` in
+    /// `Option::None`, or `Box<int32>` in `Box<int32>::init`) to the concrete
+    /// `__fl_*` type, preferring the type currently being emitted and falling
+    /// back to a unique candidate.
+    fn resolve_mono_type_name(&self, source: &str) -> Option<String> {
+        use crate::middle_end::monomorphize as mono;
+        // Already-monomorphized `__fl_*` spelling (e.g. produced by
+        // compile-time `T.default()` resolution).
+        if source.starts_with("__fl_") && self.is_known_type_name(source) {
+            return Some(source.to_string());
+        }
+        // Explicit instantiation spelling `path::Name<args>`: compute the
+        // mangled name directly so multiple instantiations disambiguate.
+        if let Some(open) = source.find('<')
+            && source.ends_with('>')
+        {
+            let name_part = source[..open].trim();
+            let args_str = &source[open + 1..source.len() - 1];
+            let name_leaf = name_part.rsplit("::").next().unwrap_or(name_part);
+            let args: Vec<BaseType> = Self::split_generic_args_str(args_str)
+                .iter()
+                .map(|a| BaseType::from_str(a))
+                .collect();
+            let mut candidates = vec![
+                mono::mono_struct_name(name_leaf, &args),
+                mono::mono_enum_name(name_leaf, &args),
+                mono::mono_enum_name(name_leaf, &mono::generic_enum_args(name_leaf, &args)),
+            ];
+            for name in [name_part, name_leaf] {
+                for arg_set in [&args, &mono::generic_enum_args(name_leaf, &args)] {
+                    if let Some(alias) = mono::lookup_generic_type_alias(name, arg_set) {
+                        candidates.push(alias);
+                    }
+                }
+            }
+            candidates.sort();
+            candidates.dedup();
+            if let Some(found) = candidates.iter().find(|c| self.is_known_type_name(c)) {
+                return Some(found.clone());
+            }
+        }
+        let candidates = self.mono_types_for_source(source);
+        if candidates.is_empty() {
+            return None;
+        }
+        if let Some(cur) = &self.current_type_name
+            && candidates.iter().any(|c| c == cur)
+        {
+            return Some(cur.clone());
+        }
+        (candidates.len() == 1).then(|| candidates[0].clone())
+    }
+
+    /// When the expected type is a `__fl_*` enum declaring `variant`, returns
+    /// the qualified variant reference (`Enum::Variant` for simple enums,
+    /// `Enum::Variant()` for payload-carrying variants).
+    fn expected_variant_expr(&self, variant: &str) -> Option<String> {
+        let expected = self.expected_type_name.as_deref()?;
+        if !expected.starts_with("__fl_") {
+            return None;
+        }
+        let variants = self.enum_variant_defs.get(expected)?;
+        if !variants.iter().any(|v| v.name == variant) {
+            return None;
+        }
+        if self.simple_enum_types.contains(expected) {
+            Some(format!("{}::{}", expected, variant))
+        } else {
+            Some(format!("{}::{}()", expected, variant))
+        }
+    }
+
     /// Resolves an expression's C++ type name with generic substitution
     /// through field/method chains (e.g. `prev.ptr->get_next()`).
     pub fn resolve_expr_type_name(&mut self, expr: &Expr) -> Option<String> {
@@ -1584,12 +1840,11 @@ impl CodeGenerator {
             }
             Expr::PropertyAccess { object, property } => {
                 if matches!(**object, Expr::This) {
-                    if let Some(cls) = &self.current_type_name {
-                        if let Some(fields) = self.struct_field_types.get(cls) {
-                            if let Some(ft) = fields.get(property) {
-                                return Some(ft.clone());
-                            }
-                        }
+                    if let Some(cls) = &self.current_type_name
+                        && let Some(fields) = self.struct_field_types.get(cls)
+                        && let Some(ft) = fields.get(property)
+                    {
+                        return Some(ft.clone());
                     }
                     if let Some(ft) = self.vars.get(&format!("this->{}", property)) {
                         return Some(ft.clone());
@@ -1604,10 +1859,10 @@ impl CodeGenerator {
                         .split('<')
                         .next()
                         .unwrap_or(&parent_type);
-                    if let Some(fields) = self.struct_field_types.get(clean_target) {
-                        if let Some(ft) = fields.get(property) {
-                            return Some(ft.clone());
-                        }
+                    if let Some(fields) = self.struct_field_types.get(clean_target)
+                        && let Some(ft) = fields.get(property)
+                    {
+                        return Some(ft.clone());
                     }
                 }
 

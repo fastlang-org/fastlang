@@ -180,14 +180,14 @@ impl SemanticAnalyzer {
                 &self.diagnostics.current_file
             };
             eprintln!("  --> {}:{}:{}", file_display, l, c);
-            if let Some(ref src) = self.diagnostics.source_code {
-                if let Some(line_str) = src.lines().nth(l.saturating_sub(1)) {
-                    let pad = " ".repeat(format!("{}", l).len());
-                    eprintln!("   {} |", pad);
-                    eprintln!("{} | {}", l, line_str);
-                    let caret_pad = " ".repeat(c.saturating_sub(1));
-                    eprintln!("   {} | {}^{}", pad, caret_pad, "~".repeat(4));
-                }
+            if let Some(ref src) = self.diagnostics.source_code
+                && let Some(line_str) = src.lines().nth(l.saturating_sub(1))
+            {
+                let pad = " ".repeat(format!("{}", l).len());
+                eprintln!("   {} |", pad);
+                eprintln!("{} | {}", l, line_str);
+                let caret_pad = " ".repeat(c.saturating_sub(1));
+                eprintln!("   {} | {}^{}", pad, caret_pad, "~".repeat(4));
             }
         }
         if let Some(h) = hint {
@@ -203,27 +203,26 @@ impl SemanticAnalyzer {
                     && name != "this"
                     && name != "data"
                     && name != "__this__"
+                    && let SymbolKind::Variable { .. } = &info.kind
                 {
-                    if let SymbolKind::Variable { .. } = &info.kind {
-                        let kind_str = if info.is_param {
-                            "parameter"
-                        } else {
-                            "variable"
-                        };
-                        let hint = format!(
-                            "if this is intentional, prefix with an underscore: '_{}'",
-                            name
-                        );
-                        self.emit_warning(
-                            &format!(
-                                "{} '{}' is declared but never used in scope",
-                                kind_str, name
-                            ),
-                            None,
-                            None,
-                            Some(&hint),
-                        );
-                    }
+                    let kind_str = if info.is_param {
+                        "parameter"
+                    } else {
+                        "variable"
+                    };
+                    let hint = format!(
+                        "if this is intentional, prefix with an underscore: '_{}'",
+                        name
+                    );
+                    self.emit_warning(
+                        &format!(
+                            "{} '{}' is declared but never used in scope",
+                            kind_str, name
+                        ),
+                        None,
+                        None,
+                        Some(&hint),
+                    );
                 }
             }
         }
@@ -239,13 +238,13 @@ impl SemanticAnalyzer {
     pub fn analyze(&mut self, ast: &Vec<Stmt>) -> Result<(), String> {
         // Pass 0: Pre-register @compile members, macros, and impl metadata so declaration order in file does not matter
         for stmt in ast {
-            if let Stmt::Declaration(decl) = stmt {
-                if let Err(e) = self.pre_register_decl(decl) {
-                    if self.diagnostics.debug_errors {
-                        self.diagnostics.accumulated_errors.push(e);
-                    } else {
-                        return Err(e);
-                    }
+            if let Stmt::Declaration(decl) = stmt
+                && let Err(e) = self.pre_register_decl(decl)
+            {
+                if self.diagnostics.debug_errors {
+                    self.diagnostics.accumulated_errors.push(e);
+                } else {
+                    return Err(e);
                 }
             }
         }
@@ -306,12 +305,26 @@ impl SemanticAnalyzer {
     }
 
     pub fn get_reachable_symbols(&self) -> HashSet<String> {
+        self.get_reachable_symbols_with_seeds(&HashSet::new())
+    }
+
+    /// [`SemanticAnalyzer::get_reachable_symbols`] with extra root symbols.
+    /// Macro expansion during compile-time evaluation can introduce calls
+    /// the analyzer never saw (e.g. `0..3` -> `range(0, 3)`); seeding those
+    /// names keeps the decls they resolve to through reachability pruning.
+    pub fn get_reachable_symbols_with_seeds(&self, seeds: &HashSet<String>) -> HashSet<String> {
         let mut reachable = HashSet::new();
         let mut queue = Vec::new();
 
         // Always start from main or top-level context
         queue.push("main".to_string());
         reachable.insert("main".to_string());
+
+        for seed in seeds {
+            if reachable.insert(seed.clone()) {
+                queue.push(seed.clone());
+            }
+        }
 
         for (name, info) in &self.current_env.borrow().symbols {
             if info.is_used && reachable.insert(name.clone()) {
@@ -356,16 +369,16 @@ impl SemanticAnalyzer {
                 }
                 if let Some(bp) = self.current_env.borrow().lookup_blueprint(&curr) {
                     for f_ty in bp.fields.values() {
-                        let field_tname = match f_ty {
-                            BaseType::RawPointer(inner) | BaseType::Address(inner) => {
-                                inner.as_str()
+                        // `collect_type_dependencies` unwraps arrays,
+                        // pointers, and generic arguments so field types
+                        // like `Attribute attrs[]` mark `Attribute` (not
+                        // the `Attribute[]` spelling) reachable.
+                        let mut field_deps = Vec::new();
+                        f_ty.collect_type_dependencies(&mut field_deps);
+                        for dep in field_deps {
+                            if !dep.is_empty() && reachable.insert(dep.clone()) {
+                                queue.push(dep);
                             }
-                            other => other.as_str(),
-                        };
-                        let clean_tname =
-                            field_tname.split('<').next().unwrap_or(&field_tname).trim();
-                        if !clean_tname.is_empty() && reachable.insert(clean_tname.to_string()) {
-                            queue.push(clean_tname.to_string());
                         }
                     }
                     for h_name in bp.handle_signatures.keys() {

@@ -1,0 +1,215 @@
+// Generic dynamic-array implementation.
+import std::types::primitives::*;
+import std::types::comptime::*;
+import std::types::collections::iterator::*;
+
+public impl array<T> -> {
+    handle -> { 
+        fn iter() -> iterator<T> {
+            iterator<T> it;
+            it.ptr = this;
+            it.total = this.len;
+            it.idx = 0;
+            return it;
+        }
+        fn index_access(idx: int32) -> T {
+            @compile{
+                //check index bounds in compile time
+                if (!typeof(idx).runtime() && (idx < 0 || idx >= this.len)) {
+                    throw new Error("Index out of bounds");
+                }
+            }(idx);
+            if (idx < 0 || idx >= this.len) {
+                throw new Error("Index out of bounds");
+            }
+            return this[idx];
+        }
+        fn partial_equal(other: array<T>) -> bool {
+            if (this.len != other.len) {
+                return false;
+            }
+            for (usize i = 0; i < this.len; i = i + 1) {
+                if (this[i] != other[i]) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        fn not_equal(other: array<T>) -> bool {
+            if (this.len != other.len) {
+                return true;
+            }
+            for (usize i = 0; i < this.len; i = i + 1) {
+                if (this[i] != other[i]) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        fn add(other: array<T>) -> array<T> {
+            return [...this, ...other];
+        }
+        fn add(item: T) -> array<T> {
+            return [...this, item];
+        }
+        fn cast<Target>() -> Target[] {
+            @compile{
+                if (!T.castable_to(Target)) {
+                    throw new Error("Cannot cast array elements: source element type is not castable to target type [" + Target.as_str() + "]");
+                }
+            }();
+            Target result[] = new Target[](this.len);
+            for (usize i = 0; i < this.len; i = i + 1) {
+                result[i] = this[i] as Target;
+            }
+            return result;
+        }
+        fn default() -> T[] {
+            T arr[] = new T[](this.len || 0);
+            for (usize i = 0; i < this.len; i = i + 1) {
+                arr[i] = ();
+            }
+            return arr;
+        }
+        fn display() -> str {
+            return this.as_str();
+        }
+    }
+    fn as_str() -> str {
+        str result = "[";
+        for (usize i = 0; i < this.len; i = i + 1) {
+            result += this[i].as_str();
+            if (i < this.len - 1) {
+                result += ", ";
+            }
+        }
+        result += "]";
+        return result;
+    }
+    fn is_empty() -> bool {
+        return this.len == 0;
+    }
+
+    fn first() -> Option<T> {
+        if (this.len == 0) {
+            return None;
+        }
+        return Some(this[0]);
+    }
+
+    fn last() -> Option<T> {
+        if (this.len == 0) {
+            return None;
+        }
+        return Some(this[this.len - 1]);
+    }
+    fn contains(val: T) -> bool {
+        for ele in this {
+            if (ele == val) {
+                return true;
+            }
+        }
+         return false;
+    }
+
+    fn index_of(val: T) -> Option<usize> {
+        for (usize i = 0; i < this.len; i = i + 1) {
+            if (this[i] == val) {
+                return Some(i);
+            }
+        }
+        return None;
+    }
+
+    fn last_index_of(val: T) -> Option<usize> {
+        for (usize i = this.len; i > 0; i = i - 1) {
+            if (this[i - 1] == val) {
+                return Some(i - 1);
+            }
+        }
+        return None;
+    }
+
+    fn count(val: T) -> usize {
+        usize total = 0;
+        for (usize i = 0; i < this.len; i = i + 1) {
+            if (this[i] == val) {
+                total = total + 1;
+            }
+        }
+        return total;
+    }
+
+    fn replace(old: T, replacement: T) -> void {
+        for (usize i = 0; i < this.len; i = i + 1) {
+            if (this[i] == old) {
+                this[i] = replacement;
+            }
+        }
+    }
+
+    fn replace_first(old: T, replacement: T) -> bool {
+        for (usize i = 0; i < this.len; i = i + 1) {
+            if (this[i] == old) {
+                this[i] = replacement;
+                return true;
+            }
+        }
+        return false;
+    }
+    fn sort(compare: lambda<(T, T) -> int32>) -> void {
+        for (usize i = 0; i < this.len - 1; i = i + 1) {
+            for (usize j = 0; j < this.len - i - 1; j = j + 1) {
+                if (compare(this[j], this[j + 1]) > 0) {
+                    T temp = this[j];
+                    this[j] = this[j + 1];
+                    this[j + 1] = temp;
+                }
+            }
+        }
+    }
+    fn reverse() -> void {
+    usize len = this.len;
+    usize half = len / 2;
+    for (usize i = 0; i < half; i = i + 1) {
+        usize j = len - i - 1;
+        T temp = this[i];
+        this[i] = this[j];
+        this[j] = temp;
+    }
+    }
+    fn map(transform: lambda<(T) -> T>) -> void {
+        for (usize i = 0; i < this.len; i = i + 1) {
+            this[i] = transform(this[i]);
+        }
+    }
+    fn map_indexed(transform: lambda<(T, usize) -> void>) -> void {
+        for (usize i = 0; i < this.len; i = i + 1) {
+            transform(this[i], i);
+        }
+    }
+    fn chain(other: T[]) -> T[] {
+        return [...this, ...other];
+    }
+    fn slice(start: usize, end: usize) -> T[] {
+        @compile {
+            if (!typeof(start).runtime() && !typeof(end).runtime()) {
+                if (start > end) {
+                    throw new Error("start must be less than or equal to end");
+                }
+            }
+        }(start, end);
+        if (start > end || start > this.len || end > this.len) {
+            throw new Error("Slice bounds out of range");
+        }
+        if (start == end) {
+            return [];
+        }
+        usize new_len = end - start;
+        T arr[] = new T[](new_len);
+        for (usize i = 0; i < new_len; i = i + 1) {
+            arr[i] = this[start + i];
+        }
+        return arr;
+    }
+}

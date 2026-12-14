@@ -1,0 +1,40 @@
+// HTML document type with render/content accessors.
+// FastLang Standard Library: Unified Document Architecture
+import std::types::*;
+import std::time::*;
+
+using types;
+using time;
+import std::document::core::*;
+
+public struct HtmlDocument -> {
+    public -> {
+        char content[];
+        bool is_htmx;
+        fn render() -> str {
+            return this.content;
+        }
+        fn as_str() -> str {
+            return this.content;
+        }
+        fn get_content() -> str {
+            return this.content;
+        }
+        fn set_content(c: str) -> void {
+            this.content = c;
+        }
+        fn to_document(name: str := "index.html") -> Document {
+            DocumentPayload p;
+            p.name = name;
+            p.content = this.content;
+            p.created = Time::now();
+            p.updated = Time::now();
+            return Document::Html(p);
+        }
+    }
+    handle -> {
+        fn display() -> str {
+            return this.content;
+        }
+    }
+}

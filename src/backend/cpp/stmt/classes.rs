@@ -426,6 +426,8 @@ impl CodeGenerator {
                     ));
                 }
 
+                let old_type_name = self.current_type_name.clone();
+                self.current_type_name = Some(name.clone());
                 if let Some(methods) = self.target_impl_methods.get(name).cloned() {
                     let old_in_type_scope = self.in_type_scope;
                     self.in_type_scope = true;
@@ -443,6 +445,7 @@ impl CodeGenerator {
                     self.in_type_scope = old_in_type_scope;
                     self.emit_operator_overloads(&Some(handles));
                 }
+                self.current_type_name = old_type_name;
 
                 self.indent_level -= 1;
                 self.emit("};");
@@ -830,7 +833,9 @@ impl CodeGenerator {
             }
             let has_zero_arg_init = self.target_impl_methods.get(name).is_some_and(|methods| {
                 methods.iter().any(|method| {
-                    matches!(method, Decl::FnDecl { name, params, .. } if name == "init" && params.is_empty())
+                    matches!(method, Decl::FnDecl { name, params, .. } if name == "init"
+                        && (params.is_empty()
+                            || params.iter().all(|p| p.default_value.is_some())))
                 })
             });
             self.emit_operator_overloads(&Some(handle_block.clone()));

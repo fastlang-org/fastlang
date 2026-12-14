@@ -46,18 +46,17 @@ impl Interpreter {
                         generics,
                         args,
                     } = &**right
+                        && let Expr::Identifier(prop_name) = &**callee
                     {
-                        if let Expr::Identifier(prop_name) = &**callee {
-                            if let Some(expanded) =
-                                self.try_expand_access_handle(left, prop_name, handle_name)?
-                            {
-                                *expr = Expr::Call {
-                                    callee: Box::new(expanded),
-                                    generics: generics.clone(),
-                                    args: args.clone(),
-                                };
-                                return self.fold_expr(expr);
-                            }
+                        if let Some(expanded) =
+                            self.try_expand_access_handle(left, prop_name, handle_name)?
+                        {
+                            *expr = Expr::Call {
+                                callee: Box::new(expanded),
+                                generics: generics.clone(),
+                                args: args.clone(),
+                            };
+                            return self.fold_expr(expr);
                         }
                     }
                 }
@@ -165,6 +164,8 @@ impl Interpreter {
                         if prop_name == "backend" {
                             let variant = if self.target_backend == "cranelift" {
                                 "Cranelift"
+                            } else if self.target_backend == "c99" {
+                                "C99"
                             } else {
                                 "Cpp"
                             };
@@ -337,6 +338,7 @@ impl Interpreter {
                         "on_stack" => *expr = Expr::LiteralBool(ft.on_stack()),
                         "size" => *expr = Expr::LiteralInt(ft.size() as i128),
                         "as_str" => *expr = Expr::LiteralString(ft.as_str()),
+                        "defaultable" => *expr = Expr::LiteralBool(ft.defaultable()),
                         "default" => {
                             if let Some(def) = self.default_for_type(&t_name) {
                                 *expr = def;
@@ -465,6 +467,8 @@ impl Interpreter {
                             if prop_name == "backend" {
                                 let variant = if self.target_backend == "cranelift" {
                                     "Cranelift"
+                                } else if self.target_backend == "c99" {
+                                    "C99"
                                 } else {
                                     "Cpp"
                                 };
@@ -757,6 +761,10 @@ impl Interpreter {
                             }
                             "size" => {
                                 *expr = Expr::LiteralInt(ft.size() as i128);
+                                return Ok(());
+                            }
+                            "defaultable" => {
+                                *expr = Expr::LiteralBool(ft.defaultable());
                                 return Ok(());
                             }
                             "default" => {

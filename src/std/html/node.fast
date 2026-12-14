@@ -1,0 +1,142 @@
+// HTML DOM: Attribute and HtmlNode blueprint with renderer/parser methods.
+// FastLang Standard Library: HTML Parser & Document Object Model (DOM)
+import std::types::*;
+import std::document::*;
+import std::time::*;
+
+using types;
+using document;
+using time;
+
+public blueprint Attribute = {
+    char key[];
+    char value[];
+}
+
+public blueprint HtmlNode = {
+    char tag[];
+    Attribute attrs[];
+    HtmlNode children[];
+    char text[];
+    char slot_name[];
+    char slot_val[];
+    bool is_slot;
+    bool is_text;
+    bool is_comment;
+    bool is_self_closing;
+}
+
+public impl HtmlNode -> {
+    fn add_child(child: HtmlNode) -> void {
+        this.children = this.children + [child];
+    }
+
+    fn add_attr(k: str, v: str) -> void {
+        Attribute attr;
+        attr.key = k;
+        attr.value = v;
+        this.attrs = this.attrs + [attr];
+    }
+
+    fn get_attr(k: str) -> str {
+        for (int32 i = 0; i < this.attrs.len; i = i + 1) {
+            if (this.attrs[i].key == k) {
+                return this.attrs[i].value;
+            }
+        }
+        return "";
+    }
+
+    fn set_slot(name: str, val: str) -> void {
+        if (this.is_slot && this.slot_name == name) {
+            this.slot_val = val;
+        }
+        for (int32 i = 0; i < this.children.len; i = i + 1) {
+            this.children[i].set_slot(name, val);
+        }
+    }
+
+    fn to_htmx() -> HtmlNode {
+        HtmlNode copy_node;
+        copy_node.tag = this.tag;
+        copy_node.text = this.text;
+        copy_node.slot_name = this.slot_name;
+        copy_node.slot_val = this.slot_val;
+        copy_node.is_slot = this.is_slot;
+        copy_node.is_text = this.is_text;
+        copy_node.is_comment = this.is_comment;
+        copy_node.is_self_closing = this.is_self_closing;
+        copy_node.attrs = [];
+
+        for (int32 i = 0; i < this.attrs.len; i = i + 1) {
+            Attribute a;
+            a.key = this.attrs[i].key;
+            a.value = this.attrs[i].value;
+            if (a.key == "onclick" || a.key == "onsubmit") {
+                a.key = "hx-post";
+            } else if (a.key == "target") {
+                if (a.value != "_blank" && a.value != "_self" && a.value != "_top" && a.value != "_parent") {
+                    a.key = "hx-target";
+                }
+            } else if (a.key == "swap") {
+                a.key = "hx-swap";
+                if (a.value == "append") {
+                    a.value = "beforeend";
+                } else if (a.value == "prepend") {
+                    a.value = "afterbegin";
+                }
+            } else if (a.key == "live") {
+                a.key = "hx-trigger";
+                if (a.value == "blur" || a.value == "change") {
+                    // keep
+                } else if (a.value == "true") {
+                    a.value = "keyup changed delay:300ms";
+                } else {
+                    a.value = "keyup changed delay:" + a.value;
+                }
+            }
+            copy_node.attrs = copy_node.attrs + [a];
+        }
+
+        copy_node.children = [];
+        for (int32 i = 0; i < this.children.len; i = i + 1) {
+            copy_node.children = copy_node.children + [this.children[i].to_htmx()];
+        }
+        return copy_node;
+    }
+
+    fn render() -> str {
+        if (this.is_comment) {
+            return "<!--" + this.text + "-->";
+        }
+        if (this.is_slot) {
+            if (this.slot_val.len > 0) {
+                return this.slot_val;
+            }
+            return "{{" + this.slot_name + "}}";
+        }
+        if (this.is_text) {
+            return this.text;
+        }
+
+        str out = "<" + this.tag;
+        for (int32 i = 0; i < this.attrs.len; i = i + 1) {
+            out = out + " " + this.attrs[i].key + "=\"" + this.attrs[i].value + "\"";
+        }
+        if (this.is_self_closing) {
+            return out + " />";
+        }
+        out = out + ">";
+        for (int32 i = 0; i < this.children.len; i = i + 1) {
+            out = out + this.children[i].render();
+        }
+        out = out + "</" + this.tag + ">";
+        return out;
+    }
+
+    handle -> {
+        fn display() -> str {
+            return this.render();
+        }
+    }
+}

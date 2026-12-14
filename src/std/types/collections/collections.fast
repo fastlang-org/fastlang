@@ -1,0 +1,7 @@
+// Core types collections: smart pointers, iterators, char and array impls.
+// Directory-module entry: re-exports the split submodules.
+public import std::types::collections::pointers::*;
+public import std::types::collections::iterator::*;
+public import std::types::collections::char_impl::*;
+public import std::types::collections::array_string::*;
+public import std::types::collections::array::*;

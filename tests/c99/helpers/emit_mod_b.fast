@@ -1,0 +1,5 @@
+// Helper module for 30_multi_module_lib_emission: function that must be
+// emitted as its own build/lib translation unit.
+public fn emit_double(n: int32) -> int32 {
+    return n * 2;
+}

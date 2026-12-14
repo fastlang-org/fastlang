@@ -22,6 +22,69 @@ pub mod loader;
 pub mod middle_end;
 pub mod project;
 
+fn include_flag(path: &std::path::Path) -> Option<String> {
+    (!path.as_os_str().is_empty()).then(|| format!("-I{}", path.display()))
+}
+
+fn copy_clib_dlls_next_to_exe(dll_files: &[std::path::PathBuf], exe_path: &str) {
+    let Some(exe_dir) = std::path::Path::new(exe_path).parent() else {
+        return;
+    };
+    for dll in dll_files {
+        if let Some(name) = dll.file_name() {
+            let target = exe_dir.join(name);
+            if dll != &target {
+                let _ = fs::copy(dll, target);
+            }
+        }
+    }
+}
+
+fn collect_dll_files(search_dirs: &[std::path::PathBuf]) -> Vec<std::path::PathBuf> {
+    let mut dll_files = Vec::new();
+    for root in search_dirs {
+        let mut directories = vec![root.clone()];
+        if let Ok(entries) = fs::read_dir(root) {
+            directories.extend(
+                entries
+                    .flatten()
+                    .map(|entry| entry.path())
+                    .filter(|path| path.is_dir()),
+            );
+        }
+        for directory in directories {
+            if let Ok(entries) = fs::read_dir(directory) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_file()
+                        && path
+                            .extension()
+                            .is_some_and(|extension| extension.eq_ignore_ascii_case("dll"))
+                    {
+                        dll_files.push(path);
+                    }
+                }
+            }
+        }
+    }
+    dll_files.sort();
+    dll_files.dedup();
+    dll_files
+}
+
+fn source_needs_rebuild(source: &std::path::Path, object: &std::path::Path) -> bool {
+    let Ok(source_metadata) = fs::metadata(source) else {
+        return false;
+    };
+    let Ok(object_metadata) = fs::metadata(object) else {
+        return true;
+    };
+    match (source_metadata.modified(), object_metadata.modified()) {
+        (Ok(source_time), Ok(object_time)) => source_time > object_time,
+        _ => false,
+    }
+}
+
 pub fn report_visual_error(source: &str, file: &str, line: usize, column: usize, err_msg: &str) {
     let lines: Vec<&str> = source.lines().collect();
 
@@ -178,10 +241,9 @@ pub fn locate_semantic_error_in_source(source: &str, err_msg: &str) -> (usize, u
                 && !trimmed.starts_with("int")
                 && !trimmed.starts_with("str")
                 && !trimmed.starts_with("bool")
+                && let Some(pos) = line.find(var_name)
             {
-                if let Some(pos) = line.find(var_name) {
-                    return (idx + 1, pos + 1);
-                }
+                return (idx + 1, pos + 1);
             }
         }
     }
@@ -401,6 +463,345 @@ fn append_unique_fn_signatures(target: &mut Vec<FnSignature>, source: &[FnSignat
     }
 }
 
+fn add_public_type_exports(ty: &BaseType, names: &mut HashSet<String>) {
+    match ty {
+        BaseType::Struct { name, generics, .. }
+        | BaseType::Enum { name, generics, .. }
+        | BaseType::Blueprint { name, generics, .. } => {
+            names.insert(name.clone());
+            names.insert(name.rsplit("::").next().unwrap_or(name).to_string());
+            for generic in generics {
+                add_public_type_exports(generic, names);
+            }
+        }
+        BaseType::RawPointer(inner)
+        | BaseType::Address(inner)
+        | BaseType::Array {
+            base_type: inner, ..
+        }
+        | BaseType::Type(inner) => add_public_type_exports(inner, names),
+        BaseType::Tuple(fields) => {
+            for (_, field) in fields {
+                add_public_type_exports(field, names);
+            }
+        }
+        BaseType::Fn {
+            params,
+            return_type,
+            ..
+        }
+        | BaseType::Lambda {
+            params,
+            return_type,
+            ..
+        }
+        | BaseType::Method {
+            params,
+            return_type,
+            ..
+        } => {
+            for param in params {
+                add_public_type_exports(param, names);
+            }
+            add_public_type_exports(return_type, names);
+        }
+        _ => {}
+    }
+}
+
+fn add_public_decl_exports(
+    decl: &Decl,
+    scope: &str,
+    names: &mut HashSet<String>,
+    namespaces: &mut HashSet<String>,
+) {
+    let qualify = |name: &str| {
+        if scope.is_empty() {
+            name.to_string()
+        } else {
+            format!("{}::{}", scope, name)
+        }
+    };
+    match decl {
+        Decl::FnDecl {
+            visibility,
+            name,
+            params,
+            return_type,
+            ..
+        } => {
+            if *visibility == Visibility::Public {
+                let exported_name = qualify(name);
+                names.insert(exported_name.clone());
+                if let Some(unprefixed) = name.strip_prefix('$') {
+                    names.insert(qualify(unprefixed));
+                }
+                for param in params {
+                    add_public_type_exports(&param.type_node, names);
+                }
+                add_public_type_exports(return_type, names);
+            }
+        }
+        Decl::FnAliasDecl {
+            visibility, name, ..
+        }
+        | Decl::DefineDecl {
+            visibility, name, ..
+        }
+        | Decl::ObjectDecl {
+            visibility, name, ..
+        }
+        | Decl::BlueprintDecl {
+            visibility, name, ..
+        }
+        | Decl::BlockDecl {
+            visibility, name, ..
+        } => {
+            if *visibility == Visibility::Public {
+                let exported_name = qualify(name);
+                names.insert(exported_name.clone());
+                if let Some(unprefixed) = name.strip_prefix('$') {
+                    names.insert(qualify(unprefixed));
+                }
+            }
+        }
+        Decl::MacroDecl { name, .. } => {
+            names.insert(qualify(name));
+            if let Some(unprefixed) = name.strip_prefix('$') {
+                names.insert(qualify(unprefixed));
+            }
+        }
+        Decl::CompileDecl { name, decls } => {
+            let compile_scope = qualify(name);
+            for nested in decls {
+                add_public_decl_exports(nested, &compile_scope, names, namespaces);
+            }
+        }
+        Decl::StructDecl {
+            visibility,
+            name,
+            public_block,
+            handle_block,
+            static_block,
+            ..
+        } => {
+            if *visibility == Visibility::Public {
+                let type_name = qualify(name);
+                names.insert(type_name.clone());
+                for member in public_block.iter().chain(handle_block).chain(static_block) {
+                    if let Decl::FnDecl {
+                        visibility: Visibility::Public,
+                        name,
+                        ..
+                    } = member
+                    {
+                        names.insert(format!("{}::{}", type_name, name));
+                    }
+                }
+            }
+        }
+        Decl::EnumDecl {
+            visibility,
+            name,
+            handle_block,
+            variants,
+            ..
+        } => {
+            if *visibility == Visibility::Public {
+                let type_name = qualify(name);
+                names.insert(type_name.clone());
+                for variant in variants {
+                    names.insert(variant.name.clone());
+                    names.insert(format!("{}::{}", type_name, variant.name));
+                }
+                for member in handle_block {
+                    if let Decl::FnDecl {
+                        visibility: Visibility::Public,
+                        name,
+                        ..
+                    } = member
+                    {
+                        names.insert(format!("{}::{}", type_name, name));
+                    }
+                }
+            }
+        }
+        Decl::ImplDecl {
+            target,
+            methods,
+            handle_block,
+            static_block,
+            ..
+        } => {
+            let target = qualify(target.split('<').next().unwrap_or(target));
+            for member in methods.iter().chain(handle_block).chain(static_block) {
+                if let Decl::FnDecl {
+                    visibility: Visibility::Public,
+                    name,
+                    ..
+                } = member
+                {
+                    names.insert(format!("{}::{}", target, name));
+                }
+            }
+        }
+        Decl::NamespaceDecl {
+            visibility,
+            name,
+            decls,
+        } if *visibility == Visibility::Public => {
+            let namespace = qualify(name);
+            namespaces.insert(namespace.clone());
+            for nested in decls {
+                add_public_decl_exports(nested, &namespace, names, namespaces);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn name_is_exported(name: &str, exports: &HashSet<String>) -> bool {
+    exports.iter().any(|export| {
+        name == export
+            || name
+                .strip_prefix(export)
+                .is_some_and(|suffix| suffix.starts_with("::"))
+    })
+}
+
+fn name_matches_import(name: &str, imports: &Option<Vec<String>>) -> bool {
+    imports.as_ref().is_none_or(|selected| {
+        selected.iter().any(|item| {
+            item == "*"
+                || name == item
+                || name
+                    .strip_prefix(item)
+                    .is_some_and(|suffix| suffix.starts_with("::"))
+        })
+    })
+}
+
+fn filtered_module_exports(
+    ast: &[Stmt],
+    source_env: &Rc<RefCell<Environment>>,
+    source_fn_overloads: &HashMap<String, Vec<FnSignature>>,
+    source_macro_overloads: &HashMap<String, Vec<(Vec<Param>, BaseType, Vec<Stmt>)>>,
+    deps: &[crate::loader::ImportSpec],
+    envs: &HashMap<String, Rc<RefCell<Environment>>>,
+    all_fn_overloads: &HashMap<String, HashMap<String, Vec<FnSignature>>>,
+    all_macro_overloads: &HashMap<String, HashMap<String, Vec<(Vec<Param>, BaseType, Vec<Stmt>)>>>,
+) -> (
+    Rc<RefCell<Environment>>,
+    HashMap<String, Vec<FnSignature>>,
+    HashMap<String, Vec<(Vec<Param>, BaseType, Vec<Stmt>)>>,
+) {
+    let mut public_names = HashSet::new();
+    let mut public_namespaces = HashSet::new();
+    for stmt in ast {
+        if let Stmt::Declaration(decl) = stmt {
+            add_public_decl_exports(decl, "", &mut public_names, &mut public_namespaces);
+        }
+    }
+
+    let exports = Environment::new();
+    {
+        let source = source_env.borrow();
+        let mut target = exports.borrow_mut();
+        for (name, info) in &source.symbols {
+            if info.visibility == Visibility::Public && name_is_exported(name, &public_names) {
+                target.symbols.insert(name.clone(), info.clone());
+            }
+        }
+        for (name, blueprint) in &source.blueprints {
+            if name_is_exported(name, &public_names) {
+                target.blueprints.insert(name.clone(), blueprint.clone());
+            }
+        }
+        for name in &public_namespaces {
+            if let Some(namespace) = source.namespaces.get(name) {
+                target.namespaces.insert(name.clone(), Rc::clone(namespace));
+            }
+        }
+    }
+
+    let mut fn_overloads = HashMap::new();
+    for (name, signatures) in source_fn_overloads {
+        if name_is_exported(name, &public_names) {
+            append_unique_fn_signatures(fn_overloads.entry(name.clone()).or_default(), signatures);
+        }
+    }
+    let mut macro_overloads = HashMap::new();
+    for (name, overloads) in source_macro_overloads {
+        if name_is_exported(name, &public_names) {
+            macro_overloads
+                .entry(name.clone())
+                .or_insert_with(Vec::new)
+                .extend(overloads.clone());
+        }
+    }
+
+    for dep in deps.iter().filter(|dep| dep.is_public) {
+        if let Some(dep_env) = envs.get(&dep.module) {
+            let source = dep_env.borrow();
+            let mut target = exports.borrow_mut();
+            for (name, info) in &source.symbols {
+                if info.visibility == Visibility::Public && name_matches_import(name, &dep.imports)
+                {
+                    target.symbols.insert(name.clone(), info.clone());
+                }
+            }
+            for (name, blueprint) in &source.blueprints {
+                if name_matches_import(name, &dep.imports) {
+                    target.blueprints.insert(name.clone(), blueprint.clone());
+                }
+            }
+            for (name, namespace) in &source.namespaces {
+                if name_matches_import(name, &dep.imports) {
+                    target.namespaces.insert(name.clone(), Rc::clone(namespace));
+                }
+            }
+        }
+        if let Some(imported) = all_fn_overloads.get(&dep.module) {
+            for (name, signatures) in imported {
+                if name_matches_import(name, &dep.imports) {
+                    append_unique_fn_signatures(
+                        fn_overloads.entry(name.clone()).or_default(),
+                        signatures,
+                    );
+                }
+            }
+        }
+        if let Some(imported) = all_macro_overloads.get(&dep.module) {
+            for (name, overloads) in imported {
+                if name_matches_import(name, &dep.imports) {
+                    macro_overloads
+                        .entry(name.clone())
+                        .or_insert_with(Vec::new)
+                        .extend(overloads.clone());
+                }
+            }
+        }
+    }
+
+    (exports, fn_overloads, macro_overloads)
+}
+
+fn define_exported_blueprint(
+    analyzer: &mut SemanticAnalyzer,
+    name: String,
+    blueprint: crate::middle_end::semantic::environment::BlueprintData,
+) {
+    analyzer
+        .current_env
+        .borrow_mut()
+        .define_blueprint(name.clone(), blueprint);
+    let symbol = analyzer.make_blueprint_symbol(&name, Visibility::Public);
+    analyzer
+        .current_env
+        .borrow_mut()
+        .define_or_update(name, symbol);
+}
+
 fn inject_module_exports(
     analyzer: &mut SemanticAnalyzer,
     dep_name: &str,
@@ -428,10 +829,7 @@ fn inject_module_exports(
     let symbols = env.borrow().symbols.clone();
     for (sym_name, info) in symbols {
         if info.visibility == Visibility::Public {
-            let should_inject = match imports {
-                Some(selected) => selected.contains(&sym_name),
-                None => true,
-            };
+            let should_inject = name_matches_import(&sym_name, imports);
             if should_inject {
                 if debug {
                     println!("Module {} injected symbol: {}", dep_name, sym_name);
@@ -459,12 +857,8 @@ fn inject_module_exports(
     if let Some(mod_overloads) = all_fn_overloads.get(dep_name) {
         for (fn_name, sigs) in mod_overloads {
             let without_dollar = fn_name.trim_start_matches('$');
-            let should_inject = match imports {
-                Some(selected) => {
-                    selected.contains(fn_name) || selected.contains(&without_dollar.to_string())
-                }
-                None => true,
-            };
+            let should_inject = name_matches_import(fn_name, imports)
+                || name_matches_import(without_dollar, imports);
             if should_inject {
                 if flatten || fn_name.contains("::") {
                     append_unique_fn_signatures(
@@ -494,12 +888,8 @@ fn inject_module_exports(
     if let Some(mod_macro_overloads) = all_macro_overloads.get(dep_name) {
         for (m_name, overloads) in mod_macro_overloads {
             let without_dollar = m_name.trim_start_matches('$');
-            let should_inject = match imports {
-                Some(selected) => {
-                    selected.contains(m_name) || selected.contains(&without_dollar.to_string())
-                }
-                None => true,
-            };
+            let should_inject = name_matches_import(m_name, imports)
+                || name_matches_import(without_dollar, imports);
             if should_inject {
                 if flatten || m_name.contains("::") {
                     analyzer
@@ -528,10 +918,7 @@ fn inject_module_exports(
     }
     let blueprints = env.borrow().blueprints.clone();
     for (bp_name, bp_data) in blueprints {
-        let should_inject = match imports {
-            Some(selected) => selected.contains(&bp_name),
-            None => true,
-        };
+        let should_inject = name_matches_import(&bp_name, imports);
         if should_inject {
             if debug {
                 println!("Module {} injected blueprint: {}", dep_name, bp_name);
@@ -590,34 +977,22 @@ fn inject_module_exports(
                     cur_bp.generics = bp_data.generics.clone();
                 }
                 if flatten || bp_name.contains("::") {
-                    analyzer
-                        .current_env
-                        .borrow_mut()
-                        .define_blueprint(bp_name.clone(), cur_bp.clone());
+                    define_exported_blueprint(analyzer, bp_name.clone(), cur_bp.clone());
                 }
                 if !bp_name.contains("::") {
                     for prefix in &prefixes {
                         let qual = format!("{}::{}", prefix, bp_name);
-                        analyzer
-                            .current_env
-                            .borrow_mut()
-                            .define_blueprint(qual, cur_bp.clone());
+                        define_exported_blueprint(analyzer, qual, cur_bp.clone());
                     }
                 }
             } else {
                 if flatten || bp_name.contains("::") {
-                    analyzer
-                        .current_env
-                        .borrow_mut()
-                        .define_blueprint(bp_name.clone(), bp_data.clone());
+                    define_exported_blueprint(analyzer, bp_name.clone(), bp_data.clone());
                 }
                 if !bp_name.contains("::") {
                     for prefix in &prefixes {
                         let qual = format!("{}::{}", prefix, bp_name);
-                        analyzer
-                            .current_env
-                            .borrow_mut()
-                            .define_blueprint(qual, bp_data.clone());
+                        define_exported_blueprint(analyzer, qual, bp_data.clone());
                     }
                 }
             }
@@ -660,16 +1035,10 @@ fn inject_module_exports(
         let ns_blueprints = ns_env.borrow().blueprints.clone();
         for (bp_name, bp_data) in ns_blueprints {
             let qual_bp = format!("{}::{}", ns_name, bp_name);
-            analyzer
-                .current_env
-                .borrow_mut()
-                .define_blueprint(qual_bp, bp_data.clone());
+            define_exported_blueprint(analyzer, qual_bp, bp_data.clone());
             for prefix in &prefixes {
                 let full_qual = format!("{}::{}", prefix, bp_name);
-                analyzer
-                    .current_env
-                    .borrow_mut()
-                    .define_blueprint(full_qual, bp_data.clone());
+                define_exported_blueprint(analyzer, full_qual, bp_data.clone());
             }
         }
     }
@@ -708,7 +1077,7 @@ fn prune_decl_for_reachability(
 ) -> Option<Decl> {
     match decl {
         Decl::FnDecl { name, params, .. } => {
-            if name == "main" {
+            if !is_main_file || name == "main" || name.starts_with("__fl_fn_") {
                 return Some(decl.clone());
             }
             let sig_key = make_sig_key(name, params);
@@ -720,10 +1089,21 @@ fn prune_decl_for_reachability(
                 distinct.len()
             }) > 1;
 
+            let suffix = format!("::{}", name);
+            let leaf_name = name.rsplit("::").next().unwrap_or(name);
+            let leaf_suffix = format!("::{}", leaf_name);
+            let is_module_reachable = reachable.contains(name)
+                || reachable.iter().any(|symbol| {
+                    let base = symbol.split('#').next().unwrap_or(symbol);
+                    base == name
+                        || base == leaf_name
+                        || base.ends_with(&suffix)
+                        || base.ends_with(&leaf_suffix)
+                });
             let is_kept = if has_multiple_overloads {
-                reachable.contains(&sig_key)
+                reachable.contains(&sig_key) || is_module_reachable
             } else {
-                reachable.contains(name)
+                is_module_reachable
                     || (name.contains("_br") && {
                         let base = name.split("_br").next().unwrap();
                         reachable.contains(base)
@@ -752,7 +1132,7 @@ fn prune_decl_for_reachability(
             must_use,
             parent,
         } => {
-            if !reachable.contains(name) {
+            if !reachable.contains(name) && !name.starts_with("__fl_") {
                 return None;
             }
 
@@ -806,7 +1186,7 @@ fn prune_decl_for_reachability(
             static_block,
         } => {
             // If the target type is reachable, keep its impl methods
-            if reachable.contains(target) {
+            if reachable.contains(target) || target.starts_with("__fl_") {
                 return Some(decl.clone());
             }
 
@@ -863,7 +1243,7 @@ fn prune_decl_for_reachability(
             variants,
             deprecated,
         } => {
-            if !reachable.contains(name) {
+            if !reachable.contains(name) && !name.starts_with("__fl_") {
                 return None;
             }
 
@@ -887,7 +1267,7 @@ fn prune_decl_for_reachability(
         }
 
         Decl::BlueprintDecl { name, .. } => {
-            if !reachable.contains(name) {
+            if !reachable.contains(name) && !name.starts_with("__fl_") {
                 return None;
             }
             Some(decl.clone())
@@ -1016,26 +1396,25 @@ fn main() {
                 attributes,
                 ..
             }) = statement
-            {
-                if attributes.iter().any(|attribute| {
+                && attributes.iter().any(|attribute| {
                     crate::middle_end::interpreter::attributes::AttributeRegistry::run_target(
                         attribute,
                     )
                     .is_some_and(|target| target == run_name)
-                }) {
-                    if !params.is_empty() {
-                        eprintln!(
-                            "Error: #[run({})] function '{}' must not take parameters.",
-                            run_name, name
-                        );
-                        std::process::exit(1);
-                    }
-                    if selected.is_some() {
-                        eprintln!("Error: multiple functions use #[run({})].", run_name);
-                        std::process::exit(1);
-                    }
-                    selected = Some((name.clone(), return_type.clone()));
+                })
+            {
+                if !params.is_empty() {
+                    eprintln!(
+                        "Error: #[run({})] function '{}' must not take parameters.",
+                        run_name, name
+                    );
+                    std::process::exit(1);
                 }
+                if selected.is_some() {
+                    eprintln!("Error: multiple functions use #[run({})].", run_name);
+                    std::process::exit(1);
+                }
+                selected = Some((name.clone(), return_type.clone()));
             }
         }
         for module in &program.modules {
@@ -1240,9 +1619,19 @@ fn main() {
             for (k, v) in analyzer.type_hierarchy {
                 all_module_type_hierarchies.insert(k, v);
             }
-            envs.insert(module.name.clone(), analyzer.current_env);
-            all_fn_overloads.insert(module.name.clone(), analyzer.fn_overloads.clone());
-            all_macro_overloads.insert(module.name.clone(), analyzer.macro_overloads.clone());
+            let (export_env, export_fn_overloads, export_macro_overloads) = filtered_module_exports(
+                &module.ast,
+                &analyzer.current_env,
+                &analyzer.fn_overloads,
+                &analyzer.macro_overloads,
+                &deps,
+                &envs,
+                &all_fn_overloads,
+                &all_macro_overloads,
+            );
+            envs.insert(module.name.clone(), export_env);
+            all_fn_overloads.insert(module.name.clone(), export_fn_overloads);
+            all_macro_overloads.insert(module.name.clone(), export_macro_overloads);
             analyzed_modules.insert(module.name.clone());
             progressed = true;
         }
@@ -1389,15 +1778,7 @@ fn main() {
         }
     }
 
-    let reachable_symbols = main_analyzer.get_reachable_symbols();
-    if debug {
-        println!("\n=== Reachable Symbols (Tree-Shaking) ===");
-        let mut sorted_reachable: Vec<_> = reachable_symbols.iter().collect();
-        sorted_reachable.sort();
-        for sym in sorted_reachable {
-            println!("  reachable: {}", sym);
-        }
-    }
+    let mut reachable_symbols = main_analyzer.get_reachable_symbols();
 
     // Compile-Time AST Evaluation & Constant Folding Pass via Interpreter
     let mut interp = Interpreter::new();
@@ -1424,6 +1805,15 @@ fn main() {
         crate::middle_end::interpreter::backend_ready::sweep_compile_time_nodes(&mut module.ast);
     }
     crate::middle_end::interpreter::backend_ready::sweep_compile_time_nodes(&mut program.main_ast);
+
+    if debug {
+        println!("\n=== Reachable Symbols (Tree-Shaking) ===");
+        let mut sorted_reachable: Vec<_> = reachable_symbols.iter().collect();
+        sorted_reachable.sort();
+        for sym in sorted_reachable {
+            println!("  reachable: {}", sym);
+        }
+    }
 
     if emit_expanded {
         let json_str = ast_to_json_string_with_options(
@@ -1568,7 +1958,14 @@ fn main() {
     if let Some(ref clib_src) = std_clib {
         for entry in std::fs::read_dir(clib_src).into_iter().flatten().flatten() {
             let file_name = entry.file_name().to_string_lossy().into_owned();
-            if !used_headers.contains(&file_name) && !used_clib_sources.contains(&file_name) {
+            let is_dll = entry
+                .path()
+                .extension()
+                .is_some_and(|extension| extension.eq_ignore_ascii_case("dll"));
+            if !used_headers.contains(&file_name)
+                && !used_clib_sources.contains(&file_name)
+                && !is_dll
+            {
                 continue;
             }
             let target2 = clib_dir.join(entry.file_name());
@@ -1606,20 +2003,20 @@ fn main() {
                 && used_clib_sources.contains(file_name)
             {
                 let o_path = p.with_extension("o");
-                if !o_path.exists() {
+                if source_needs_rebuild(&p, &o_path) {
                     clib_c_files.push(p);
                 }
             }
         }
     }
 
-    let check_pkg_dirs = vec![
+    let check_pkg_dirs = [
         manifest
             .as_ref()
             .and_then(|m| project_root.as_ref().map(|r| m.get_packages_dir(r))),
         Some(std::path::PathBuf::from("packages")),
     ];
-    for p_dir in check_pkg_dirs.into_iter().flatten() {
+    for p_dir in check_pkg_dirs.iter().flatten() {
         if p_dir.exists()
             && used_clib_sources
                 .iter()
@@ -1639,7 +2036,7 @@ fn main() {
                             clib_o_files.push(p);
                         } else if p.extension().and_then(|e| e.to_str()) == Some("c") {
                             let o_path = p.with_extension("o");
-                            if !o_path.exists() {
+                            if source_needs_rebuild(&p, &o_path) {
                                 clib_c_files.push(p);
                             }
                         }
@@ -1649,36 +2046,42 @@ fn main() {
         }
     }
 
+    let clib_dll_files = if cfg!(windows) {
+        let mut dll_search_dirs = vec![clib_dir.clone()];
+        dll_search_dirs.extend(check_pkg_dirs.iter().flatten().cloned());
+        collect_dll_files(&dll_search_dirs)
+    } else {
+        Vec::new()
+    };
+
     let compiled_clib_c_files = clib_c_files.clone();
     for c_file in &compiled_clib_c_files {
         let o_file = c_file.with_extension("o");
-        if !o_file.exists() {
-            let mut gcc_compile = std::process::Command::new("gcc");
-            gcc_compile
-                .arg("-c")
-                .arg(c_file)
-                .arg("-o")
-                .arg(&o_file)
-                .arg("-std=c99")
-                .arg("-I.")
-                .arg(format!("-I{}", build_dir.display()))
-                .arg(format!("-I{}", lib_dir.display()))
-                .arg("-Isrc/std")
-                .arg("-Isrc");
-            match gcc_compile.status() {
-                Ok(status) if status.success() => {}
-                Ok(_) => {
-                    eprintln!("C dependency compilation failed for {}", c_file.display());
-                    std::process::exit(1);
-                }
-                Err(error) => {
-                    eprintln!(
-                        "Could not compile C dependency {}: {}",
-                        c_file.display(),
-                        error
-                    );
-                    std::process::exit(1);
-                }
+        let mut gcc_compile = std::process::Command::new("gcc");
+        gcc_compile
+            .arg("-c")
+            .arg(c_file)
+            .arg("-o")
+            .arg(&o_file)
+            .arg("-std=c99")
+            .arg("-I.")
+            .args(include_flag(&build_dir))
+            .args(include_flag(&lib_dir))
+            .arg("-Isrc/std")
+            .arg("-Isrc");
+        match gcc_compile.status() {
+            Ok(status) if status.success() => {}
+            Ok(_) => {
+                eprintln!("C dependency compilation failed for {}", c_file.display());
+                std::process::exit(1);
+            }
+            Err(error) => {
+                eprintln!(
+                    "Could not compile C dependency {}: {}",
+                    c_file.display(),
+                    error
+                );
+                std::process::exit(1);
             }
         }
         if !clib_o_files.contains(&o_file) {
@@ -1730,12 +2133,16 @@ fn main() {
             for o_file in &clib_o_files {
                 gcc_cmd.arg(o_file);
             }
+            for dll in &clib_dll_files {
+                gcc_cmd.arg(dll);
+            }
             gcc_cmd.arg("-Wl,--gc-sections").arg("-o").arg(&exe_path);
             let linker_status = gcc_cmd.status();
 
             match linker_status {
                 Ok(s) if s.success() => {
                     println!("Native compilation successful! Executable is {}", exe_path);
+                    copy_clib_dlls_next_to_exe(&clib_dll_files, &exe_path);
                     if run_after_compile {
                         let mut run_cmd = std::process::Command::new(&exe_path);
                         run_cmd.args(&run_args);
@@ -1771,6 +2178,49 @@ fn main() {
         if debug {
             println!("\n=== Code Generation (C99) ===");
         }
+        let semantic_reachable_symbols = reachable_symbols.clone();
+        let mut c99_main_ast = program.main_ast.clone();
+        let mut c99_modules = program.modules.clone();
+        if let Err(error) = crate::middle_end::monomorphize::monomorphize_program(
+            &mut c99_main_ast,
+            &mut c99_modules,
+        ) {
+            eprintln!("C99 monomorphization failed: {}", error);
+            std::process::exit(1);
+        }
+        crate::middle_end::monomorphize::resolve_program_defaults_c99(
+            &mut c99_main_ast,
+            &mut c99_modules,
+        );
+        let expanded_modules: Vec<&crate::loader::LoadedModule> = c99_modules.iter().collect();
+        match crate::backend::c::generator::C99Generator::collect_post_expansion_reachable_names(
+            &expanded_modules,
+            &c99_main_ast,
+        ) {
+            Ok(names) => reachable_symbols.extend(names),
+            Err(error) => {
+                eprintln!("C99 reachability scan failed: {}", error);
+                std::process::exit(1);
+            }
+        }
+        let called_bases: HashSet<String> = reachable_symbols
+            .iter()
+            .map(|symbol| symbol.split('#').next().unwrap_or(symbol))
+            .map(|symbol| symbol.rsplit("::").next().unwrap_or(symbol).to_string())
+            .collect();
+        let mut module_fn_names = HashSet::new();
+        for module in &c99_modules {
+            for stmt in &module.ast {
+                if let Stmt::Declaration(decl) = stmt {
+                    collect_decl_fn_names(decl, "", &mut module_fn_names);
+                }
+            }
+        }
+        reachable_symbols.extend(
+            module_fn_names
+                .into_iter()
+                .filter(|name| called_bases.contains(name.rsplit("::").next().unwrap_or(name))),
+        );
         // Use the same reachability-pruned program as the C++ backend.
         // Main AST is pruned for non-module projects; module ASTs are pruned
         // with is_main_file=false (keeps all methods of reachable types).
@@ -1778,14 +2228,13 @@ fn main() {
             program.main_ast.clone()
         } else {
             prune_ast_for_reachability(
-                &program.main_ast,
+                &c99_main_ast,
                 &reachable_symbols,
                 &combined_fn_overloads,
                 true,
             )
         };
-        let pruned_modules: Vec<crate::loader::LoadedModule> = program
-            .modules
+        let pruned_modules: Vec<crate::loader::LoadedModule> = c99_modules
             .iter()
             .map(|m| {
                 // Filter @compile:: functions (same as C++ backend).
@@ -1817,7 +2266,11 @@ fn main() {
             .collect();
         let c99_modules: Vec<&crate::loader::LoadedModule> = pruned_modules.iter().collect();
         let mut cgen = crate::backend::c::generator::C99Generator::new();
-        let mut c99_output = match cgen.generate_modules(&c99_modules, &pruned_main_ast) {
+        let mut c99_output = match cgen.generate_modules(
+            &c99_modules,
+            &pruned_main_ast,
+            &semantic_reachable_symbols,
+        ) {
             Ok(out) => out,
             Err(e) => {
                 eprintln!("error: {}", e);
@@ -1885,19 +2338,30 @@ fn main() {
             .arg("-Wall")
             .arg("-Wextra")
             .arg("-Werror")
-            .arg(format!("-I{}", build_dir.display()))
-            .arg(format!("-I{}", lib_dir.display()))
+            .arg("-I.")
+            .args(include_flag(&build_dir))
+            .args(include_flag(&lib_dir))
             .arg(&c_path);
         for (lib_name, _) in &c99_output.lib_files {
             if lib_name.ends_with(".c") {
                 cc.arg(lib_dir.join(lib_name));
             }
         }
+        for object in &clib_o_files {
+            cc.arg(object);
+        }
+        for dll in &clib_dll_files {
+            cc.arg(dll);
+        }
+        if cfg!(windows) {
+            cc.arg("-lws2_32");
+        }
         cc.arg("-o").arg(&exe_path);
         let status = cc.status();
         match status {
             Ok(s) if s.success() => {
                 println!("Compilation successful! Executable is {}", exe_path);
+                copy_clib_dlls_next_to_exe(&clib_dll_files, &exe_path);
                 if run_after_compile {
                     let mut run_cmd = std::process::Command::new(&exe_path);
                     run_cmd.args(&run_args);
@@ -1947,6 +2411,13 @@ fn main() {
     let mut accumulated_payload_enum_types = initial_codegen.payload_enum_types;
     let mut accumulated_simple_enum_types = initial_codegen.simple_enum_types;
     let mut accumulated_enum_variant_defs = initial_codegen.enum_variant_defs;
+    // Cross-module call/type resolution tables: `generate` re-scans only
+    // the module's own AST, so without seeding these every module codegen
+    // would see an empty view of functions declared elsewhere (e.g.
+    // `html()`'s return type inside `std::html::htmx`).
+    let mut accumulated_fn_return_types = initial_codegen.fn_return_types.clone();
+    let mut accumulated_fn_param_types = initial_codegen.fn_param_types.clone();
+    let mut accumulated_forward_declared_fns = initial_codegen.forward_declared_fns.clone();
 
     let base_std_names = [
         "std/types",
@@ -2007,6 +2478,9 @@ fn main() {
         codegen.payload_enum_types = accumulated_payload_enum_types.clone();
         codegen.simple_enum_types = accumulated_simple_enum_types.clone();
         codegen.enum_variant_defs = accumulated_enum_variant_defs.clone();
+        codegen.fn_return_types = accumulated_fn_return_types.clone();
+        codegen.fn_param_types = accumulated_fn_param_types.clone();
+        codegen.forward_declared_fns = accumulated_forward_declared_fns.clone();
         let module_cpp = codegen.generate(&filtered_ast, false, false);
         if codegen
             .c_includes
@@ -2029,6 +2503,11 @@ fn main() {
         accumulated_payload_enum_types.extend(codegen.payload_enum_types.clone());
         accumulated_simple_enum_types.extend(codegen.simple_enum_types.clone());
         accumulated_enum_variant_defs.extend(codegen.enum_variant_defs.clone());
+        // Each codegen was seeded with the accumulated tables and only
+        // inserts entries, so its maps are already supersets.
+        accumulated_fn_return_types = codegen.fn_return_types.clone();
+        accumulated_fn_param_types = codegen.fn_param_types.clone();
+        accumulated_forward_declared_fns = codegen.forward_declared_fns.clone();
         for (k, v) in codegen.primitive_impl_methods {
             let list = accumulated_primitive_impl_methods.entry(k).or_default();
             for t in v {
@@ -2130,6 +2609,9 @@ fn main() {
     main_codegen.payload_enum_types = accumulated_payload_enum_types;
     main_codegen.simple_enum_types = accumulated_simple_enum_types;
     main_codegen.enum_variant_defs = accumulated_enum_variant_defs;
+    main_codegen.fn_return_types = accumulated_fn_return_types;
+    main_codegen.fn_param_types = accumulated_fn_param_types;
+    main_codegen.forward_declared_fns = accumulated_forward_declared_fns;
     let pruned_main_ast = if is_module_project {
         program.main_ast.clone()
     } else {
@@ -2273,8 +2755,8 @@ fn main() {
             .arg("-ffunction-sections")
             .arg("-fdata-sections")
             .arg("-I.")
-            .arg(format!("-I{}", build_dir.display()))
-            .arg(format!("-I{}", lib_dir.display()))
+            .args(include_flag(&build_dir))
+            .args(include_flag(&lib_dir))
             .arg("-Isrc/std")
             .arg("-Isrc");
         let check_pkg_includes = vec![
@@ -2340,6 +2822,9 @@ fn main() {
     for o_file in &clib_o_files {
         gpp_cmd.arg(o_file);
     }
+    for dll in &clib_dll_files {
+        gpp_cmd.arg(dll);
+    }
     gpp_cmd
         .arg("-o")
         .arg(&exe_path)
@@ -2348,8 +2833,8 @@ fn main() {
         .arg("-fdata-sections")
         .arg("-Wl,--gc-sections")
         .arg("-I.")
-        .arg(format!("-I{}", build_dir.display()))
-        .arg(format!("-I{}", lib_dir.display()))
+        .args(include_flag(&build_dir))
+        .args(include_flag(&lib_dir))
         .arg("-Isrc/std")
         .arg("-Isrc");
     if cfg!(windows) {
@@ -2395,6 +2880,7 @@ fn main() {
     match status {
         Ok(s) if s.success() => {
             println!("Compilation successful! Executable is {}", exe_path);
+            copy_clib_dlls_next_to_exe(&clib_dll_files, &exe_path);
             if clean_artifacts {
                 let _ = fs::remove_file(&out_path);
                 let _ = fs::remove_dir_all(&lib_dir);

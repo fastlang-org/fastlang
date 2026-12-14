@@ -1,0 +1,43 @@
+// Rvalue receivers in `.get_or()` chains: call results and method-call
+// results must be materialized before `this` is taken, including nested
+// `Option<Option<T>>` defaults that lower to `Type::default()` calls.
+import std::fmt::*;
+
+fn make_some() -> Option<int32> {
+    return Some(5);
+}
+
+fn make_none() -> Option<int32> {
+    return None;
+}
+
+fn wrap_opt() -> Option<Option<int32>> {
+    return Some(Some(9));
+}
+
+struct Box2<T> -> {
+    public -> {
+        T v;
+    }
+}
+
+impl Box2<T> -> {
+    fn init(x: T) -> Box2<T> {
+        this.v = x;
+        return this;
+    }
+    fn maybe() -> Option<T> {
+        return Some(this.v);
+    }
+}
+
+fn main() -> int32 {
+    println(make_some().get_or()); // EXPECT: 5
+    println(make_none().get_or()); // EXPECT: 0
+    println(make_none().get_or(42)); // EXPECT: 42
+    println(make_some().get_or(1) + make_none().get_or(2)); // EXPECT: 7
+    println(wrap_opt().get_or().get_or()); // EXPECT: 9
+    Box2<int32> b = Box2<int32>(3);
+    println(b.maybe().get_or()); // EXPECT: 3
+    return 0;
+}

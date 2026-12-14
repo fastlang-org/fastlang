@@ -906,6 +906,10 @@ impl Interpreter {
                     }
                     new_stmts.push(stmt);
                 }
+                Stmt::Splice(inner) => {
+                    self.evaluate_ast(inner)?;
+                    new_stmts.push(stmt);
+                }
                 Stmt::Block(inner) | Stmt::ThisBlock(inner) => {
                     self.env.push_scope();
                     self.evaluate_ast(inner)?;
@@ -978,6 +982,24 @@ impl Interpreter {
                         }
                     }
 
+                    new_stmts.push(stmt);
+                }
+                Stmt::ThrowStmt(e) | Stmt::GotoStmt(e) => {
+                    self.fold_expr(e)?;
+                    new_stmts.push(stmt);
+                }
+                Stmt::YieldStmt(opt_e) => {
+                    if let Some(e) = opt_e {
+                        self.fold_expr(e)?;
+                    }
+                    new_stmts.push(stmt);
+                }
+                Stmt::AddPropertyStmt { value, .. } => {
+                    self.fold_expr(value)?;
+                    new_stmts.push(stmt);
+                }
+                Stmt::DelStmt { target, .. } => {
+                    self.fold_expr(target)?;
                     new_stmts.push(stmt);
                 }
                 _ => {
@@ -1277,6 +1299,7 @@ impl Interpreter {
                 target,
                 methods,
                 handle_block,
+                static_block,
                 ..
             } => {
                 let prev_t = self.current_type.take();
@@ -1322,7 +1345,76 @@ impl Interpreter {
                     }
                     self.evaluate_decl(h)?;
                 }
+                for s in static_block {
+                    if let Decl::FnDecl {
+                        name,
+                        generics,
+                        params,
+                        body,
+                        ..
+                    } = &*s
+                    {
+                        self.functions.insert(
+                            name.clone(),
+                            (generics.clone(), params.clone(), body.clone()),
+                        );
+                        self.functions.insert(
+                            format!("{}::{}", clean_target, name),
+                            (generics.clone(), params.clone(), body.clone()),
+                        );
+                    }
+                    self.evaluate_decl(s)?;
+                }
                 self.current_type = prev_t;
+            }
+            Decl::BlueprintDecl {
+                definition,
+                share_directive,
+                ..
+            } => {
+                match definition {
+                    BlueprintDef::Explicit(fields) => {
+                        for field in fields.iter_mut() {
+                            if let Some(value) = &mut field.default_value {
+                                self.fold_expr(value)?;
+                            }
+                        }
+                    }
+                    BlueprintDef::FromTemporaryObject(fields) => {
+                        for field in fields.iter_mut() {
+                            self.fold_expr(&mut field.value)?;
+                        }
+                    }
+                    BlueprintDef::FromExistingObject(_) => {}
+                }
+                if let Some(directive) = share_directive {
+                    if let Some(condition) = &mut directive.condition {
+                        self.fold_expr(condition)?;
+                    }
+                    if let Some(block) = &mut directive.then_block {
+                        self.evaluate_ast(block)?;
+                    }
+                }
+            }
+            Decl::EnumDecl {
+                variants,
+                handle_block,
+                ..
+            } => {
+                for variant in variants.iter_mut() {
+                    if let Some(discriminant) = &mut variant.discriminant {
+                        self.fold_expr(discriminant)?;
+                    }
+                }
+                for h in handle_block {
+                    self.evaluate_decl(h)?;
+                }
+            }
+            Decl::LabelDecl { max_runs, body, .. } => {
+                if let Some(expr) = max_runs {
+                    self.fold_expr(expr)?;
+                }
+                self.evaluate_ast(body)?;
             }
             Decl::NamespaceDecl { name, decls, .. } => {
                 for d in decls {
@@ -1430,6 +1522,24 @@ impl Interpreter {
                         }
                         _ => {}
                     }
+                }
+            }
+            Decl::BlockDecl { statements, .. } => {
+                self.evaluate_ast(statements)?;
+            }
+            Decl::ExternBlockDecl { decls, .. } => {
+                for d in decls {
+                    self.evaluate_decl(d)?;
+                }
+            }
+            Decl::ObjectDecl { fields, .. } => {
+                for f in fields {
+                    self.fold_expr(&mut f.value)?;
+                }
+            }
+            Decl::DefineDecl { value, .. } => {
+                if let Some(v) = value {
+                    self.fold_expr(v)?;
                 }
             }
             _ => {}

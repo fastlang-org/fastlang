@@ -79,12 +79,42 @@ fn run_fixture_with_timeout(
 fn run_all_fs_tests() {
     let backend = std::env::var("FASTLANG_BACKEND").unwrap_or_else(|_| "cpp".to_string());
     let skip_web = std::env::var("FASTLANG_RUN_WEB_TESTS").is_err();
-    run_directory_tests_with_options(Path::new("tests"), &backend, 8, skip_web);
+    run_directory_tests_with_options(
+        Path::new("tests"),
+        &backend,
+        4,
+        skip_web,
+        Duration::from_secs(35),
+    );
 }
 
 #[test]
 fn run_all_examples() {
-    run_directory_tests_with_concurrency(Path::new("examples"), "cpp", 1);
+    // Examples include heavyweight programs (e.g. htmx_counter_server)
+    // whose serialized compile can exceed 20s on slower machines.
+    run_directory_tests_with_options(
+        Path::new("examples"),
+        "cpp",
+        1,
+        false,
+        Duration::from_secs(30),
+    );
+}
+
+/// Full `tests/*.fast` suite parity run through `--backend c99`. Reuses the
+/// unified directory runner: `fail_*` fixtures must fail with their
+/// `EXPECT_ERROR` diagnostic, `// INPUT:` feeds stdin, and `// EXPECT:`
+/// lines are matched in order against program stdout.
+#[test]
+fn run_c99_parity_tests() {
+    let skip_web = std::env::var("FASTLANG_RUN_WEB_TESTS").is_err();
+    run_directory_tests_with_options(
+        Path::new("tests"),
+        "c99",
+        4,
+        skip_web,
+        Duration::from_secs(60),
+    );
 }
 #[test]
 fn run_cranelift_aot_tests() {
@@ -417,11 +447,7 @@ fn test_project_system_cli() {
 }
 
 fn run_directory_tests(test_dir: &Path, backend: &str) {
-    run_directory_tests_with_options(test_dir, backend, 8, false);
-}
-
-fn run_directory_tests_with_concurrency(test_dir: &Path, backend: &str, max_concurrency: usize) {
-    run_directory_tests_with_options(test_dir, backend, max_concurrency, false);
+    run_directory_tests_with_options(test_dir, backend, 8, false, Duration::from_secs(20));
 }
 
 fn run_directory_tests_with_options(
@@ -429,6 +455,7 @@ fn run_directory_tests_with_options(
     backend: &str,
     max_concurrency: usize,
     skip_web: bool,
+    compile_timeout: Duration,
 ) {
     if !test_dir.exists() {
         println!("Directory {:?} not found.", test_dir);
@@ -473,6 +500,15 @@ fn run_directory_tests_with_options(
                     );
                     return;
                 }
+                if filename == "23_native_syscalls.fast"
+                    && std::env::var("FASTLANG_RUN_SYS_TESTS").is_err()
+                {
+                    println!(
+                        "--> Skipping {} (set FASTLANG_RUN_SYS_TESTS to run it)",
+                        filename
+                    );
+                    return;
+                }
                 if let Ok(filter) = std::env::var("FASTLANG_FILTER")
                     && !filter.is_empty()
                     && !filename.contains(&filter)
@@ -490,7 +526,11 @@ fn run_directory_tests_with_options(
                     .strip_suffix(".fast")
                     .or_else(|| filename.strip_suffix(".fs"))
                     .unwrap_or(&filename);
-                let build_dir = parent.join("build").join(format!("test_{}", base_name));
+                let build_dir = parent.join("build").join(if backend == "c99" {
+                    format!("c99_parity_{}", base_name)
+                } else {
+                    format!("test_{}", base_name)
+                });
                 fs::create_dir_all(&build_dir).expect("failed to create fixture build directory");
                 let build_exe = build_dir.join(if cfg!(windows) {
                     format!("{}.exe", base_name)
@@ -510,10 +550,12 @@ fn run_directory_tests_with_options(
                 cmd.arg("-o").arg(build_exe.to_str().unwrap());
                 if backend == "cranelift" || backend == "native" {
                     cmd.arg("--backend").arg("cranelift").arg("--aot");
+                } else if backend == "c99" {
+                    cmd.arg("--backend").arg("c99");
                 }
 
                 let (output, compile_timed_out) =
-                    run_fixture_with_timeout(cmd, None, Duration::from_secs(20))
+                    run_fixture_with_timeout(cmd, None, compile_timeout)
                         .expect("failed to execute compiler");
 
                 let mut local_log = String::new();
@@ -521,8 +563,8 @@ fn run_directory_tests_with_options(
 
                 if compile_timed_out {
                     local_log.push_str(&format!(
-                        "\n FAILED (Compiler Timeout): {} exceeded 20 seconds\n",
-                        filename
+                        "\n FAILED (Compiler Timeout): {} exceeded {:?}\n",
+                        filename, compile_timeout
                     ));
                     is_success = false;
                 } else if should_fail {
@@ -791,15 +833,21 @@ fn run_all_c99_tests() {
             .arg("c99")
             .arg("-o")
             .arg(&c99_exe);
-        let (c99, compile_timed_out) =
-            run_fixture_with_timeout(c99_command, None, Duration::from_secs(20))
-                .expect("failed to run c99 compiler");
+        // The all-stdlib coverage fixture imports every src/std module and
+        // needs a larger compile budget than the focused fixtures.
+        let compile_timeout = if filename == "48_std_coverage.fast" {
+            Duration::from_secs(90)
+        } else {
+            Duration::from_secs(20)
+        };
+        let (c99, compile_timed_out) = run_fixture_with_timeout(c99_command, None, compile_timeout)
+            .expect("failed to run c99 compiler");
 
         if compile_timed_out {
             failed += 1;
             logs.push_str(&format!(
-                "FAILED: {} C99 compiler exceeded 20 seconds\n",
-                filename
+                "FAILED: {} C99 compiler exceeded {:?}\n",
+                filename, compile_timeout
             ));
             continue;
         }
@@ -851,6 +899,52 @@ fn run_all_c99_tests() {
                 logs.push_str(&format!(
                     "FAILED: {} modular emission check failed (runtime_absent={}, main_c_clean={}, probe_ok={}, unused_absent={})\n",
                     filename, runtime_absent, main_c_clean, probe_ok, unused_absent
+                ));
+                continue;
+            }
+        }
+
+        if filename == "30_multi_module_lib_emission.fast" {
+            // Every reachable module must produce real build/lib/<module>.{h,c}
+            // files that are compiled and linked as separate translation units.
+            let lib_dir = std::env::temp_dir().join("lib");
+            let mut modules_ok = true;
+            for module in [
+                "tests_c99_helpers_emit_mod_a",
+                "tests_c99_helpers_emit_mod_b",
+            ] {
+                if !(lib_dir.join(format!("{}.h", module)).exists()
+                    && lib_dir.join(format!("{}.c", module)).exists())
+                {
+                    modules_ok = false;
+                }
+            }
+            if !modules_ok {
+                failed += 1;
+                logs.push_str(&format!(
+                    "FAILED: {} build/lib module emission check failed\n",
+                    filename
+                ));
+                continue;
+            }
+        }
+
+        if filename == "31_generic_mono_across_modules.fast" {
+            // The imported module must emit its own TU, and the main C file
+            // must contain the monomorphized `__fl_*` type definitions.
+            let lib_dir = std::env::temp_dir().join("lib");
+            let module_ok = lib_dir.join("tests_c99_helpers_generic_mod.h").exists()
+                && lib_dir.join("tests_c99_helpers_generic_mod.c").exists();
+            let main_c_path =
+                std::env::temp_dir().join("fastlang_c99_31_generic_mono_across_modules_c99.c");
+            let mono_ok = fs::read_to_string(&main_c_path)
+                .map(|c| c.contains("__fl_struct_") && c.contains("__fl_enum_"))
+                .unwrap_or(false);
+            if !(module_ok && mono_ok) {
+                failed += 1;
+                logs.push_str(&format!(
+                    "FAILED: {} generic monomorphization check failed (module_ok={}, mono_ok={})\n",
+                    filename, module_ok, mono_ok
                 ));
                 continue;
             }

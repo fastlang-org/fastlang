@@ -1,0 +1,75 @@
+// Primitive char method implementations.
+import std::types::primitives::*;
+import std::types::comptime::*;
+
+public impl char -> {
+    handle -> {
+        fn default() -> char {
+            return ' ';
+        }
+        fn add(other: char[]) -> char[] {
+            return [this, ...other];
+        }
+    }
+    fn is_digit() -> bool {
+        return this >= '0' && this <= '9';
+    }
+
+    fn is_alpha() -> bool {
+        return (this >= 'a' && this <= 'z') || (this >= 'A' && this <= 'Z');
+    }
+
+    fn is_alphanumeric() -> bool {
+        return (this >= 'a' && this <= 'z') || (this >= 'A' && this <= 'Z') || (this >= '0' && this <= '9');
+    }
+
+    fn is_whitespace() -> bool {
+        return this == ' ' || this == '\t' || this == '\n' || this == '\r';
+    }
+    fn is_space() -> bool {
+        return this == ' ' || this == '\t' || this == '\r';
+    }
+    fn to_upper() -> char {
+        if (this >= 'a' && this <= 'z') {
+            return this - 'a' + 'A';
+        }
+        return this;
+    }
+
+    fn to_lower() -> char {
+        if (this >= 'A' && this <= 'Z') {
+            return this - 'A' + 'a';
+        }
+        return this;
+    }
+
+    fn to_int() -> int32 {
+        if (this >= '0' && this <= '9') {
+            return (this as int32) - ('0' as int32);
+        }
+        return this as int32;
+    }
+
+    fn to_hex() -> str {
+        int32 v = this as int32;
+        int32 hi = v / 16;
+        int32 lo = v % 16;
+        char h1 = if (hi < 10) (('0' as int32) + hi) as char else (('a' as int32) + (hi - 10)) as char;
+        char h2 = if (lo < 10) (('0' as int32) + lo) as char else (('a' as int32) + (lo - 10)) as char;
+        char res[] = new char[](2);
+        res[0] = h1;
+        res[1] = h2;
+        return res;
+    }
+
+    fn to_bin() -> str {
+        int32 v = this as int32;
+        char res[] = new char[](8);
+        int32 rem = v;
+        for (int32 i = 7; i >= 0; i = i - 1) {
+            res[i] = if ((rem % 2) == 1) '1' else '0';
+            rem = rem / 2;
+        }
+        return res;
+    }
+}

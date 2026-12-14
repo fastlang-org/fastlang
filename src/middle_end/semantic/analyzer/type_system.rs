@@ -166,12 +166,11 @@ impl SemanticAnalyzer {
                 if self.global_metadata.contains_key(base_name) {
                     return true;
                 }
-                if let Some(info) = self.current_env.borrow().lookup(base_name) {
-                    if let SymbolKind::Variable { type_node, .. } = &info.kind {
-                        if matches!(type_node, BaseType::Type(_)) {
-                            return true;
-                        }
-                    }
+                if let Some(info) = self.current_env.borrow().lookup(base_name)
+                    && let SymbolKind::Variable { type_node, .. } = &info.kind
+                    && matches!(type_node, BaseType::Type(_))
+                {
+                    return true;
                 }
                 let std_qual = format!("std::{}", base_name);
                 if self.global_metadata.contains_key(&std_qual)
@@ -958,6 +957,8 @@ impl SemanticAnalyzer {
                                                     let variant =
                                                         if analyzer.target_backend == "cranelift" {
                                                             "Cranelift"
+                                                        } else if analyzer.target_backend == "c99" {
+                                                            "C99"
                                                         } else {
                                                             "Cpp"
                                                         };
@@ -987,6 +988,8 @@ impl SemanticAnalyzer {
                                                 let variant =
                                                     if analyzer.target_backend == "cranelift" {
                                                         "Cranelift"
+                                                    } else if analyzer.target_backend == "c99" {
+                                                        "C99"
                                                     } else {
                                                         "Cpp"
                                                     };

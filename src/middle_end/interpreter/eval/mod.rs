@@ -339,10 +339,11 @@ impl Interpreter {
                         target,
                         methods,
                         handle_block,
+                        static_block,
                         ..
                     } => {
                         let clean_target = self.extract_clean_blueprint_name(&target);
-                        for m in methods {
+                        for m in methods.into_iter().chain(handle_block).chain(static_block) {
                             if let Decl::FnDecl {
                                 name,
                                 generics,
@@ -361,21 +362,60 @@ impl Interpreter {
                                 );
                             }
                         }
-                        for h in handle_block {
+                    }
+                    Decl::StructDecl {
+                        name,
+                        public_block,
+                        private_block,
+                        protected_block,
+                        handle_block,
+                        static_block,
+                        ..
+                    } => {
+                        for m in public_block
+                            .into_iter()
+                            .chain(private_block)
+                            .chain(protected_block)
+                            .chain(handle_block)
+                            .chain(static_block)
+                        {
                             if let Decl::FnDecl {
-                                name,
+                                name: fn_name,
                                 generics,
                                 params,
                                 body,
                                 ..
-                            } = h
+                            } = m
                             {
                                 self.functions.insert(
-                                    name.clone(),
+                                    fn_name.clone(),
                                     (generics.clone(), params.clone(), body.clone()),
                                 );
                                 self.functions.insert(
-                                    format!("{}::{}", clean_target, name),
+                                    format!("{}::{}", name, fn_name),
+                                    (generics, params, body),
+                                );
+                            }
+                        }
+                    }
+                    Decl::EnumDecl {
+                        name, handle_block, ..
+                    } => {
+                        for m in handle_block {
+                            if let Decl::FnDecl {
+                                name: fn_name,
+                                generics,
+                                params,
+                                body,
+                                ..
+                            } = m
+                            {
+                                self.functions.insert(
+                                    fn_name.clone(),
+                                    (generics.clone(), params.clone(), body.clone()),
+                                );
+                                self.functions.insert(
+                                    format!("{}::{}", name, fn_name),
                                     (generics, params, body),
                                 );
                             }
@@ -423,6 +463,16 @@ impl Interpreter {
                                             .or_default()
                                             .push((params, body));
                                     }
+                                }
+                                Decl::NamespaceDecl {
+                                    name: inner,
+                                    decls: inner_decls,
+                                    ..
+                                } => {
+                                    self.register_namespaced_decls(
+                                        &format!("{}::{}", name, inner),
+                                        inner_decls,
+                                    );
                                 }
                                 _ => {}
                             }
@@ -493,6 +543,61 @@ impl Interpreter {
                     }
                     _ => {}
                 }
+            }
+        }
+    }
+
+    fn register_namespaced_decls(&mut self, ns_path: &str, decls: Vec<Decl>) {
+        for d in decls {
+            match d {
+                Decl::FnDecl {
+                    name: fn_name,
+                    generics,
+                    params,
+                    body,
+                    ..
+                } => {
+                    self.functions.insert(
+                        format!("{}::{}", ns_path, fn_name),
+                        (generics, params, body),
+                    );
+                }
+                Decl::MacroDecl {
+                    name: m_name,
+                    params,
+                    body,
+                    ..
+                } => {
+                    let clean_m = m_name.trim_start_matches('$');
+                    self.macros
+                        .entry(format!("{}::{}", ns_path, m_name))
+                        .or_default()
+                        .push((params.clone(), body.clone()));
+                    if clean_m != m_name {
+                        self.macros
+                            .entry(format!("{}::{}", ns_path, clean_m))
+                            .or_default()
+                            .push((params.clone(), body.clone()));
+                    }
+                    self.macros
+                        .entry(m_name.clone())
+                        .or_default()
+                        .push((params.clone(), body.clone()));
+                    if clean_m != m_name {
+                        self.macros
+                            .entry(clean_m.to_string())
+                            .or_default()
+                            .push((params.clone(), body.clone()));
+                    }
+                }
+                Decl::NamespaceDecl {
+                    name: inner,
+                    decls: inner_decls,
+                    ..
+                } => {
+                    self.register_namespaced_decls(&format!("{}::{}", ns_path, inner), inner_decls);
+                }
+                _ => {}
             }
         }
     }

@@ -3,7 +3,7 @@ import std::error::*;
 import @c "clib/net.h";
 
 public net:: {
-extern @c :: {
+extern @c "clib/net.h" :: {
     fn fast_net_listen(port: int32) -> int32;
     fn fast_net_connect(host: str, port: int32) -> int32;
     fn fast_net_accept(server_fd: int32) -> int32;
@@ -12,62 +12,28 @@ extern @c :: {
     fn fast_net_close(fd: int32) -> void;
 }
 
-public @sys :: {
-    fn net_listen(port: int32) -> int32;
-    fn net_connect(host: str, port: int32) -> int32;
-    fn net_accept(server_fd: int32) -> int32;
-    fn net_read(fd: int32, buf: auto, max_len: int32) -> int32;
-    fn net_write(fd: int32, buf: auto, len: int32) -> int32;
-    fn net_close(fd: int32) -> void;
+public fn listen(port: int32) -> int32 {
+    return @c::fast_net_listen(port);
 }
 
-public fn listen(port: int32) -> int32 {
-        if (@compile::backend() == Backend::Cpp) {
-            return @c::fast_net_listen(port);
-        } else {
-            return @sys::net_listen(port);
-        }
-    }
+public fn connect(host: str, port: int32) -> int32 {
+    return @c::fast_net_connect(host, port);
+}
 
-    public fn connect(host: str, port: int32) -> int32 {
-        if (@compile::backend() == Backend::Cpp) {
-            return @c::fast_net_connect(host, port);
-        } else {
-            return @sys::net_connect(host, port);
-        }
-    }
+public fn accept(server_fd: int32) -> int32 {
+    return @c::fast_net_accept(server_fd);
+}
 
-    public fn accept(server_fd: int32) -> int32 {
-        if (@compile::backend() == Backend::Cpp) {
-            return @c::fast_net_accept(server_fd);
-        } else {
-            return @sys::net_accept(server_fd);
-        }
-    }
+public fn read(fd: int32, buf: auto, max_len: int32) -> int32 {
+    return @c::fast_net_read(fd, buf, max_len);
+}
 
-    public fn read(fd: int32, buf: auto, max_len: int32) -> int32 {
-        if (@compile::backend() == Backend::Cpp) {
-            return @c::fast_net_read(fd, buf, max_len);
-        } else {
-            return @sys::net_read(fd, buf, max_len);
-        }
-    }
+public fn write(fd: int32, buf: auto, len: int32) -> int32 {
+    return @c::fast_net_write(fd, buf, len);
+}
 
-    public fn write(fd: int32, buf: auto, len: int32) -> int32 {
-        if (@compile::backend() == Backend::Cpp) {
-            return @c::fast_net_write(fd, buf, len);
-        } else {
-            return @sys::net_write(fd, buf, len);
-        }
-    }
-
-    public fn close(fd: int32) -> int32 {
-        if (@compile::backend() == Backend::Cpp) {
-            @c::fast_net_close(fd);
-            return 0;
-        } else {
-            @sys::net_close(fd);
-            return 0;
-        }
-    }
+public fn close(fd: int32) -> int32 {
+    @c::fast_net_close(fd);
+    return 0;
+}
 }

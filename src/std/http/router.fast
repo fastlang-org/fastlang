@@ -1,0 +1,84 @@
+// High-level HTTP router: Server with method/path route table and listen loop.
+import std::net::*;
+import std::thread::*;
+import std::types::*;
+import std::document::*;
+import std::error::*;
+import std::fmt::*;
+
+import std::io::*;
+import std::http::request::*;
+import std::http::response::*;
+import std::http::server::*;
+
+public http:: {
+public struct Server -> {
+    public -> {
+        int32 port = 8080;
+        int32 max_routes = 64;
+        int32 route_count = 0;
+        str route_methods[64];
+        str route_paths[64];
+        Fn<(HttpRequest, HttpResponse), void> route_handlers[64];
+
+        fn get(path: str, h: Fn<(HttpRequest, HttpResponse), void>) -> void {
+            if (this.route_count < this.max_routes) {
+                this.route_methods[this.route_count] = "GET";
+                this.route_paths[this.route_count] = path;
+                this.route_handlers[this.route_count] = h;
+                this.route_count = this.route_count + 1;
+            }
+        }
+
+        fn post(path: str, h: Fn<(HttpRequest, HttpResponse), void>) -> void {
+            if (this.route_count < this.max_routes) {
+                this.route_methods[this.route_count] = "POST";
+                this.route_paths[this.route_count] = path;
+                this.route_handlers[this.route_count] = h;
+                this.route_count = this.route_count + 1;
+            }
+        }
+
+        fn dispatch(req: HttpRequest, res: HttpResponse) -> bool {
+            str clean_path = req.route_path();
+            for (int32 i = 0; i < this.route_count; i = i + 1) {
+                if (this.route_methods[i] == req.http_method && (this.route_paths[i] == req.path || this.route_paths[i] == clean_path)) {
+                    auto h = this.route_handlers[i];
+                    h(req, res);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        fn listen(lmd :fn<() -> void> ,p:= 8080) -> void {
+            this.port = p;
+            HttpServer http_server = new HttpServer(p);
+            lmd();
+            while (true) {
+                HttpResponse res = http_server.accept_request();
+                if (res.client_fd != -1) {
+                    HttpRequest req = http_server.read_request(res);
+                    bool matched = this.dispatch(req, res);
+                    if (!matched) {
+                        res.send("404 Not Found", "text/plain");
+                    }
+                }
+            }
+        }
+
+        fn step(http_server: HttpServer) -> bool {
+            HttpResponse res = http_server.accept_request();
+            if (res.client_fd != -1) {
+                HttpRequest req = http_server.read_request(res);
+                bool matched = this.dispatch(req, res);
+                if (!matched) {
+                    res.send("404 Not Found", "text/plain");
+                }
+                return true;
+            }
+            return false;
+        }
+    }
+}
+}

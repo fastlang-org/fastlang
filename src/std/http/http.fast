@@ -1,0 +1,7 @@
+// FastLang Standard Library: HTTP Server and Response Engine
+// Directory-module entry: re-exports the split submodules.
+public import std::document::*;
+public import std::http::request::*;
+public import std::http::response::*;
+public import std::http::server::*;
+public import std::http::router::*;

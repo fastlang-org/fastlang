@@ -1,0 +1,129 @@
+// Smart pointer blueprints: pointer, ref, mutRef, unique.
+import std::types::primitives::*;
+import std::types::comptime::*;
+
+public blueprint pointer<T> -> {
+    T* ptr = undefined;
+    shared* counter = undefined;
+    share counter if (this.ptr == other.ptr);
+}
+
+public impl pointer<T> -> {
+    handle -> {
+        fn property_access(prop: MemberType) -> unknown* {
+            return @compile::access(this.ptr, prop);
+        }
+        fn display() -> char[] {
+            if (!this.ptr) {
+                return "None";
+            }
+            return "" + *this.ptr;
+        }
+        fn drop() -> void {
+            if (!this.ptr) {
+                return;
+            }
+            if (!this.counter) {
+                return;
+            }
+            if (this.counter.owners <= 1) {
+                del this.counter;
+            } else {
+                this.counter.owners = this.counter.owners - 1;
+            }
+        }
+    }
+}
+
+public blueprint ref<...T> -> {
+    T* ptr = undefined;
+    type inner = T;
+}
+
+public impl ref<...T> -> {
+    handle -> {
+        fn property_access(prop: MemberType) -> unknown* {
+            return @compile::access(this.ptr, prop);
+        }
+        fn call<...Args>(...args: ...Args) -> auto {
+            return (*this.ptr)(...args);
+        }
+        fn display() -> char[] {
+            if (!this.ptr) {
+                return "None";
+            }
+            return "" + *this.ptr;
+        }
+        /*
+        fn drop() -> void {
+            // TODO: that is a bug (that don't run at compile time)
+            @compile::throw new Error(" Attempting to delete a borrowed reference 'ref<T>'");
+        }
+        */
+    }
+}
+
+public blueprint mutRef<...T> -> {
+    T* ptr = undefined;
+    shared* counter = undefined;
+    type inner = T;
+    type expect[] = [...T];
+    share counter if (this.ptr == other.ptr);
+}
+
+public impl mutRef<...T> -> {
+    fn claim() -> void {
+        if (this.counter) {
+            this.counter.owners = 1;
+        }
+    }
+    handle -> {
+        fn property_access(prop: MemberType) -> unknown* {
+            return @compile::access(this.ptr, prop);
+        }
+        fn call<...Args>(...args: ...Args) -> auto {
+            return (*this.ptr)(...args);
+        }
+        fn display() -> char[] {
+            if (!this.ptr) {
+                return "None";
+            }
+            return "" + *this.ptr;
+        }
+        fn add_reassign(val: T) -> void {
+            *this.ptr += val;
+        }
+        fn sub_reassign(val: T) -> void {
+            *this.ptr -= val;
+        }
+        fn mul_reassign(val: T) -> void {
+            *this.ptr *= val;
+        }
+        fn div_reassign(val: T) -> void {
+            *this.ptr /= val;
+        }
+        fn drop() -> void {
+            if (!this.ptr) {
+                return;
+            }
+            if (!this.counter) {
+                return;
+            }
+            if (this.counter.owners <= 1) {
+                del this.counter;
+            }else {
+                this.counter.owners = this.counter.owners - 1;
+            }
+        }
+    }
+}
+
+public blueprint unique<T> -> {
+    T* ptr = undefined;
+    shared* counter = undefined;
+    share counter if (this.ptr == other.ptr) {
+        if (this.counter.owners > 1) {
+            other.ptr = undefined;
+        }
+    }
+}

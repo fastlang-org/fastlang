@@ -196,6 +196,7 @@ impl Interpreter {
                         }
                     }
                     "size" => Ok(Expr::LiteralInt(ft.size() as i128)),
+                    "defaultable" => Ok(Expr::LiteralBool(ft.defaultable())),
                     "default" => {
                         if let Some(def) = self.default_for_type(&type_name) {
                             Ok(def)
@@ -615,6 +616,9 @@ impl Interpreter {
                                 } else {
                                     return Err("size method only supported on type reflection at compile time".to_string());
                                 }
+                            }
+                            "defaultable" => {
+                                return Ok(Expr::LiteralBool(ft.defaultable()));
                             }
                             "default" => {
                                 if let Some(def) = self.default_for_type(&type_name) {

@@ -1,0 +1,19 @@
+// Helper module for 30_multi_module_lib_emission: a small struct + functions
+// that must be emitted as their own build/lib translation unit.
+struct EmitPoint -> {
+    public -> {
+        int32 x = 0;
+        int32 y = 0;
+    }
+}
+
+public fn emit_sum(p: EmitPoint) -> int32 {
+    return p.x + p.y;
+}
+
+public fn emit_make(x: int32, y: int32) -> EmitPoint {
+    EmitPoint p = new EmitPoint();
+    p.x = x;
+    p.y = y;
+    return p;
+}

@@ -1,0 +1,101 @@
+// FastLang Standard Library: Unified Document Architecture
+// Core: DocumentPayload blueprint, Document enum and ffi scope macro.
+// FastLang Standard Library: Unified Document Architecture
+import std::types::*;
+import std::time::*;
+
+using types;
+using time;
+
+public blueprint DocumentPayload = {
+    char name[];
+    char content[];
+    Time created;
+    Time updated;
+}
+
+public impl DocumentPayload -> {
+    fn get_name() -> str {
+        return this.name;
+    }
+    fn set_name(n: str) -> void {
+        this.name = n;
+    }
+    fn get_content() -> str {
+        return this.content;
+    }
+    fn set_content(c: str) -> void {
+        this.content = c;
+    }
+    fn as_str() -> str {
+        return this.content;
+    }
+    fn len() -> usize {
+        return this.content.len;
+    }
+    handle -> {
+        fn display() -> str {
+            return this.content;
+        }
+    }
+}
+
+public enum Document : str {
+    ["html"] = Html(DocumentPayload),
+    ["json"] = Json(DocumentPayload),
+    ("raw")  = Raw(DocumentPayload),
+    ["toml"] = Toml(DocumentPayload),
+}
+
+public impl Document -> {
+    fn as_str() -> str {
+        match this {
+            Html(p) => return p.as_str(),
+            Json(p) => return p.as_str(),
+            Raw(p)  => return p.as_str(),
+            Toml(p) => return p.as_str(),
+        }
+        return "";
+    }
+    fn get_content() -> str {
+        return this.as_str();
+    }
+    fn get_name() -> str {
+        match this {
+            Html(p) => return p.get_name(),
+            Json(p) => return p.get_name(),
+            Raw(p)  => return p.get_name(),
+            Toml(p) => return p.get_name(),
+        }
+        return "";
+    }
+    fn get_payload() -> DocumentPayload {
+        match this {
+            Html(p) => return p,
+            Json(p) => return p,
+            Raw(p)  => return p,
+            Toml(p) => return p,
+        }
+        DocumentPayload dummy;
+        return dummy;
+    }
+    fn render() -> str {
+        return this.as_str();
+    }
+    handle -> {
+        fn display() -> str {
+            return this.as_str();
+        }
+    }
+}
+
+public macro _ffi_scope_ @[scope_kind : str]#{inner : str} -> {
+    return in {
+        Document[scope_kind](DocumentPayload {
+            name = "." + scope_kind,
+            content = inner,
+            created = Time::now(),
+            updated = Time::now(),
+        });
+    };
+}

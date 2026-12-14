@@ -526,7 +526,9 @@ fn evaluate_decl(decl: &mut Decl, in_impl: bool) -> Result<(), String> {
             AttributeRegistry::validate(attributes, target)?;
             AttributeRegistry::validate_main(name, attributes)?;
             *is_inline = AttributeRegistry::has(attributes, AttributeKind::Inline);
-            *is_instance = AttributeRegistry::has(attributes, AttributeKind::Instance);
+            if AttributeRegistry::has(attributes, AttributeKind::Instance) {
+                *is_instance = true;
+            }
             *extern_name = attributes
                 .iter()
                 .find(|a| AttributeRegistry::resolve(&a.name) == Some(AttributeKind::ExternName))

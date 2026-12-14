@@ -6,7 +6,7 @@ import @c "clib/sql.h";
 sqlite3 = "3.36.0"
 }
 public sql:: {
-extern @c :: {
+extern @c "clib/sql.h" :: {
     fn fast_sql_open(path: str) -> auto;
     fn fast_sql_close(db: auto) -> void;
     fn fast_sql_exec(db: auto, sql: str) -> int32;

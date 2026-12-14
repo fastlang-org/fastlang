@@ -2239,13 +2239,35 @@ impl SemanticAnalyzer {
                     };
                 if let Some(bp_name) = bp_name_opt {
                     if let Some(bp) = self.current_env.borrow().lookup_blueprint(&bp_name) {
+                        // Substitute the object's concrete generic arguments
+                        // (plus declared defaults for omitted trailing params)
+                        // into field/method types: `Boxed<int32>.val` is
+                        // `int32`, not `T`.
+                        let obj_base = BaseType::from_str(&actual_obj_type);
+                        let obj_generics: Vec<BaseType> = match &obj_base {
+                            BaseType::Enum { generics, .. }
+                            | BaseType::Blueprint { generics, .. }
+                            | BaseType::Struct { generics, .. } => generics.clone(),
+                            _ => Vec::new(),
+                        };
+                        let mut generic_map = std::collections::HashMap::new();
+                        for (pname, concrete) in bp.generics.iter().zip(obj_generics.iter()) {
+                            generic_map.insert(pname.clone(), concrete.clone());
+                        }
+                        if let Some(defaults) = self.type_generic_defaults.get(&bp_name) {
+                            for (pname, def) in defaults {
+                                generic_map
+                                    .entry(pname.clone())
+                                    .or_insert_with(|| def.clone());
+                            }
+                        }
                         if let Some(field_type) = bp.fields.get(property) {
                             self.check_member_visibility(&bp, &bp_name, property)?;
-                            return Ok(field_type.as_str());
+                            return Ok(field_type.substitute_generics(&generic_map).as_str());
                         }
                         if let Some(sig) = bp.methods.get(property) {
                             self.check_member_visibility(&bp, &bp_name, property)?;
-                            return Ok(sig.return_type.as_str());
+                            return Ok(sig.return_type.substitute_generics(&generic_map).as_str());
                         }
                     }
                     // fallback to global_metadata

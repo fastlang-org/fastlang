@@ -40,6 +40,7 @@ public struct string -> {
             }
             this.buffer[this.length] = c;
             this.length = this.length + 1;
+            this.buffer[this.length] = 0;
         }
     }
 
@@ -84,12 +85,13 @@ public impl string -> {
     }
     fn init(s: str) -> string {
         int32 s_len = s.len;
-        this.capacity = s_len;
+        this.capacity = s_len + 1;
         this.length = s_len;
-        this.buffer = new char[](s_len);
+        this.buffer = new char[](s_len + 1);
         for (int32 i = 0; i < s_len; i = i + 1) {
             this.buffer[i] = s[i];
         }
+        this.buffer[s_len] = 0;
         return this;
     }
 }

@@ -1,6 +1,6 @@
 import @c "clib/math.h";
 
-extern @c :: {
+extern @c "clib/math.h" :: {
     fn fast_sqrt(x: float64) -> float64;
     fn fast_pow(base: float64, exp: float64) -> float64;
     fn fast_sin(x: float64) -> float64;
@@ -9,41 +9,78 @@ extern @c :: {
     fn fast_floor(x: float64) -> float64;
     fn fast_ceil(x: float64) -> float64;
 }
-public fn sqrt<T>(x: T) -> float64 {
-    return fast_sqrt(x as float64);
+public fn sqrt(x: float64) -> float64 {
+    return fast_sqrt(x);
 }
 
-public fn pow<T, U>(base: T, exp: U) -> float64 {
-    return fast_pow(base as float64, exp as float64);
+public fn pow(base: float64, exp: float64) -> float64 {
+    return fast_pow(base, exp);
 }
 
-public fn sin<T>(x: T) -> float64 {
-    return fast_sin(x as float64);
+public fn sin(x: float64) -> float64 {
+    return fast_sin(x);
 }
 
-public fn cos<T>(x: T) -> float64 {
-    return fast_cos(x as float64);
+public fn cos(x: float64) -> float64 {
+    return fast_cos(x);
 }
 
-public fn tan<T>(x: T) -> float64 {
-    return fast_tan(x as float64);
+public fn tan(x: float64) -> float64 {
+    return fast_tan(x);
 }
 
-public fn square<T>(x: T) -> T {
+public fn floor(x: float64) -> float64 {
+    return fast_floor(x);
+}
+
+public fn ceil(x: float64) -> float64 {
+    return fast_ceil(x);
+}
+
+public fn square(x: int32) -> int32 {
+    return x * x;
+}
+public fn square(x: int64) -> int64 {
+    return x * x;
+}
+public fn square(x: usize) -> usize {
+    return x * x;
+}
+public fn square(x: uint32) -> uint32 {
+    return x * x;
+}
+public fn square(x: float32) -> float32 {
+    return x * x;
+}
+public fn square(x: float64) -> float64 {
     return x * x;
 }
 
-public fn abs<T>(x: T) -> T {
+// NOTE: no `abs(int32)` overload — `int32` is `int` in C++, where it would
+// be an exact-match tie with the global `::abs(int)` from <cstdlib>.
+// `abs` on int32 arguments resolves to `::abs` (identical semantics); every
+// other arithmetic type gets an exact `fast_std::abs` overload.
+public fn abs(x: int64) -> int64 {
     if (x < 0) {
         return -x;
     }
     return x;
 }
-
-public fn floor<T>(x: T) -> float64 {
-    return fast_floor(x as float64);
+public fn abs(x: uint64) -> uint64 {
+    return x;
 }
-
-public fn ceil<T>(x: T) -> float64 {
-    return fast_ceil(x as float64);
+public fn abs(x: uint32) -> uint32 {
+    return x;
+}
+public fn abs(x: float32) -> float32 {
+    if (x < 0) {
+        return -x;
+    }
+    return x;
+}
+public fn abs(x: float64) -> float64 {
+    if (x < 0) {
+        return -x;
+    }
+    return x;
 }

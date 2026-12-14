@@ -1,0 +1,130 @@
+// HTTP request type: method, path, query, headers and body parsing helpers.
+import std::net::*;
+import std::thread::*;
+import std::types::*;
+import std::document::*;
+import std::error::*;
+import std::fmt::*;
+
+import std::io::*;
+
+public http:: {
+public struct HttpRequest -> {
+    public -> {
+        str http_method = "GET";
+        str path = "/";
+        str body = "";
+
+        fn form(key: str) -> str {
+            str target = key + "=";
+            int32 idx = -1;
+            if (this.body.len >= target.len) {
+                for (int32 i = 0; i <= this.body.len - target.len; i = i + 1) {
+                    bool matched = true;
+                    for (int32 j = 0; j < target.len; j = j + 1) {
+                        if (this.body[i + j] != target[j]) {
+                            matched = false;
+                            break;
+                        }
+                    }
+                    if (matched && (i == 0 || this.body[i - 1] == '&')) {
+                        idx = i + target.len;
+                        break;
+                    }
+                }
+            }
+            if (idx == -1) {
+                return "";
+            }
+            int32 end_idx = this.body.len;
+            for (int32 i = idx; i < this.body.len; i = i + 1) {
+                if (this.body[i] == '&' || this.body[i] == '\r' || this.body[i] == '\n') {
+                    end_idx = i;
+                    break;
+                }
+            }
+            int32 val_len = end_idx - idx;
+            char val[] = new char[](val_len);
+            for (int32 i = 0; i < val_len; i = i + 1) {
+                char c = this.body[idx + i];
+                if (c == '+') {
+                    val[i] = ' ';
+                } else {
+                    val[i] = c;
+                }
+            }
+            return val;
+        }
+
+        fn query(key: str) -> str {
+            int32 q_pos = -1;
+            for (int32 i = 0; i < this.path.len; i = i + 1) {
+                if (this.path[i] == '?') {
+                    q_pos = i;
+                    break;
+                }
+            }
+            if (q_pos == -1) {
+                return "";
+            }
+            str target = key + "=";
+            int32 start_pos = q_pos + 1;
+            int32 idx = -1;
+            if (this.path.len - start_pos >= target.len) {
+                for (int32 i = start_pos; i <= this.path.len - target.len; i = i + 1) {
+                    bool matched = true;
+                    for (int32 j = 0; j < target.len; j = j + 1) {
+                        if (this.path[i + j] != target[j]) {
+                            matched = false;
+                            break;
+                        }
+                    }
+                    if (matched && (i == start_pos || this.path[i - 1] == '&')) {
+                        idx = i + target.len;
+                        break;
+                    }
+                }
+            }
+            if (idx == -1) {
+                return "";
+            }
+            int32 end_idx = this.path.len;
+            for (int32 i = idx; i < this.path.len; i = i + 1) {
+                if (this.path[i] == '&' || this.path[i] == ' ' || this.path[i] == '\r' || this.path[i] == '\n') {
+                    end_idx = i;
+                    break;
+                }
+            }
+            int32 val_len = end_idx - idx;
+            char val[] = new char[](val_len);
+            for (int32 i = 0; i < val_len; i = i + 1) {
+                char c = this.path[idx + i];
+                if (c == '+') {
+                    val[i] = ' ';
+                } else {
+                    val[i] = c;
+                }
+            }
+            return val;
+        }
+
+        fn route_path() -> str {
+            int32 q_pos = -1;
+            for (int32 i = 0; i < this.path.len; i = i + 1) {
+                if (this.path[i] == '?') {
+                    q_pos = i;
+                    break;
+                }
+            }
+            if (q_pos == -1) {
+                return this.path;
+            }
+            char clean[] = new char[](q_pos);
+            for (int32 i = 0; i < q_pos; i = i + 1) {
+                clean[i] = this.path[i];
+            }
+            return clean;
+        }
+    }
+}
+}

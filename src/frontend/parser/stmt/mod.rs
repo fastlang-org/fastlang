@@ -520,6 +520,17 @@ impl Parser {
                 return Ok(None);
             }
 
+            // `@c::fn(...)` / `@cpp::fn(...)` ABI-namespace calls are
+            // expressions; the same spellings are also legal user label
+            // names (`@cpp -> { ... }`), so only the `::` form takes this
+            // path.
+            TokenKind::LabelName(lbl)
+                if (lbl.eq_ignore_ascii_case("@c") || lbl.eq_ignore_ascii_case("@cpp"))
+                    && self.peek_ahead(1).map(|t| &t.kind) == Some(&TokenKind::DoubleColon) =>
+            {
+                self.parse_expression_or_reassignment()
+            }
+
             TokenKind::LabelName(lbl)
                 if lbl.eq_ignore_ascii_case("@compile") || lbl.eq_ignore_ascii_case("@sys") =>
             {

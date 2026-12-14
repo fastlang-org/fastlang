@@ -134,6 +134,27 @@ pub enum BaseType {
     Identifier,
     Expr,
 }
+/// Converts a canonical type spelling (e.g. `Option<mutRef<node<int32>>>`
+/// or `char[]`) into a human-readable C identifier fragment for
+/// monomorphized `__fl_*` names. `<`, `>`, `,`, `[`, and other punctuation
+/// collapse to `_` separators, `]` becomes `arr`, `*` becomes `_ptr`, and
+/// leading/trailing separators are trimmed. The mapping is positional and
+/// deterministic; rare collisions between distinct spellings are resolved
+/// by the caller's name-uniqueness registry.
+pub fn sanitize_mono_spelling(spelling: &str) -> String {
+    let mut out = String::with_capacity(spelling.len());
+    for c in spelling.chars() {
+        match c {
+            ']' => out.push_str("arr"),
+            '*' => out.push_str("_ptr"),
+            '&' => out.push_str("_ref"),
+            c if c.is_ascii_alphanumeric() || c == '_' => out.push(c),
+            _ => out.push('_'),
+        }
+    }
+    out.trim_matches('_').to_string()
+}
+
 impl BaseType {
     pub fn is_numeric(&self) -> bool {
         matches!(
@@ -248,7 +269,7 @@ impl BaseType {
                         format!(
                             "{}_{}",
                             sanitize(label.as_deref().unwrap_or(&format!("_{}", i))),
-                            sanitize(&ty.as_str())
+                            sanitize_mono_spelling(&ty.as_str())
                         )
                     })
                     .collect();
@@ -971,6 +992,10 @@ impl BaseType {
                 }
             }
             BaseType::Type(inner) => BaseType::Type(Box::new(inner.substitute_generics(map))),
+            BaseType::RawPointer(inner) => {
+                BaseType::RawPointer(Box::new(inner.substitute_generics(map)))
+            }
+            BaseType::Address(inner) => BaseType::Address(Box::new(inner.substitute_generics(map))),
             BaseType::Array { base_type, size } => BaseType::Array {
                 base_type: Box::new(base_type.substitute_generics(map)),
                 size: size.clone(),
@@ -1005,6 +1030,15 @@ impl BaseType {
                 params: params.iter().map(|p| p.substitute_generics(map)).collect(),
                 return_type: Box::new(return_type.substitute_generics(map)),
                 mode: *mode,
+            },
+            BaseType::Lambda {
+                name,
+                params,
+                return_type,
+            } => BaseType::Lambda {
+                name: name.clone(),
+                params: params.iter().map(|p| p.substitute_generics(map)).collect(),
+                return_type: Box::new(return_type.substitute_generics(map)),
             },
             BaseType::Method {
                 name,
@@ -2573,8 +2607,12 @@ impl Stmt {
             Stmt::CompileValidation { body, args } => {
                 body.iter().any(Stmt::uses_this) || args.iter().any(Expr::uses_this)
             }
-            Stmt::CaseStmt { body, .. } => body.iter().any(Stmt::uses_this),
-            Stmt::SwitchStmt { cases, .. } => cases.iter().any(Stmt::uses_this),
+            Stmt::CaseStmt { option, set, body } => {
+                option.uses_this() || set.uses_this() || body.iter().any(Stmt::uses_this)
+            }
+            Stmt::SwitchStmt {
+                condition, cases, ..
+            } => condition.uses_this() || cases.iter().any(Stmt::uses_this),
             Stmt::ReturnStmt(expr) => expr.as_ref().map(|e| e.uses_this()).unwrap_or(false),
             Stmt::ForIn {
                 item_decl,

@@ -459,7 +459,7 @@ impl Parser {
                 handle_fn.push(Decl::FnDecl {
                     attributes: Vec::new(),
                     is_inline: false,
-                    is_instance: false,
+                    is_instance: true,
                     extern_name: None,
                     deprecated: None,
                     must_use: false,

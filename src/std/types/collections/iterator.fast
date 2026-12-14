@@ -1,0 +1,22 @@
+// Iterator blueprint for array and list traversal.
+import std::types::primitives::*;
+import std::types::comptime::*;
+
+public blueprint iterator<T> -> {
+    T* ptr = undefined;
+    usize total = 0;
+    usize idx = 0;
+}
+
+public impl iterator<T> -> {
+    handle -> {
+        fn is_done_iter() -> bool {
+            return this.idx >= this.total;
+        }
+        fn next() -> T {
+            T val = this.ptr[this.idx];
+            this.idx = this.idx + 1;
+            return val;
+        }
+    }
+}

@@ -1,0 +1,162 @@
+// Standard Library: HashMap and KeyValuePair collections.
+import std::error::*;
+import std::collections::list::*;
+
+public struct KeyValuePair<K, V> -> {
+    public -> {
+        K key;
+        V value;
+        fn get_key() -> K {
+            return this.key;
+        }
+        fn get_value() -> V {
+            return this.value;
+        }
+        fn set_value(v: V) -> void {
+            this.value = v;
+        }
+        fn as_str() -> str {
+            return "{ "+ this.key.as_str() + " : " + this.value.as_str() + " }";
+        }
+    }
+    handle -> {
+        fn display() -> char[] {
+            return this.as_str();
+        }
+    }
+}
+
+public impl KeyValuePair<K, V> -> {
+    fn init(k: K, v: V) -> KeyValuePair<K, V> {
+        this.key = k;
+        this.value = v;
+        return this;
+    }
+}
+
+public struct HashMap<K, V> -> {
+    private -> {
+        list<KeyValuePair<K, V>> entries;
+        usize count = 0;
+    }
+    public -> {
+        fn insert(key: K, value: V) -> void {
+            match (this.entries.get_head()) -> {
+                Some(h) => {
+                    mutRef<node<KeyValuePair<K, V>>> temp = h;
+                    KeyValuePair<K, V> kv = temp.get_value();
+                    if (kv.get_key() == key) {
+                        kv.set_value(value);
+                        temp.set_value(kv);
+                        return;
+                    }
+                    while (temp.get_next().is_Some()) -> {
+                        temp = temp.get_next().get_or();
+                        KeyValuePair<K, V> item = temp.get_value();
+                        if (item.get_key() == key) {
+                            item.set_value(value);
+                            temp.set_value(item);
+                            return;
+                        }
+                    }
+                }
+                None => {}
+            }
+            KeyValuePair<K, V> kv;
+            kv.key = key;
+            kv.value = value;
+            this.entries.push(kv);
+            this.count = this.count + 1;
+        }
+
+        fn get(key: K) -> Option<V> {
+            match (this.entries.get_head()) -> {
+                Some(h) => {
+                    mutRef<node<KeyValuePair<K, V>>> temp = h;
+                    KeyValuePair<K, V> kv = temp.get_value();
+                    if (kv.get_key() == key) {
+                        return Some(kv.get_value());
+                    }
+                    while (temp.get_next().is_Some()) -> {
+                        temp = temp.get_next().get_or();
+                        KeyValuePair<K, V> item = temp.get_value();
+                        if (item.get_key() == key) {
+                            return Some(item.get_value());
+                        }
+                    }
+                    return None;
+                }
+                None => {
+                    return None;
+                }
+            }
+        }
+
+        fn contains_key(key: K) -> bool {
+            match (this.get(key)) -> {
+                Some(_) => {
+                    return true;
+                }
+                None => {
+                    return false;
+                }
+            }
+        }
+
+        fn remove(key: K) -> bool {
+            match (this.entries.get_head()) -> {
+                Some(h) => {
+                    mutRef<node<KeyValuePair<K, V>>> temp = h;
+                    KeyValuePair<K, V> kv = temp.get_value();
+                    if (kv.get_key() == key) {
+                        this.entries.pop();
+                        this.count = this.count - 1;
+                        return true;
+                    }
+                    mutRef<node<KeyValuePair<K, V>>> prev = h;
+                    while (prev.get_next().is_Some()) -> {
+                        mutRef<node<KeyValuePair<K, V>>> curr = prev.get_next().get_or();
+                        KeyValuePair<K, V> curr_kv = curr.get_value();
+                        if (curr_kv.get_key() == key) {
+                            prev.set_next(curr.get_next());
+                            this.count = this.count - 1;
+                            return true;
+                        }
+                        prev = curr;
+                    }
+                    return false;
+                }
+                None => {
+                    return false;
+                }
+            }
+        }
+
+        fn size() -> usize {
+            return this.count;
+        }
+
+        fn is_empty() -> bool {
+            return this.count == 0;
+        }
+    }
+    handle -> {
+        fn drop() -> void {
+            del this.entries;
+        }
+        fn display() -> char[] {
+            return this.entries.as_str();
+        }
+        fn index_access(key: K) -> Option<V> {
+            return this.get(key);
+        }
+    }
+}
+
+public impl HashMap<K, V> -> {
+    fn init() -> HashMap<K, V> {
+        this.entries = list<KeyValuePair<K, V>>();
+        this.count = 0;
+        return this;
+    }
+}

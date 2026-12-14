@@ -104,6 +104,42 @@ impl SemanticAnalyzer {
             self.fn_generic_defaults
                 .insert(name.to_string(), generic_defaults.iter().cloned().collect());
         }
+        // Temporarily bind generic params in the current scope so default
+        // value expressions like `y: T = T.default()` can resolve `T`.
+        // Restored after validation; the real bindings happen in the
+        // function's inner scope below.
+        let mut temp_generic_bindings: Vec<(String, Option<SymbolInfo>)> = Vec::new();
+        {
+            let mut env = self.current_env.borrow_mut();
+            for g in generics {
+                let g_name = match g {
+                    BaseType::GenericParam(name) => name.clone(),
+                    BaseType::New(name) => name.clone(),
+                    _ => g.as_str(),
+                };
+                if !g_name.is_empty() && g_name != "unknown" {
+                    let clean_name = g_name.trim_start_matches("...").to_string();
+                    let g_info = SymbolInfo {
+                        name: clean_name.clone(),
+                        kind: SymbolKind::Variable {
+                            type_node: BaseType::Type(Box::new(BaseType::GenericParam(
+                                clean_name.clone(),
+                            ))),
+                            editability: Editability::NotEditable,
+                            is_array: false,
+                        },
+                        visibility: Visibility::Public,
+                        dependencies: vec![],
+                        is_used: true,
+                        is_param: false,
+                        is_uninitialized: false,
+                        is_compilable: false,
+                    };
+                    let prev = env.symbols.insert(clean_name.clone(), g_info);
+                    temp_generic_bindings.push((clean_name, prev));
+                }
+            }
+        }
         let mut resolved_params = params.to_vec();
         for p in &mut resolved_params {
             if let Some(ref def_val) = p.default_value {
@@ -186,6 +222,20 @@ impl SemanticAnalyzer {
                         inferred,
                         p.type_node.as_str()
                     ));
+                }
+            }
+        }
+
+        {
+            let mut env = self.current_env.borrow_mut();
+            for (n, prev) in temp_generic_bindings {
+                match prev {
+                    Some(old) => {
+                        env.symbols.insert(n, old);
+                    }
+                    None => {
+                        env.symbols.remove(&n);
+                    }
                 }
             }
         }

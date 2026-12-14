@@ -306,6 +306,39 @@ impl FastType {
             .any(|v| v == clean || type_matches(v, clean))
     }
 
+    /// Mirrors `monomorphize::is_defaultable`: primitive numeric/bool/char
+    /// types have a compile-time default; named struct/enum/blueprint types
+    /// are defaultable when they declare a `default` handle.
+    pub fn defaultable(&self) -> bool {
+        fn is_primitive(t: &BaseType) -> bool {
+            matches!(
+                t,
+                BaseType::Int(_)
+                    | BaseType::UInt(_)
+                    | BaseType::USize
+                    | BaseType::ISize
+                    | BaseType::Float(_)
+                    | BaseType::Bool
+                    | BaseType::Char
+                    | BaseType::UChar
+            )
+        }
+        fn is_named(t: &BaseType) -> bool {
+            matches!(
+                t,
+                BaseType::Struct { .. } | BaseType::Enum { .. } | BaseType::Blueprint { .. }
+            )
+        }
+        match &self.base_type {
+            t if is_primitive(t) => true,
+            t if is_named(t) => self.has_handle("default") || self.has_method("default"),
+            BaseType::Type(inner) => {
+                is_primitive(inner) || (is_named(inner) && self.has_handle("default"))
+            }
+            _ => false,
+        }
+    }
+
     pub fn printable(&self) -> bool {
         if matches!(
             self.base_type,

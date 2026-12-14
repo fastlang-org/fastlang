@@ -1,0 +1,98 @@
+// Typed default parameters (`b: int64 = 10`), the legacy inferred syntax
+// (`b := 10`, `b := 10 as int64`), defaulted `init`/method parameters,
+// default generic type arguments on structs/enums/functions, and
+// `T.default()` compile-time defaults.
+import std::fmt::*;
+
+fn typed(a: int32, b: int64 = 10) -> int64 {
+    return a + b;
+}
+
+fn inferred(a: int32, b := 20) -> int32 {
+    return a + b;
+}
+
+fn casted(a: int32, b := 10 as int64) -> int64 {
+    return a + b;
+}
+
+fn multi(a: int32, b: int32 = 5, c: int32 = 7) -> int32 {
+    return a + b + c;
+}
+
+fn make<T = int32>(v: T) -> T {
+    return v;
+}
+
+struct Counter -> {
+    public -> {
+        int32 n;
+    }
+}
+
+impl Counter -> {
+    fn init(n: int32 = 100) -> Counter {
+        this.n = n;
+        return this;
+    }
+    fn bump(k: int32 = 1) -> int32 {
+        this.n = this.n + k;
+        return this.n;
+    }
+}
+
+struct Boxed<T, Tag = int32> -> {
+    public -> {
+        T val;
+        Tag tag;
+    }
+}
+
+impl Boxed<T, Tag> -> {
+    fn init(v: T, t: Tag = Tag.default()) -> Boxed<T, Tag> {
+        this.val = v;
+        this.tag = t;
+        return this;
+    }
+    fn get() -> T {
+        return this.val;
+    }
+}
+
+enum Choice<T, F = int32> -> {
+    Yes(T),
+    No(F),
+}
+
+fn main() -> int32 {
+    println(typed(1)); // EXPECT: 11
+    println(typed(1, 2)); // EXPECT: 3
+    println(inferred(1)); // EXPECT: 21
+    println(casted(1)); // EXPECT: 11
+    println(multi(1)); // EXPECT: 13
+    println(multi(1, 2)); // EXPECT: 10
+    println(multi(1, 2, 3)); // EXPECT: 6
+    println(make(5)); // EXPECT: 5
+    println(make<int32>(6)); // EXPECT: 6
+
+    Counter c = Counter();
+    println(c.n); // EXPECT: 100
+    println(c.bump()); // EXPECT: 101
+    println(c.bump(5)); // EXPECT: 106
+
+    Boxed<int32> b1 = Boxed<int32>(9);
+    println(b1.get()); // EXPECT: 9
+    Boxed<str, str> b2 = Boxed<str, str>("hi", "tg");
+    println(b2.get()); // EXPECT: hi
+
+    Choice<int32> ch = Choice::Yes(5);
+    match (ch) -> {
+        Choice::Yes(v) => {
+            println("yes ", v); // EXPECT: yes 5
+        }
+        Choice::No(v) => {
+            println("no ", v);
+        }
+    }
+    return 0;
+}

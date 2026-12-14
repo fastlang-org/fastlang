@@ -28,10 +28,34 @@ extern "C" {
 // C-ABI Thread Primitives
 // ==========================================
 
+#ifdef _WIN32
+typedef struct {
+    void* (*func)(void*);
+    void* arg;
+} fast_thread_ctx;
+
+static DWORD WINAPI fast_thread_trampoline(LPVOID p) {
+    fast_thread_ctx* ctx = (fast_thread_ctx*)p;
+    void* (*func)(void*) = ctx->func;
+    void* arg = ctx->arg;
+    free(ctx);
+    void* result = func(arg);
+    return (DWORD)(uintptr_t)result;
+}
+#endif
+
 static inline void* fast_thread_create(void* (*func)(void*), void* arg) {
 #ifdef _WIN32
+    fast_thread_ctx* ctx = (fast_thread_ctx*)malloc(sizeof(fast_thread_ctx));
+    if (!ctx) return NULL;
+    ctx->func = func;
+    ctx->arg = arg;
     DWORD thread_id = 0;
-    HANDLE h = CreateThread(NULL, 0, (LPTHREAD_START_ROUTINE)func, arg, 0, &thread_id);
+    HANDLE h = CreateThread(NULL, 0, fast_thread_trampoline, ctx, 0, &thread_id);
+    if (!h) {
+        free(ctx);
+        return NULL;
+    }
     return (void*)h;
 #else
     pthread_t* tid = (pthread_t*)malloc(sizeof(pthread_t));

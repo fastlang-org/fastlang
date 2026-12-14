@@ -3859,3 +3859,27 @@ fn counterMachine() -> int {
             }
     }
 }
+// old :
+fn f(a: int32, b := 10) // b will be defaulted to 10 and the type will be int32
+fn f(a: int32, b := 10 as int64) // b will be defaulted to 10 and the type will be int64
+// new :
+fn f(a: int32, b : int32 = 10) 
+// old :
+int x = 10;
+x := 20; // x will be 20 and the type will be int32
+// new :
+x : int32 = 20;
+x : int32;
+// old :
+int32 (xy1, xy2), z2 = 10, 20;
+// new :
+(xy1, xy2), z2 : int32 = 10,20;
+// old :
+int32 (x, y, z) = 10, 20, 30;
+// new :
+(x, y, z) : int32 = 10, 20, 30;
+// old :
+int32 j, (float k, bool l) = 10, (3.12, false);
+// new :
+j : int32 ,(k : float, l : bool) = 10, (3.12, false);
+// we must allow the users add whatever flags thay like to the c/c++ compiler

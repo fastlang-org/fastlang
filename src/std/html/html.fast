@@ -1,0 +1,5 @@
+// FastLang Standard Library: HTML Parser & Document Object Model (DOM)
+// Directory-module entry: re-exports the split submodules.
+public import std::html::node::*;
+public import std::html::parser::*;
+public import std::html::htmx::*;

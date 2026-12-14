@@ -1,0 +1,64 @@
+// Standard Library: HashSet collection backed by list.
+import std::error::*;
+import std::collections::list::*;
+
+public struct HashSet<T> -> {
+    private {
+        list<T> items;
+    }
+    public {
+        fn add(item : T) -> void {
+            if (this.items.contains(item)) {
+                return;
+            }
+            this.items.push(item);
+        }
+        fn remove(item : T) -> void {
+            this.items.remove_first(item);
+        }
+        fn contains(item : T) -> bool {
+            return this.items.contains(item);
+        }
+        fn size() -> usize {
+            return this.items.size();
+        }
+        fn as_array() -> T[] {
+            return this.items.as_array();
+        }
+    }
+    handle {
+        fn drop() -> void {
+            del this.items;
+        }
+        fn index_access(index: usize) -> T {
+            return this.items[index];
+        }
+        fn arrow(arr: T[]) -> void {
+            for (usize i = 0; i < arr.len; i = i + 1) -> {
+                this.add(arr[i]);
+            }
+        }
+        fn arrow_assign(arr: T[]) -> void {
+            for (usize i = 0; i < arr.len; i = i + 1) -> {
+                this.add(arr[i]);
+            }
+        }
+        fn display() -> char[] {
+            return this.items-.display();
+        }
+    }
+}
+
+public impl HashSet<T> -> {
+    fn init() -> HashSet<T> {
+        this.items = list<T>();
+        return this;
+    }
+    fn init(arr: T[]) -> HashSet<T> {
+        this.items = list<T>();
+        for (usize i = 0; i < arr.len; i = i + 1) -> {
+            this.add(arr[i]);
+        }
+        return this;
+    }
+}

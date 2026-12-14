@@ -20,6 +20,7 @@ pub fn merge_metadata(
     }
 }
 
+#[derive(Debug, Clone)]
 pub struct LoadedModule {
     pub name: String,
     pub path: String,
@@ -227,26 +228,26 @@ impl ProjectLoader {
         }
 
         // 3. Local packages/ directory (e.g. packages/<mod_name>/src/lib.fast or packages/<mod_name>.fast)
-        if let Some(ref pkg_dir) = self.packages_dir {
-            if pkg_dir.exists() {
-                for ext in &extensions {
-                    let candidates = [
-                        pkg_dir
-                            .join(mod_name)
-                            .join("src")
-                            .join(format!("lib{}", ext)),
-                        pkg_dir
-                            .join(mod_name)
-                            .join("src")
-                            .join(format!("main{}", ext)),
-                        pkg_dir.join(mod_name).join(format!("lib{}", ext)),
-                        pkg_dir.join(mod_name).join(format!("{}{}", mod_name, ext)),
-                        pkg_dir.join(format!("{}{}", mod_name, ext)),
-                    ];
-                    for c in &candidates {
-                        if c.exists() {
-                            return Some(c.to_string_lossy().to_string());
-                        }
+        if let Some(ref pkg_dir) = self.packages_dir
+            && pkg_dir.exists()
+        {
+            for ext in &extensions {
+                let candidates = [
+                    pkg_dir
+                        .join(mod_name)
+                        .join("src")
+                        .join(format!("lib{}", ext)),
+                    pkg_dir
+                        .join(mod_name)
+                        .join("src")
+                        .join(format!("main{}", ext)),
+                    pkg_dir.join(mod_name).join(format!("lib{}", ext)),
+                    pkg_dir.join(mod_name).join(format!("{}{}", mod_name, ext)),
+                    pkg_dir.join(format!("{}{}", mod_name, ext)),
+                ];
+                for c in &candidates {
+                    if c.exists() {
+                        return Some(c.to_string_lossy().to_string());
                     }
                 }
             }

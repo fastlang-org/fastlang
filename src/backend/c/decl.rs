@@ -1,8 +1,6 @@
 //! Declaration collection and emission for the C99 backend.
 
-use crate::backend::c::generator::{
-    C99Generator, EnumDef, EnumVariantDef, FnSig, GenericEnumDef, StructDef,
-};
+use crate::backend::c::generator::{C99Generator, EnumDef, EnumVariantDef, FnSig, StructDef};
 use crate::backend::c::types;
 use crate::frontend::parser::ast::*;
 
@@ -43,6 +41,11 @@ impl C99Generator {
         let inferred = types::parameter_type(param);
         if !matches!(inferred, BaseType::Unknown | BaseType::Auto) {
             return inferred;
+        }
+        // `param := T.default()` lowered by generic monomorphization carries
+        // its concrete type inside the default expression.
+        if let Some(Expr::Default(Some(ty))) = param.default_value.as_ref() {
+            return ty.clone();
         }
         let Some(Expr::Call { callee, args, .. }) = param.default_value.as_ref() else {
             return inferred;
@@ -126,6 +129,7 @@ impl C99Generator {
             }
             Decl::StructDecl {
                 name,
+                generics,
                 repr_c,
                 is_packed,
                 public_block,
@@ -133,6 +137,7 @@ impl C99Generator {
                 protected_block,
                 layout_fields,
                 handle_block,
+                static_block,
                 ..
             } => {
                 let mut fields = Vec::new();
@@ -145,20 +150,46 @@ impl C99Generator {
                 } else {
                     layout_fields.iter().collect()
                 };
+                let mut defaults: Vec<(String, BaseType, Expr)> = Vec::new();
                 for b in field_decls {
                     match b {
                         Decl::VarDecl {
                             name: fname,
                             type_node,
+                            value,
                             ..
-                        } => fields.push((fname.clone(), type_node.clone())),
+                        } => {
+                            fields.push((fname.clone(), type_node.clone()));
+                            if !matches!(value, Expr::Default(_)) {
+                                defaults.push((fname.clone(), type_node.clone(), value.clone()));
+                            }
+                        }
                         Decl::ArrayDecl {
                             name: fname,
                             type_node,
+                            value,
                             ..
-                        } => fields.push((fname.clone(), type_node.clone())),
+                        } => {
+                            let arr_ty = BaseType::Array {
+                                base_type: Box::new(type_node.clone()),
+                                size: Box::new(None),
+                            };
+                            fields.push((fname.clone(), arr_ty.clone()));
+                            if !matches!(value, Expr::Default(_)) {
+                                defaults.push((fname.clone(), arr_ty, value.clone()));
+                            }
+                        }
                         _ => {}
                     }
+                }
+                if !generics.is_empty() {
+                    // Generic struct templates are monomorphized by the
+                    // middle-end pass; concrete `__fl_*` declarations arrive
+                    // here as ordinary non-generic structs.
+                    return Ok(());
+                }
+                if !defaults.is_empty() {
+                    self.field_defaults.insert(name.clone(), defaults);
                 }
                 self.structs.push(StructDef {
                     name: name.clone(),
@@ -167,9 +198,14 @@ impl C99Generator {
                     is_packed: *is_packed,
                     module: self.current_module.clone(),
                 });
-                // Operator-overload (`handle`) methods are instance methods on
-                // the struct, lowered to `Name__handle(Name* this, ...)`.
+                // Methods declared inside the struct's visibility/handle
+                // blocks are instance methods on the struct, lowered to
+                // `Name__method(Name* this, ...)`.
+                self.collect_methods(name, public_block)?;
+                self.collect_methods(name, private_block)?;
+                self.collect_methods(name, protected_block)?;
                 self.collect_methods(name, handle_block)?;
+                self.collect_methods(name, static_block)?;
             }
             Decl::ImplDecl {
                 target,
@@ -179,14 +215,15 @@ impl C99Generator {
                 static_block,
                 ..
             } => {
-                // Skip impl blocks for unsupported types (enums, blueprints
-                // with generics), generic impl blocks (not implemented yet,
-                // needs monomorphization), and primitive types (C99 uses C
-                // operators directly).
-                if self.unsupported_types.contains(target)
-                    || !target_generics.is_empty()
-                    || is_primitive_type_name(target)
-                {
+                // Primitive impls (`impl char`, `impl int32`, ...) are kept:
+                // their methods lower to ordinary `prim__method(prim this)`
+                // functions — `this` is a by-value primitive, not a pointer.
+                if self.unsupported_types.contains(target) {
+                    return Ok(());
+                }
+                if !target_generics.is_empty() {
+                    // `impl Name<P...>` templates are specialized by the
+                    // middle-end pass into concrete `impl __fl_*` blocks.
                     return Ok(());
                 }
                 self.collect_methods(target, methods)?;
@@ -260,9 +297,28 @@ impl C99Generator {
                 for p in params {
                     self.register_tuple_structs(&p.type_node);
                 }
-                let c_name = extern_name
-                    .clone()
-                    .unwrap_or_else(|| self.assign_c_name(name, None));
+                let c_name = extern_name.clone().unwrap_or_else(|| {
+                    // A definition matching an earlier body-less prototype
+                    // (same name, namespace, return type, and parameter
+                    // types) reuses the prototype's C name instead of
+                    // receiving an overload `__N` suffix.
+                    if !*is_prototype
+                        && let Some(existing) = self.fns.iter().find(|f| {
+                            f.base_name == *name
+                                && f.ns == self.ns_prefix
+                                && f.impl_target.is_none()
+                                && f.ret == *return_type
+                                && f.params.len() == sig_params.len()
+                                && f.params
+                                    .iter()
+                                    .zip(sig_params.iter())
+                                    .all(|((_, a), (_, b))| a == b)
+                        })
+                    {
+                        return existing.c_name.clone();
+                    }
+                    self.assign_c_name(name, None)
+                });
                 self.fns.push(FnSig {
                     c_name,
                     base_name: name.clone(),
@@ -278,6 +334,16 @@ impl C99Generator {
                     is_public: *visibility == Visibility::Public,
                 });
             }
+            Decl::FnAliasDecl { name, target, .. } => {
+                // `fn alias using target;` — resolved into a forwarding
+                // wrapper once all signatures are collected.
+                self.pending_fn_aliases.push((
+                    name.clone(),
+                    self.ns_prefix.clone(),
+                    target.clone(),
+                    self.current_module.clone(),
+                ));
+            }
             Decl::ExternFnDecl {
                 name,
                 params,
@@ -287,10 +353,26 @@ impl C99Generator {
             } => {
                 let c_name = alias.clone().unwrap_or_else(|| name.clone());
                 let ret = types::c_type(return_type)?;
+                // `char[]` parameters are C strings at the ABI level; C
+                // headers conventionally declare them `const char*`
+                // (`puts`, `strlen`, ...). Spelling them `const char*`
+                // keeps the synthesized prototype compatible with the real
+                // declaration — `char*` arguments still convert implicitly.
+                let extern_param_type = |ty: &BaseType| -> String {
+                    if matches!(
+                        ty,
+                        BaseType::Array { base_type, .. }
+                            if matches!(base_type.as_ref(), BaseType::Char)
+                    ) {
+                        "const char*".to_string()
+                    } else {
+                        types::c_type(ty).unwrap_or_else(|_| "int".to_string())
+                    }
+                };
                 let param_strs: Vec<String> = params
                     .iter()
                     .map(|p| {
-                        let ct = types::c_type(&p.type_node).unwrap_or_else(|_| "int".to_string());
+                        let ct = extern_param_type(&p.type_node);
                         if p.name.is_empty() {
                             ct
                         } else {
@@ -305,13 +387,23 @@ impl C99Generator {
                 };
                 self.extern_protos.push((
                     self.current_module.clone(),
+                    self.current_extern_header.clone(),
                     format!("{} {}({});", ret, c_name, param_str),
                 ));
             }
-            Decl::ExternBlockDecl { decls, .. } => {
+            Decl::ExternBlockDecl { header, decls, .. } => {
+                let saved_header =
+                    std::mem::replace(&mut self.current_extern_header, header.clone());
                 for d in decls {
-                    self.collect_decl(d)?;
+                    // Only function prototypes are collected: struct/enum/
+                    // type declarations inside `extern @c` blocks describe
+                    // types owned by the included C header, which would
+                    // conflict with a synthesized C definition.
+                    if matches!(d, Decl::ExternFnDecl { .. } | Decl::ExternBlockDecl { .. }) {
+                        self.collect_decl(d)?;
+                    }
                 }
+                self.current_extern_header = saved_header;
             }
             Decl::VarDecl { type_node, .. } => {
                 self.register_tuple_structs(type_node);
@@ -324,18 +416,74 @@ impl C99Generator {
             // blueprint type is actually used in generated code, `c_type`
             // will emit a clean error. This allows unused blueprint
             // declarations (e.g. std prelude types) to be ignored.
-            Decl::BlueprintDecl { name, generics, .. } => {
-                // Track blueprints with generics as unsupported; non-generic
-                // blueprints without share/type fields lower to plain structs.
+            Decl::BlueprintDecl {
+                name,
+                generics,
+                definition,
+                share_directive,
+                ..
+            } => {
+                // Capture `share` directives for constructor-equivalent
+                // lowering (`T x = &v`, `T x = other`). Generic templates
+                // are skipped, but their monomorphized `__fl_*` instances
+                // arrive here as ordinary non-generic declarations.
+                if let (Some(sd), BlueprintDef::Explicit(_)) = (share_directive, definition) {
+                    let ct_name = name.rsplit("::").next().unwrap_or(name).to_string();
+                    self.share_blueprints.insert(
+                        ct_name,
+                        crate::backend::c::generator::ShareBlueprintInfo {
+                            target_field: sd.target_field.clone(),
+                            condition: sd.condition.clone(),
+                            then_block: sd.then_block.clone().unwrap_or_default(),
+                        },
+                    );
+                }
                 if !generics.is_empty() {
-                    self.unsupported_types.insert(name.clone());
+                    // Generic blueprint templates are monomorphized by the
+                    // middle-end pass into concrete `__fl_*` declarations.
+                } else if let BlueprintDef::Explicit(fields) = definition {
+                    // Non-generic blueprint with an explicit field layout
+                    // (e.g. `shared`): lower it like a plain struct so that
+                    // pointer fields such as `shared* counter` resolve.
+                    let struct_fields = fields
+                        .iter()
+                        .filter(|field| {
+                            !field.is_static
+                                && !matches!(field.type_node, BaseType::Type(_) | BaseType::Unknown)
+                                && !matches!(
+                                    &field.type_node,
+                                    BaseType::Array { base_type, .. }
+                                        if matches!(base_type.as_ref(), BaseType::Type(_))
+                                )
+                        })
+                        .map(|field| (field.name.clone(), field.type_node.clone()))
+                        .collect();
+                    let bp_defaults: Vec<(String, BaseType, Expr)> = fields
+                        .iter()
+                        .filter(|field| !field.is_static)
+                        .filter_map(|field| {
+                            field
+                                .default_value
+                                .clone()
+                                .map(|v| (field.name.clone(), field.type_node.clone(), v))
+                        })
+                        .collect();
+                    if !bp_defaults.is_empty() {
+                        self.field_defaults.insert(name.clone(), bp_defaults);
+                    }
+                    self.structs.push(StructDef {
+                        name: name.clone(),
+                        fields: struct_fields,
+                        repr_c: false,
+                        is_packed: false,
+                        module: self.current_module.clone(),
+                    });
                 }
             }
             Decl::EnumDecl {
                 name,
                 variants,
                 generics,
-                generic_defaults,
                 ..
             } => {
                 let mut next_tag = 0_i128;
@@ -351,35 +499,34 @@ impl C99Generator {
                             name: variant.name.clone(),
                             tag,
                             payload: variant.payload.clone(),
+                            discriminant: variant.discriminant.clone(),
+                            is_default: variant.is_default,
                         }
                     })
                     .collect();
                 if generics.is_empty() {
                     self.enums.push(EnumDef {
                         name: name.clone(),
-                        source_name: name.clone(),
+                        // Monomorphized `__fl_*` enums keep their FastLang
+                        // source name for variant-constructor resolution.
+                        source_name: crate::middle_end::monomorphize::mono_source_name(name)
+                            .unwrap_or_else(|| name.clone()),
                         generic_args: Vec::new(),
                         variants: enum_variants,
                         module: self.current_module.clone(),
                     });
-                } else {
-                    let generic_params = generics
-                        .iter()
-                        .filter_map(|generic| match generic {
-                            BaseType::GenericParam(name) => Some(name.clone()),
-                            _ => None,
-                        })
-                        .collect();
-                    self.generic_enums.insert(
-                        name.clone(),
-                        GenericEnumDef {
-                            name: name.clone(),
-                            generic_params,
-                            generic_defaults: generic_defaults.iter().cloned().collect(),
-                            variants: enum_variants,
-                            module: self.current_module.clone(),
-                        },
-                    );
+                }
+                // Generic enum templates are monomorphized by the
+                // middle-end pass; concrete `__fl_*` enums arrive as
+                // ordinary non-generic declarations.
+            }
+            // Named executable blocks register their thunk at body-emission
+            // time; collection only needs to scan their bodies for types.
+            Decl::BlockDecl { statements, .. } => {
+                for s in statements {
+                    if let Stmt::Declaration(decl) = s {
+                        self.collect_decl(decl)?;
+                    }
                 }
             }
             // All other declaration kinds are compile-time constructs or
@@ -406,23 +553,45 @@ impl C99Generator {
                 ..
             } = m
             {
-                if *is_prototype || !generics.is_empty() {
+                if *is_prototype {
+                    continue;
+                }
+                if !generics.is_empty() {
+                    // Generic methods on concrete types are not
+                    // monomorphized by the middle-end; keep the declaration
+                    // so `x as T`-style casts can instantiate `cast<T>`
+                    // (and similar handles) on demand.
+                    self.generic_method_decls
+                        .entry((target.to_string(), name.clone()))
+                        .or_default()
+                        .push(m.clone());
                     continue;
                 }
                 let is_instance = m.is_instance_method();
                 let mut sig_params: Vec<(String, BaseType)> = Vec::new();
                 let mut default_values = Vec::new();
                 if is_instance {
-                    let struct_ty = BaseType::Struct {
-                        name: target.to_string(),
-                        fields: Box::default(),
-                        methods: Box::default(),
-                        generics: Vec::new(),
+                    // `impl array<T>` targets lower `this` to the element
+                    // pointer (`T*`), matching the length-headered array
+                    // representation rather than a struct wrapper.
+                    let this_ty = match crate::middle_end::monomorphize::array_impl_elem(target) {
+                        Some(elem) => BaseType::Array {
+                            base_type: Box::new(elem),
+                            size: Box::new(None),
+                        },
+                        // Primitive impls take `this` by value (`char this`,
+                        // `const char* this` for `str`), not `char* this`.
+                        None if is_primitive_type_name(target) => {
+                            BaseType::from_str(target)
+                        }
+                        None => BaseType::RawPointer(Box::new(BaseType::Struct {
+                            name: target.to_string(),
+                            fields: Box::default(),
+                            methods: Box::default(),
+                            generics: Vec::new(),
+                        })),
                     };
-                    sig_params.push((
-                        "this".to_string(),
-                        BaseType::RawPointer(Box::new(struct_ty)),
-                    ));
+                    sig_params.push(("this".to_string(), this_ty));
                     default_values.push(None);
                 }
                 for p in params {
@@ -467,6 +636,9 @@ impl C99Generator {
 
     /// Assigns a unique mangled C name for a function, suffixing overloads.
     fn assign_c_name(&mut self, name: &str, impl_target: Option<&str>) -> String {
+        // `$name` methods (e.g. `$new`, invoked as `Type::new`) are internal
+        // FastLang names; `$` is not a valid C identifier character.
+        let name = name.trim_start_matches('$');
         let base = match impl_target {
             Some(t) => format!("{}__{}", t, name),
             None => format!("{}{}", self.ns_prefix, name),

@@ -145,7 +145,7 @@ impl CodeGenerator {
                     Expr::Label(name) | Expr::Identifier(name) => name.clone(),
                     _ => self.visit_expression(expr),
                 };
-                let clean = raw_name.replace('@', "").replace('\"', "");
+                let clean = raw_name.replace(['@', '\"'], "");
                 let state_id = labels
                     .iter()
                     .position(|label| {
@@ -243,12 +243,28 @@ impl CodeGenerator {
                             type_node: inner, ..
                         } = value
                         {
-                            type_to_cpp(inner) != cpp_type
+                            // Compare base type names: `new Box(7)` omits the
+                            // generic arguments that the declared type carries
+                            // (`Box<int32>`), so a full-string comparison would
+                            // misclassify it as a smart-pointer construction.
+                            let base_of = |s: &str| -> String {
+                                s.split('<')
+                                    .next()
+                                    .unwrap_or(s)
+                                    .trim_end_matches('*')
+                                    .trim_end_matches('&')
+                                    .to_string()
+                            };
+                            base_of(&type_to_cpp(inner)) != base_of(&cpp_type)
                         } else {
                             false
                         }
                     });
 
+                let old_expected = self.expected_type_name.take();
+                if cpp_type != "auto" {
+                    self.expected_type_name = Some(cpp_type.clone());
+                }
                 let mut val_code = if !is_smart_or_raw {
                     if let Expr::New {
                         type_node: inner,
@@ -285,6 +301,7 @@ impl CodeGenerator {
                 } else {
                     self.visit_expression(value)
                 };
+                self.expected_type_name = old_expected;
 
                 if (matches!(type_node, BaseType::Address(_)) || cpp_type.ends_with('&'))
                     && val_code.starts_with('&')
@@ -380,7 +397,13 @@ impl CodeGenerator {
                             None => cpp_type.clone(),
                         }
                     };
+                    let old_expected = self.expected_type_name.take();
+                    if cpp_type.starts_with("__fl_") {
+                        self.expected_type_name = Some(cpp_type.clone());
+                    }
                     let val_code = self.visit_expression(val);
+                    self.expected_type_name = old_expected;
+                    self.vars.insert(name.clone(), cpp_type.clone());
                     if matches!(val, Expr::Default(None)) || val_code == "{}" {
                         self.emit(&format!("{}{} {};", const_prefix, cpp_type, emitted_name));
                     } else if assign_op == "->" || assign_op == "=" || assign_op == ":=" {

@@ -1,0 +1,49 @@
+// Helper module for 31_generic_mono_across_modules: user-defined generic
+// struct and enum with impl methods, monomorphized by the C99 backend.
+public struct Box<T> -> {
+    public -> {
+        T value;
+    }
+}
+
+public impl Box<T> -> {
+    fn init(v: T) -> Box<T> {
+        this.value = v;
+        return this;
+    }
+    fn get() -> T {
+        return this.value;
+    }
+    fn set(v: T) -> void {
+        this.value = v;
+    }
+}
+
+public enum Either<L, R> -> {
+    Left(L),
+    Right(R),
+}
+
+public impl Either<L, R> -> {
+    fn is_left() -> bool {
+        match this {
+            Left(_) => return true,
+            Right(_) => return false,
+        }
+        return false;
+    }
+    fn unwrap_left() -> L {
+        match this {
+            Left(v) => return v,
+            Right(_) => return L.default(),
+        }
+    }
+}
+
+public fn make_left(v: int32) -> Either<int32, char[]> {
+    return Left(v);
+}
+
+public fn make_right(s: char[]) -> Either<int32, char[]> {
+    return Right(s);
+}

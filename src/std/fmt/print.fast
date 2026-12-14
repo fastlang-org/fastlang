@@ -1,0 +1,59 @@
+// FastLang Standard Library: console print/input functions.
+import std::error::*;
+import @c "clib/fmt.h";
+
+extern @c "clib/fmt.h" ::  {
+    fn fast_print<...T>(...args: ...T) -> void;
+    fn fast_println<...T>(...args: ...T) -> void;
+    fn fast_eprint<...T>(...args: ...T) -> void;
+    fn fast_eprintln<...T>(...args: ...T) -> void;
+    fn fast_input(prompt: str) -> str;
+}
+
+public fn print<...T>(...args: ...T) -> void {
+    @compile {
+        for arg in args {
+            if (!typeof(arg).printable()) {
+                @compile::throw new Error("Argument type is not printable");
+            }
+        }
+    }(args);
+    @c::fast_print(...args);
+}
+
+public fn println<...T>(...args: ...T) -> void {
+    @compile {
+        for arg in args {
+            if (!typeof(arg).printable()) {
+                @compile::throw new Error("Argument type is not printable: " + typeof(arg).as_str());
+            }
+        }
+    }(args);
+    @c::fast_println(...args);
+}
+
+public fn eprint<...T>(...args: ...T) -> void {
+    @compile {
+        for arg in args {
+            if (!typeof(arg).printable()) {
+                @compile::throw new Error("Argument type is not printable");
+            }
+        }
+    }(args);
+    @c::fast_eprint(...args);
+}
+
+public fn eprintln<...T>(...args: ...T) -> void {
+    @compile {
+        for arg in args {
+            if (!typeof(arg).printable()) {
+                @compile::throw new Error("Argument type is not printable: " + typeof(arg).as_str());
+            }
+        }
+    }(args);
+    @c::fast_eprintln(...args);
+}
+
+public fn input(prompt := "") -> char[] {
+    return @c::fast_input(prompt);
+}

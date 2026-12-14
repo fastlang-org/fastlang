@@ -1,6 +1,6 @@
 import @c "clib/time.h";
 
-extern @c :: {
+extern @c "clib/time.h" :: {
     fn fast_time_get_year() -> int32;
     fn fast_time_get_month() -> int32;
     fn fast_time_get_day() -> int32;

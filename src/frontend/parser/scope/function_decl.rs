@@ -114,13 +114,25 @@ impl Parser {
             self.consume(TokenKind::LBrace, "Expected '{' to open function body")?;
             self.fn_body_depth += 1;
             while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
-                if matches!(
+                // `@c::`/`@cpp::` ABI-namespace calls are expressions, but
+                // the same spellings remain legal label names — only bypass
+                // label parsing when `::` follows.
+                let is_abi_ns_call = matches!(
                     &self.peek().kind,
                     TokenKind::LabelName(label)
-                        if !label.eq_ignore_ascii_case("@compile")
-                            && !label.eq_ignore_ascii_case("@sys")
-                            && !label.eq_ignore_ascii_case("@dependency")
-                ) {
+                        if label.eq_ignore_ascii_case("@c")
+                            || label.eq_ignore_ascii_case("@cpp")
+                ) && self.peek_ahead(1).map(|t| &t.kind)
+                    == Some(&TokenKind::DoubleColon);
+                if !is_abi_ns_call
+                    && matches!(
+                        &self.peek().kind,
+                        TokenKind::LabelName(label)
+                            if !label.eq_ignore_ascii_case("@compile")
+                                && !label.eq_ignore_ascii_case("@sys")
+                                && !label.eq_ignore_ascii_case("@dependency")
+                    )
+                {
                     let label = self.parse_label_decl(ScopeType::Label)?;
                     if let Decl::LabelDecl { name: label_name, .. } = &label
                         && labels.iter().any(|existing| matches!(existing, Decl::LabelDecl { name: old, .. } if old == label_name))

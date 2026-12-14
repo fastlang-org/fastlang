@@ -88,9 +88,6 @@ impl CodeGenerator {
                 self.emit(&format!("{};", code));
             }
             Stmt::ReassignStmt { target, value, op } => {
-                let target_code = self.visit_expression(target);
-                let val_code = self.visit_expression(value);
-
                 let target_type = if let Expr::Identifier(var_name) = target {
                     self.vars.get(var_name).cloned()
                 } else if let Expr::PropertyAccess { object, property } = target {
@@ -113,6 +110,13 @@ impl CodeGenerator {
                 } else {
                     None
                 };
+                let old_expected = self.expected_type_name.take();
+                if let Some(tt) = &target_type {
+                    self.expected_type_name = Some(tt.clone());
+                }
+                let val_code = self.visit_expression(value);
+                self.expected_type_name = old_expected;
+                let target_code = self.visit_expression(target);
 
                 if op == "->" {
                     if target_type
@@ -812,7 +816,12 @@ impl CodeGenerator {
                         self.emit("return;");
                     }
                 } else {
+                    let old_expected = self.expected_type_name.take();
+                    if let Some(ret) = &self.current_return_type {
+                        self.expected_type_name = Some(type_to_cpp(ret));
+                    }
                     let expr_code = self.visit_expression(&expr.clone().unwrap());
+                    self.expected_type_name = old_expected;
                     if expr_code == "this" {
                         self.emit("return *this;");
                     } else {

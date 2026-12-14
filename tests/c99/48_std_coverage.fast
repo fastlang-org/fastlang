@@ -1,0 +1,141 @@
+// C99 stdlib coverage: exercises callable APIs across all src/std modules.
+// collections/math/color/types-heavy generics are imported; callable
+// surfaces are exercised where the C99 backend supports them.
+import std::fmt::*;
+import std::io::*;
+import std::http::*;
+import std::coroutine::*;
+import std::range::*;
+import std::document::*;
+import std::math::*;
+import std::collections::*;
+import std::color::*;
+import std::types::*;
+import std::string::*;
+import std::time::*;
+import std::error::*;
+import std::toml::*;
+import std::html::*;
+import std::mem::*;
+import std::net::*;
+import std::thread::*;
+import std::sql::*;
+
+// Local generic type for omitted-generic constructor inference coverage.
+struct Box<T> -> {
+    T val;
+}
+
+impl Box<T> -> {
+    fn init(v: T) -> Box<T> {
+        this.val = v;
+        return this;
+    }
+}
+
+fn main() {
+    // std::string
+    string s = string::init("hi");
+    s.push('!');
+    println(s.as_str()); // EXPECT: hi!
+    println(s.len()); // EXPECT: 3
+
+    // std::time
+    Instant inst = Instant::now();
+    sleep(1);
+    println(inst.elapsed_nanos() >= 0); // EXPECT: true
+    Timer timer = Timer::new();
+    timer.reset();
+    println(timer.taken().timestamp_ms >= 0); // EXPECT: true
+
+    // std::error
+    Error e = Error::init("boom");
+    println(e.message); // EXPECT: boom
+
+    // std::toml
+    TomlDocument td = toml("a=1");
+    println(td.as_str()); // EXPECT: a=1
+
+    // std::html
+    HtmlNode h = html("<p>hi</p>");
+    println(h.render()); // EXPECT: <root><p>hi</p></root>
+
+    // std::sql
+    Database db = sql::open(":memory:");
+    db.exec("create table t(x int)");
+    db.exec("insert into t values (1)");
+    println(db.changes()); // EXPECT: 1
+    db.close();
+
+    // std::mem / std::net / std::thread (void-returning calls)
+    auto p = mem::alloc(64);
+    mem::free(p);
+    int32 srv = net::listen(0);
+    net::close(srv);
+    thread::sleep(1);
+
+    // std::http
+    HttpRequest req = http::parse_request("GET /index HTTP/1.1\r\nHost: x\r\n\r\n");
+    println(req.http_method); // EXPECT: GET
+
+    // std::range
+    int32 r[] = range(1, 4);
+    println(r.len); // EXPECT: 3
+
+    // std::coroutine
+    go g = go::init(4);
+    println(g.capacity); // EXPECT: 4
+
+    // std::io + std::document: write a file, read it back through the
+    // dynamic `Document[ext]` variant dispatch (unknown ext -> Raw).
+    int32 fd = io::open("c99_std_smoke.tmp", 0x301, 0o644);
+    io::write(fd, "doc-body", 8);
+    io::close(fd);
+    Document d = io::open("c99_std_smoke.tmp");
+    println(d.as_str()); // EXPECT: doc-body
+
+    // std::types: generic Option monomorphization
+    Option<int32> o = Some(7);
+    println(o.is_some()); // EXPECT: true
+
+    // std::math: concrete-overload numeric functions over clib/math.c
+    println(sqrt(16.0)); // EXPECT: 4
+    println(pow(2, 3)); // EXPECT: 8
+    println(square(5)); // EXPECT: 25
+    println(square(2.5)); // EXPECT: 6.25
+    println(abs(-50)); // EXPECT: 50
+    println(floor(3.7)); // EXPECT: 3
+    println(ceil(3.2)); // EXPECT: 4
+
+    // std::collections: list<int32> push/size/index/del
+    list<int32> li = new list<int32>();
+    li.push(10);
+    li.push(20);
+    li.push(30);
+    println(li.size()); // EXPECT: 3
+    match li[0] {
+        Some(v) => { println(*v.ptr); }, // EXPECT: 30
+        None => { println("none"); },
+    }
+    match li[9] {
+        Some(v) => { println(*v.ptr); },
+        None => { println("oob"); }, // EXPECT: oob
+    }
+    del li;
+
+    // std::collections: HashMap<str, int32> insert/size/index/del
+    HashMap<str, int32> hm = new HashMap<str, int32>();
+    hm.insert("k", 42);
+    println(hm.size()); // EXPECT: 1
+    match hm["k"] {
+        Some(v) => { println(v); }, // EXPECT: 42
+        None => { println("none"); },
+    }
+    del hm;
+
+    // Omitted-generic constructor inference: Box(5) / new Box(7)
+    Box<int32> bx = Box(5);
+    println(bx.val); // EXPECT: 5
+    Box<int32> by = new Box(7);
+    println(by.val); // EXPECT: 7
+}

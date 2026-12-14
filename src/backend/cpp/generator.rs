@@ -6,6 +6,556 @@ use crate::frontend::parser::ast::*;
 use crate::middle_end::semantic::analyzer::detect_execution_mode;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::mem::{replace, take};
+
+/// Pre-pass over the flattened AST collecting blueprint definitions and
+/// impl/handle method groupings. Built once per `generate()` call so the
+/// dependency-ordered monomorphized-type pass can run before tuple structs.
+struct CppPrePass {
+    blueprints: HashMap<String, (Vec<BaseType>, BlueprintDef, Option<BlueprintShareDirective>)>,
+    impls: HashMap<String, Vec<Decl>>,
+    impl_statics: HashMap<String, Vec<Decl>>,
+    blueprint_handles: HashMap<String, Vec<Decl>>,
+    #[allow(clippy::type_complexity)]
+    primitive_impls: Vec<(String, Vec<BaseType>, Vec<Decl>, Vec<Decl>)>,
+}
+
+impl CppPrePass {
+    fn collect(flat_ast: &[Stmt]) -> Self {
+        let mut blueprints = HashMap::new();
+        let mut impls: HashMap<String, Vec<Decl>> = HashMap::new();
+        let mut impl_statics: HashMap<String, Vec<Decl>> = HashMap::new();
+        let mut blueprint_handles: HashMap<String, Vec<Decl>> = HashMap::new();
+        let mut primitive_impls = Vec::new();
+
+        for stmt in flat_ast {
+            if let Stmt::Declaration(Decl::BlueprintDecl {
+                name,
+                generics,
+                definition,
+                share_directive,
+                ..
+            }) = stmt
+            {
+                if matches!(name.as_str(), "array" | "type") {
+                    continue;
+                }
+                blueprints.insert(
+                    name.clone(),
+                    (
+                        generics.clone(),
+                        definition.clone(),
+                        share_directive.clone(),
+                    ),
+                );
+            } else if let Stmt::Declaration(Decl::ImplDecl {
+                target,
+                target_generics,
+                is_handle_impl,
+                methods,
+                handle_block,
+                static_block,
+                ..
+            }) = stmt
+            {
+                if target == "type" {
+                    continue;
+                }
+                let is_primitive = matches!(
+                    target.as_str(),
+                    "char" | "bool" | "array" | "byte" | "usize" | "isize"
+                ) || target.starts_with("int")
+                    || target.starts_with("uint")
+                    || target.starts_with("float")
+                    || target.starts_with("array");
+                if is_primitive {
+                    primitive_impls.push((
+                        target.clone(),
+                        target_generics.clone(),
+                        methods.clone(),
+                        handle_block.clone(),
+                    ));
+                } else {
+                    if *is_handle_impl {
+                        blueprint_handles
+                            .entry(target.clone())
+                            .or_default()
+                            .extend(handle_block.clone());
+                    } else {
+                        impls
+                            .entry(target.clone())
+                            .or_default()
+                            .extend(methods.clone());
+                        blueprint_handles
+                            .entry(target.clone())
+                            .or_default()
+                            .extend(handle_block.clone());
+                        impl_statics
+                            .entry(target.clone())
+                            .or_default()
+                            .extend(static_block.clone());
+                    }
+                }
+            }
+        }
+
+        Self {
+            blueprints,
+            impls,
+            impl_statics,
+            blueprint_handles,
+            primitive_impls,
+        }
+    }
+}
+
+/// Records `ty` itself when it names a user-defined type stored by value
+/// (i.e. not behind a pointer/reference). Generic arguments are not recursed
+/// into: the instantiated `__fl_*` declaration's own fields cover them.
+fn push_value_base_type(ty: &BaseType, out: &mut Vec<BaseType>) {
+    match ty {
+        BaseType::RawPointer(_) | BaseType::Address(_) | BaseType::Tuple(_) => {}
+        BaseType::Array { base_type, .. } | BaseType::Type(base_type) => {
+            push_value_base_type(base_type, out);
+        }
+        BaseType::Blueprint { .. } | BaseType::Struct { .. } | BaseType::Enum { .. } => {
+            out.push(ty.clone());
+        }
+        _ => {}
+    }
+}
+
+fn scan_expr_value_types(expr: &Expr, out: &mut Vec<BaseType>) {
+    match expr {
+        Expr::LiteralInt(_)
+        | Expr::LiteralUInt(_)
+        | Expr::LiteralFloat(_)
+        | Expr::LiteralString(_)
+        | Expr::LiteralUString(_)
+        | Expr::LiteralBool(_)
+        | Expr::LiteralChar(_)
+        | Expr::LiteralUChar(_)
+        | Expr::LiteralVoid
+        | Expr::LiteralUndefined
+        | Expr::Identifier(_)
+        | Expr::Label(_)
+        | Expr::Super
+        | Expr::This
+        | Expr::Global => {}
+        Expr::ArrayLiteral(elements) => {
+            for e in elements {
+                scan_expr_value_types(e, out);
+            }
+        }
+        Expr::ObjectLiteral(stmts) => scan_stmts_value_types(stmts, out),
+        Expr::Spread { operand, .. } => scan_expr_value_types(operand, out),
+        Expr::Instantiate { target, args } => {
+            scan_expr_value_types(target, out);
+            for a in args {
+                scan_expr_value_types(a, out);
+            }
+        }
+        Expr::ArrayAllocate {
+            type_node,
+            size,
+            length,
+        } => {
+            push_value_base_type(type_node, out);
+            scan_expr_value_types(size, out);
+            if let Some(l) = length {
+                scan_expr_value_types(l, out);
+            }
+        }
+        Expr::New { type_node, target } => {
+            push_value_base_type(type_node, out);
+            scan_expr_value_types(target, out);
+        }
+        Expr::UnaryOp { operand, .. } | Expr::QuestionMark(operand) => {
+            scan_expr_value_types(operand, out);
+        }
+        Expr::Default(Some(ty)) => push_value_base_type(ty, out),
+        Expr::Default(None) => {}
+        Expr::Cast { expr, target_type } => {
+            scan_expr_value_types(expr, out);
+            push_value_base_type(target_type, out);
+        }
+        Expr::IndexAccess { object, indices } => {
+            scan_expr_value_types(object, out);
+            for i in indices {
+                scan_expr_value_types(i, out);
+            }
+        }
+        Expr::Call {
+            callee,
+            generics,
+            args,
+        } => {
+            scan_expr_value_types(callee, out);
+            for g in generics {
+                push_value_base_type(g, out);
+            }
+            for a in args {
+                scan_expr_value_types(a, out);
+            }
+        }
+        Expr::MacroCall { callee, args } => {
+            scan_expr_value_types(callee, out);
+            for a in args {
+                scan_expr_value_types(a, out);
+            }
+        }
+        Expr::PropertyAccess { object, .. } => scan_expr_value_types(object, out),
+        Expr::HandleCall { object, args, .. } => {
+            scan_expr_value_types(object, out);
+            for a in args {
+                scan_expr_value_types(a, out);
+            }
+        }
+        Expr::NamespaceAccess {
+            namespace,
+            property,
+        } => {
+            push_value_base_type(&BaseType::from_str(namespace), out);
+            scan_expr_value_types(property, out);
+        }
+        Expr::BinaryOp { left, right, .. } => {
+            scan_expr_value_types(left, out);
+            scan_expr_value_types(right, out);
+        }
+        Expr::PrefixUpdate { right, .. } | Expr::PostfixUpdate { left: right, .. } => {
+            scan_expr_value_types(right, out);
+        }
+        Expr::Lambda {
+            params,
+            return_type,
+            body,
+        } => {
+            for p in params {
+                push_value_base_type(&p.type_node, out);
+                if let Some(dv) = &p.default_value {
+                    scan_expr_value_types(dv, out);
+                }
+            }
+            if let Some(rt) = return_type {
+                push_value_base_type(rt, out);
+            }
+            scan_stmts_value_types(body, out);
+        }
+        Expr::IfExpr {
+            condition,
+            then_branch,
+            else_branch,
+        } => {
+            scan_expr_value_types(condition, out);
+            scan_expr_value_types(then_branch, out);
+            scan_expr_value_types(else_branch, out);
+        }
+        Expr::BlockExpr {
+            statements,
+            final_expr,
+        } => {
+            scan_stmts_value_types(statements, out);
+            if let Some(fe) = final_expr {
+                scan_expr_value_types(fe, out);
+            }
+        }
+        Expr::InPlaceBlock { body } => scan_stmts_value_types(body, out),
+        Expr::ForeignBlock { chunks, .. } => {
+            for chunk in chunks {
+                match chunk {
+                    ForeignChunk::Interpolation(e) => scan_expr_value_types(e, out),
+                    ForeignChunk::Statements(stmts) => scan_stmts_value_types(stmts, out),
+                    ForeignChunk::Static(_) => {}
+                }
+            }
+        }
+    }
+}
+
+fn scan_either_block_value_types(body: &EitherBlock, out: &mut Vec<BaseType>) {
+    match body {
+        EitherBlock::Inline(stmts) => scan_stmts_value_types(stmts, out),
+        EitherBlock::External(expr) => scan_expr_value_types(expr, out),
+    }
+}
+
+fn scan_stmts_value_types(stmts: &[Stmt], out: &mut Vec<BaseType>) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::Splice(inner) | Stmt::Block(inner) | Stmt::ThisBlock(inner) => {
+                scan_stmts_value_types(inner, out);
+            }
+            Stmt::Declaration(decl) => scan_decl_value_types(decl, out),
+            Stmt::CompileValidation { body, args } => {
+                scan_stmts_value_types(body, out);
+                for a in args {
+                    scan_expr_value_types(a, out);
+                }
+            }
+            Stmt::CaseStmt { option, set, body } => {
+                scan_expr_value_types(option, out);
+                scan_expr_value_types(set, out);
+                scan_stmts_value_types(body, out);
+            }
+            Stmt::SwitchStmt {
+                condition, cases, ..
+            } => {
+                scan_expr_value_types(condition, out);
+                scan_stmts_value_types(cases, out);
+            }
+            Stmt::ReturnStmt(e) | Stmt::YieldStmt(e) => {
+                if let Some(e) = e {
+                    scan_expr_value_types(e, out);
+                }
+            }
+            Stmt::ForIn {
+                item_decl,
+                iterable,
+                body,
+            } => {
+                scan_stmts_value_types(std::slice::from_ref(&**item_decl), out);
+                scan_expr_value_types(iterable, out);
+                scan_stmts_value_types(body, out);
+            }
+            Stmt::CallStmt(e)
+            | Stmt::ExpressionStmt(e)
+            | Stmt::ThrowStmt(e)
+            | Stmt::GotoStmt(e) => scan_expr_value_types(e, out),
+            Stmt::ReassignStmt { target, value, .. } => {
+                scan_expr_value_types(target, out);
+                scan_expr_value_types(value, out);
+            }
+            Stmt::AddPropertyStmt { value, .. } => scan_expr_value_types(value, out),
+            Stmt::IfStmt {
+                condition,
+                then_block,
+                else_block,
+            } => {
+                scan_expr_value_types(condition, out);
+                scan_stmts_value_types(then_block, out);
+                if let Some(eb) = else_block {
+                    scan_stmts_value_types(eb, out);
+                }
+            }
+            Stmt::LoopStmt { count, body } => {
+                if let Some(c) = count {
+                    scan_expr_value_types(c, out);
+                }
+                scan_either_block_value_types(body, out);
+            }
+            Stmt::WhileStmt { condition, body } => {
+                scan_expr_value_types(condition, out);
+                scan_either_block_value_types(body, out);
+            }
+            Stmt::DoWhileStmt { body, condition } => {
+                scan_either_block_value_types(body, out);
+                scan_expr_value_types(condition, out);
+            }
+            Stmt::ForStmt {
+                init,
+                condition,
+                increment,
+                body,
+            } => {
+                if let Some(i) = init {
+                    scan_stmts_value_types(std::slice::from_ref(&**i), out);
+                }
+                if let Some(c) = condition {
+                    scan_expr_value_types(c, out);
+                }
+                if let Some(i) = increment {
+                    scan_stmts_value_types(std::slice::from_ref(&**i), out);
+                }
+                scan_either_block_value_types(body, out);
+            }
+            Stmt::ForInStmt {
+                item,
+                iterable,
+                body,
+            } => {
+                scan_stmts_value_types(std::slice::from_ref(&**item), out);
+                scan_expr_value_types(iterable, out);
+                scan_either_block_value_types(body, out);
+            }
+            Stmt::DelStmt { target, .. } => scan_expr_value_types(target, out),
+            Stmt::TryCatchStmt { try_block, catches } => {
+                scan_stmts_value_types(try_block, out);
+                for c in catches {
+                    if let Some(pt) = &c.param_type {
+                        push_value_base_type(pt, out);
+                    }
+                    scan_stmts_value_types(&c.body, out);
+                }
+            }
+            Stmt::BreakStmt | Stmt::ContinueStmt | Stmt::LeaveStmt | Stmt::UsingStmt(_) => {}
+        }
+    }
+}
+
+fn scan_decl_value_types(decl: &Decl, out: &mut Vec<BaseType>) {
+    match decl {
+        Decl::VarDecl {
+            type_node, value, ..
+        }
+        | Decl::ArrayDecl {
+            type_node, value, ..
+        } => {
+            push_value_base_type(type_node, out);
+            scan_expr_value_types(value, out);
+        }
+        Decl::DestructureDecl {
+            type_node,
+            assignments,
+            ..
+        } => {
+            push_value_base_type(type_node, out);
+            for (_, ty, e) in assignments {
+                if let Some(t) = ty {
+                    push_value_base_type(t, out);
+                }
+                scan_expr_value_types(e, out);
+            }
+        }
+        Decl::ObjectDestructureDecl { fields, rhs, .. } => {
+            for (t, _) in fields {
+                push_value_base_type(t, out);
+            }
+            scan_expr_value_types(rhs, out);
+        }
+        Decl::BlockDecl {
+            return_type,
+            statements,
+            ..
+        } => {
+            if let Some(rt) = return_type {
+                push_value_base_type(rt, out);
+            }
+            scan_stmts_value_types(statements, out);
+        }
+        Decl::ObjectDecl { fields, .. } => {
+            for f in fields {
+                scan_expr_value_types(&f.value, out);
+            }
+        }
+        Decl::BlueprintDecl { definition, .. } => {
+            if let BlueprintDef::Explicit(fields) = definition {
+                for f in fields {
+                    push_value_base_type(&f.type_node, out);
+                    if let Some(dv) = &f.default_value {
+                        scan_expr_value_types(dv, out);
+                    }
+                }
+            }
+        }
+        Decl::ImplDecl {
+            methods,
+            handle_block,
+            static_block,
+            ..
+        } => {
+            for d in methods.iter().chain(handle_block).chain(static_block) {
+                scan_decl_value_types(d, out);
+            }
+        }
+        Decl::StructDecl {
+            public_block,
+            private_block,
+            protected_block,
+            layout_fields,
+            handle_block,
+            static_block,
+            ..
+        } => {
+            for d in public_block
+                .iter()
+                .chain(private_block)
+                .chain(protected_block)
+                .chain(layout_fields)
+                .chain(handle_block)
+                .chain(static_block)
+            {
+                scan_decl_value_types(d, out);
+            }
+        }
+        Decl::EnumDecl {
+            underlying_type,
+            handle_block,
+            variants,
+            ..
+        } => {
+            if let Some(ut) = underlying_type {
+                push_value_base_type(ut, out);
+            }
+            for v in variants {
+                if let Some(dt) = &v.data_type {
+                    push_value_base_type(dt, out);
+                }
+                if let Some(d) = &v.discriminant {
+                    scan_expr_value_types(d, out);
+                }
+                match &v.payload {
+                    EnumVariantPayload::Tuple(types) => {
+                        for t in types {
+                            push_value_base_type(t, out);
+                        }
+                    }
+                    EnumVariantPayload::Struct(params) => {
+                        for p in params {
+                            push_value_base_type(&p.type_node, out);
+                            if let Some(dv) = &p.default_value {
+                                scan_expr_value_types(dv, out);
+                            }
+                        }
+                    }
+                    EnumVariantPayload::None => {}
+                }
+            }
+            for d in handle_block {
+                scan_decl_value_types(d, out);
+            }
+        }
+        Decl::FnDecl {
+            params,
+            return_type,
+            body,
+            handle_block,
+            ..
+        } => {
+            push_value_base_type(return_type, out);
+            for p in params {
+                push_value_base_type(&p.type_node, out);
+                if let Some(dv) = &p.default_value {
+                    scan_expr_value_types(dv, out);
+                }
+            }
+            scan_stmts_value_types(body, out);
+            for d in handle_block {
+                scan_decl_value_types(d, out);
+            }
+        }
+        Decl::MacroDecl { params, body, .. } => {
+            for p in params {
+                push_value_base_type(&p.type_node, out);
+            }
+            scan_stmts_value_types(body, out);
+        }
+        Decl::LabelDecl { body, .. } => scan_stmts_value_types(body, out),
+        Decl::NamespaceDecl { decls, .. } | Decl::CompileDecl { decls, .. } => {
+            for d in decls {
+                scan_decl_value_types(d, out);
+            }
+        }
+        Decl::ExternBlockDecl { decls, .. } => {
+            for d in decls {
+                scan_decl_value_types(d, out);
+            }
+        }
+        Decl::FnAliasDecl { .. }
+        | Decl::ExternFnDecl { .. }
+        | Decl::Import { .. }
+        | Decl::DefineDecl { .. } => {}
+    }
+}
+
 pub struct CodeGenerator {
     pub(crate) output: String,
     pub(crate) indent_level: usize,
@@ -22,6 +572,9 @@ pub struct CodeGenerator {
     pub(crate) function_handles: HashMap<String, Vec<Decl>>,
     pub(crate) struct_field_counts: HashMap<String, usize>,
     pub(crate) struct_field_types: HashMap<String, HashMap<String, String>>,
+    /// Declaration-order field names per struct/`__fl_*` type, used for
+    /// positional `Type(args)` construction of monomorphized aggregates.
+    pub(crate) struct_field_order: HashMap<String, Vec<String>>,
     pub(crate) current_type_name: Option<String>,
     pub(crate) current_fn_name: Option<String>,
     pub(crate) fn_return_types: HashMap<String, String>,
@@ -58,6 +611,14 @@ pub struct CodeGenerator {
     pub(crate) fn_label_next: Option<usize>,
     pub(crate) fn_label_return_type: Option<String>,
     pub(crate) fn_label_leave_body: Option<Vec<Stmt>>,
+    /// C++ spelling of the type expected by the expression currently being
+    /// emitted (e.g. a `__fl_*` monomorphized enum). Used to resolve bare
+    /// enum variant constructors (`Some(42)`, `None`) that have no type
+    /// qualifier in FastLang source.
+    pub(crate) expected_type_name: Option<String>,
+    /// Names of type declarations already emitted by the dependency-ordered
+    /// monomorphized-type pass; later emission sections skip them.
+    pub(crate) emitted_type_defs: HashSet<String>,
     pub(crate) runtime_helpers: BTreeSet<crate::backend::cpp::runtime::CppRuntimeHelper>,
 }
 
@@ -86,6 +647,7 @@ impl CodeGenerator {
             function_handles: HashMap::new(),
             struct_field_counts: HashMap::new(),
             struct_field_types: HashMap::new(),
+            struct_field_order: HashMap::new(),
             current_type_name: None,
             current_fn_name: None,
             fn_return_types: HashMap::new(),
@@ -121,6 +683,8 @@ impl CodeGenerator {
             fn_label_next: None,
             fn_label_return_type: None,
             fn_label_leave_body: None,
+            expected_type_name: None,
+            emitted_type_defs: HashSet::new(),
             runtime_helpers: BTreeSet::new(),
         }
     }
@@ -307,10 +871,10 @@ impl CodeGenerator {
             let resolved_type = self.resolve_alias(&cpp_type);
 
             if is_this && self.in_primitive_impl {
-                if let Some(ref cur) = self.current_primitive_target {
-                    if targets.contains(cur) {
-                        return Some(cur.clone());
-                    }
+                if let Some(ref cur) = self.current_primitive_target
+                    && targets.contains(cur)
+                {
+                    return Some(cur.clone());
                 }
                 None
             } else if targets
@@ -361,10 +925,10 @@ impl CodeGenerator {
             }
         }
         for cand in candidates {
-            if let Some(targets) = self.primitive_impl_methods.get(*cand) {
-                if targets.contains(&base) {
-                    return Some(cand.to_string());
-                }
+            if let Some(targets) = self.primitive_impl_methods.get(*cand)
+                && targets.contains(&base)
+            {
+                return Some(cand.to_string());
             }
         }
         None
@@ -459,8 +1023,10 @@ impl CodeGenerator {
                 if let BlueprintDef::Explicit(fields) = definition {
                     self.struct_field_counts.insert(name.clone(), fields.len());
                     let mut fields_map = HashMap::new();
+                    let mut field_order = Vec::with_capacity(fields.len());
                     for f in fields {
                         fields_map.insert(f.name.clone(), type_to_cpp(&f.type_node));
+                        field_order.push(f.name.clone());
                         self.type_own_members
                             .entry(clean_name.clone())
                             .or_default()
@@ -469,6 +1035,9 @@ impl CodeGenerator {
                     self.struct_field_types
                         .insert(clean_name.clone(), fields_map.clone());
                     self.struct_field_types.insert(name.clone(), fields_map);
+                    self.struct_field_order
+                        .insert(clean_name.clone(), field_order.clone());
+                    self.struct_field_order.insert(name.clone(), field_order);
                 }
                 if let Some(sd) = share_directive {
                     self.type_own_members
@@ -529,14 +1098,29 @@ impl CodeGenerator {
                         }
                     }
                 }
+                let field_order: Vec<String> = public_block
+                    .iter()
+                    .chain(private_block.iter())
+                    .chain(protected_block.iter())
+                    .filter_map(|d| {
+                        if let Decl::VarDecl { name: f_name, .. } = d {
+                            Some(f_name.clone())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
                 let clean_name = if let Some(idx) = name.find('<') {
                     name[..idx].to_string()
                 } else {
                     name.clone()
                 };
                 self.struct_field_types
-                    .insert(clean_name, fields_map.clone());
+                    .insert(clean_name.clone(), fields_map.clone());
                 self.struct_field_types.insert(name.clone(), fields_map);
+                self.struct_field_order
+                    .insert(clean_name, field_order.clone());
+                self.struct_field_order.insert(name.clone(), field_order);
             } else if let Stmt::Declaration(Decl::EnumDecl {
                 name,
                 handle_block,
@@ -808,6 +1392,195 @@ impl CodeGenerator {
         }
     }
 
+    /// Emits concrete (`__fl_*`) monomorphized type declarations — and any
+    /// regular type declarations they depend on by value — in dependency
+    /// order, before tuple structs and the regular type-definition sections.
+    /// Middle-end monomorphization produces concrete decls whose fields may
+    /// reference other `__fl_*` types; emitting them in AST order breaks when
+    /// a dependency is defined later in the file.
+    fn emit_ordered_type_defs(&mut self, flat_ast: &[Stmt], prepass: &CppPrePass) {
+        // Index every non-generic type declaration by its emitted name.
+        let mut decls: HashMap<String, usize> = HashMap::new();
+        for (i, stmt) in flat_ast.iter().enumerate() {
+            if let Stmt::Declaration(decl) = stmt {
+                let entry = match decl {
+                    Decl::StructDecl { name, generics, .. }
+                    | Decl::EnumDecl { name, generics, .. } => Some((name, generics.is_empty())),
+                    Decl::BlueprintDecl { name, generics, .. } => {
+                        if matches!(name.as_str(), "array" | "type") {
+                            None
+                        } else {
+                            Some((name, generics.is_empty()))
+                        }
+                    }
+                    _ => None,
+                };
+                if let Some((name, is_concrete)) = entry
+                    && is_concrete
+                    && !self.foreign_types.contains(name)
+                {
+                    decls.insert(name.clone(), i);
+                }
+            }
+        }
+        if decls.is_empty() {
+            return;
+        }
+
+        // Seed with monomorphized decls, then pull in by-value dependencies.
+        let mut needed: HashSet<String> = decls
+            .keys()
+            .filter(|n| n.starts_with("__fl_"))
+            .cloned()
+            .collect();
+        if needed.is_empty() {
+            return;
+        }
+        let mut worklist: Vec<String> = needed.iter().cloned().collect();
+        while let Some(name) = worklist.pop() {
+            let Some(&idx) = decls.get(&name) else {
+                continue;
+            };
+            let Stmt::Declaration(decl) = &flat_ast[idx] else {
+                continue;
+            };
+            let mut tys = Vec::new();
+            scan_decl_value_types(decl, &mut tys);
+            // Impl blocks targeting this type contribute method bodies that
+            // are emitted inside the type definition.
+            if let Some(ms) = prepass.impls.get(&name) {
+                for m in ms {
+                    scan_decl_value_types(m, &mut tys);
+                }
+            }
+            if let Some(ms) = prepass.impl_statics.get(&name) {
+                for m in ms {
+                    scan_decl_value_types(m, &mut tys);
+                }
+            }
+            if let Some(ms) = prepass.blueprint_handles.get(&name) {
+                for m in ms {
+                    scan_decl_value_types(m, &mut tys);
+                }
+            }
+            for ty in tys {
+                let cpp = type_to_cpp(&ty);
+                let cpp = cpp
+                    .trim()
+                    .trim_start_matches("const ")
+                    .trim_end_matches('&')
+                    .trim_end_matches('*')
+                    .trim()
+                    .to_string();
+                if decls.contains_key(&cpp) && needed.insert(cpp.clone()) {
+                    worklist.push(cpp);
+                }
+            }
+        }
+
+        // Kahn topological sort: dependencies first. By-value cycles cannot
+        // occur in valid code; leftovers keep a stable order.
+        let mut deps: HashMap<String, HashSet<String>> = HashMap::new();
+        for name in &needed {
+            let mut d = HashSet::new();
+            if let Some(&idx) = decls.get(name)
+                && let Stmt::Declaration(decl) = &flat_ast[idx]
+            {
+                {
+                    let mut tys = Vec::new();
+                    scan_decl_value_types(decl, &mut tys);
+                    for key in ["impls", "impl_statics", "blueprint_handles"] {
+                        let map = match key {
+                            "impls" => &prepass.impls,
+                            "impl_statics" => &prepass.impl_statics,
+                            _ => &prepass.blueprint_handles,
+                        };
+                        if let Some(ms) = map.get(name) {
+                            for m in ms {
+                                scan_decl_value_types(m, &mut tys);
+                            }
+                        }
+                    }
+                    for ty in tys {
+                        let cpp = type_to_cpp(&ty);
+                        let cpp = cpp
+                            .trim()
+                            .trim_start_matches("const ")
+                            .trim_end_matches('&')
+                            .trim_end_matches('*')
+                            .trim()
+                            .to_string();
+                        if needed.contains(&cpp) {
+                            d.insert(cpp);
+                        }
+                    }
+                }
+            }
+            deps.insert(name.clone(), d);
+        }
+        let mut order: Vec<String> = Vec::new();
+        let mut emitted: HashSet<String> = HashSet::new();
+        while order.len() < needed.len() {
+            let mut progressed = false;
+            let mut names: Vec<String> = needed.iter().cloned().collect();
+            names.sort();
+            for name in names {
+                if emitted.contains(&name) {
+                    continue;
+                }
+                if deps[&name].iter().all(|d| emitted.contains(d)) {
+                    order.push(name.clone());
+                    emitted.insert(name);
+                    progressed = true;
+                }
+            }
+            if !progressed {
+                // Cycle fallback: emit remaining in sorted order.
+                let mut rest: Vec<String> = needed
+                    .iter()
+                    .filter(|n| !emitted.contains(*n))
+                    .cloned()
+                    .collect();
+                rest.sort();
+                order.extend(rest);
+                break;
+            }
+        }
+
+        for name in order {
+            if self.emitted_type_defs.contains(&name) {
+                continue;
+            }
+            let Some(&idx) = decls.get(&name) else {
+                continue;
+            };
+            match &flat_ast[idx] {
+                Stmt::Declaration(Decl::StructDecl { .. })
+                | Stmt::Declaration(Decl::EnumDecl { .. }) => {
+                    self.visit_statement(&flat_ast[idx]);
+                }
+                Stmt::Declaration(Decl::BlueprintDecl {
+                    generics,
+                    definition,
+                    share_directive,
+                    ..
+                }) => {
+                    self.emit_blueprint_decl(
+                        &name,
+                        generics,
+                        definition,
+                        share_directive,
+                        &prepass.impls,
+                        &prepass.impl_statics,
+                        &prepass.blueprint_handles,
+                    );
+                }
+                _ => {}
+            }
+            self.emitted_type_defs.insert(name);
+        }
+    }
+
     pub fn generate(&mut self, ast: &Vec<Stmt>, emit_headers: bool, wrap_in_main: bool) -> String {
         if emit_headers {
             self.emit_headers();
@@ -844,6 +1617,9 @@ impl CodeGenerator {
         collect_usings(&flat_ast, &mut self.used_enums);
 
         self.scan_declarations(&flat_ast);
+
+        let prepass = CppPrePass::collect(&flat_ast);
+        self.emit_ordered_type_defs(&flat_ast, &prepass);
 
         // Emit synthetic structs for tuple types used in signatures/locals.
         {
@@ -980,87 +1756,15 @@ impl CodeGenerator {
             }
         }
 
-        // Pre-pass for Blueprints and Impls
-        let mut blueprints: HashMap<
-            String,
-            (Vec<BaseType>, BlueprintDef, Option<BlueprintShareDirective>),
-        > = HashMap::new();
-        let mut impls: HashMap<String, Vec<Decl>> = HashMap::new();
-        let mut impl_statics: HashMap<String, Vec<Decl>> = HashMap::new();
-        let mut blueprint_handles: HashMap<String, Vec<Decl>> = HashMap::new();
-        #[allow(clippy::type_complexity)]
-        let mut primitive_impls: Vec<(String, Vec<BaseType>, Vec<Decl>, Vec<Decl>)> = Vec::new();
-
-        for stmt in &flat_ast {
-            if let Stmt::Declaration(Decl::BlueprintDecl {
-                name,
-                generics,
-                definition,
-                share_directive,
-                ..
-            }) = stmt
-            {
-                if matches!(name.as_str(), "array" | "type") {
-                    continue;
-                }
-                blueprints.insert(
-                    name.clone(),
-                    (
-                        generics.clone(),
-                        definition.clone(),
-                        share_directive.clone(),
-                    ),
-                );
-            } else if let Stmt::Declaration(Decl::ImplDecl {
-                target,
-                target_generics,
-                is_handle_impl,
-                methods,
-                handle_block,
-                static_block,
-                ..
-            }) = stmt
-            {
-                if target == "type" {
-                    continue;
-                }
-                let is_primitive = matches!(
-                    target.as_str(),
-                    "char" | "bool" | "array" | "byte" | "usize" | "isize"
-                ) || target.starts_with("int")
-                    || target.starts_with("uint")
-                    || target.starts_with("float")
-                    || target.starts_with("array");
-                if is_primitive {
-                    primitive_impls.push((
-                        target.clone(),
-                        target_generics.clone(),
-                        methods.clone(),
-                        handle_block.clone(),
-                    ));
-                } else {
-                    if *is_handle_impl {
-                        blueprint_handles
-                            .entry(target.clone())
-                            .or_default()
-                            .extend(handle_block.clone());
-                    } else {
-                        impls
-                            .entry(target.clone())
-                            .or_default()
-                            .extend(methods.clone());
-                        blueprint_handles
-                            .entry(target.clone())
-                            .or_default()
-                            .extend(handle_block.clone());
-                        impl_statics
-                            .entry(target.clone())
-                            .or_default()
-                            .extend(static_block.clone());
-                    }
-                }
-            }
-        }
+        // Pre-pass for Blueprints and Impls (collected before the
+        // monomorphized-type pass above).
+        let CppPrePass {
+            mut blueprints,
+            impls,
+            impl_statics,
+            blueprint_handles,
+            primitive_impls,
+        } = prepass;
 
         // Top-level `using` directives are emitted in statement order by
         // visit_statement (stmt/control.rs); emitting them here would place
@@ -1132,7 +1836,8 @@ impl CodeGenerator {
 
         // Emit simple enum declarations (without payload) before blueprint bodies so enums can be used as blueprint fields
         for stmt in &flat_ast {
-            if let Stmt::Declaration(Decl::EnumDecl { variants, .. }) = stmt
+            if let Stmt::Declaration(Decl::EnumDecl { name, variants, .. }) = stmt
+                && !self.emitted_type_defs.contains(name)
                 && !variants
                     .iter()
                     .any(|v| !matches!(v.payload, EnumVariantPayload::None))
@@ -1153,453 +1858,36 @@ impl CodeGenerator {
         });
 
         for name in blueprint_names {
-            let (generics, definition, share_directive) = blueprints.remove(&name).unwrap();
-            match definition {
-                BlueprintDef::Explicit(fields) => {
-                    if !generics.is_empty() {
-                        let tparams: Vec<String> = generics
-                            .iter()
-                            .map(|g| {
-                                let s = g.as_str();
-                                if s.starts_with("...") {
-                                    let clean = s.trim_start_matches('.');
-                                    format!("typename {}, typename... _Rest_{}", clean, clean)
-                                } else {
-                                    format!("typename {}", s)
-                                }
-                            })
-                            .collect();
-                        self.emit(&format!("template <{}>", tparams.join(", ")));
-                    }
-                    let old_type_name = self.current_type_name.clone();
-                    let clean_name = name.split('<').next().unwrap_or(&name).trim().to_string();
-                    self.current_type_name = Some(clean_name);
-                    self.emit(&format!("struct {} {{", name));
-                    self.indent_level += 1;
-
-                    for field in &fields {
-                        let cpp_f_type = type_to_cpp(&field.type_node);
-                        if is_raw_pointer(&field.type_node, &cpp_f_type) {
-                            self.raw_pointer_vars.insert(field.name.clone());
-                            self.raw_pointer_vars
-                                .insert(format!("this->{}", field.name));
-                            self.pointer_vars.insert(field.name.clone());
-                            self.pointer_vars.insert(format!("this->{}", field.name));
-                        }
-                        if matches!(field.type_node, BaseType::Type(_)) {
-                            if let Some(ref def_val) = field.default_value {
-                                let def_code = self.visit_expression(def_val);
-                                self.emit(&format!("type {} = \"{}\";", field.name, def_code));
-                            } else {
-                                self.emit(&format!("type {} = \"\";", field.name));
-                            }
-                        } else if let BaseType::Array { ref base_type, .. } = field.type_node {
-                            if matches!(&**base_type, BaseType::Type(_)) {
-                                self.emit(&format!(
-                                    "fast_std::array<type> {} = {{}}; ",
-                                    field.name
-                                ));
-                            } else {
-                                let type_str = type_to_cpp(&field.type_node);
-                                if let Some(ref def_val) = field.default_value {
-                                    let def_code = self.visit_expression(def_val);
-                                    self.emit(&format!(
-                                        "{} {} = {};",
-                                        type_str, field.name, def_code
-                                    ));
-                                } else {
-                                    self.emit(&format!("{} {};", type_str, field.name));
-                                }
-                            }
-                        } else {
-                            let type_str = type_to_cpp(&field.type_node);
-                            if let Some(ref def_val) = field.default_value {
-                                let def_code = self.visit_expression(def_val);
-                                self.emit(&format!("{} {} = {};", type_str, field.name, def_code));
-                            } else {
-                                self.emit(&format!("{} {};", type_str, field.name));
-                            }
-                        }
-                    }
-
-                    if let Some(ref sd) = share_directive {
-                        let target_f = &sd.target_field;
-                        let cond_str = if let Some(ref c) = sd.condition {
-                            let mut cond_code = self.visit_expression(c);
-                            cond_code = cond_code.replace("this.", "this->");
-                            format!("if ({}) ", cond_code)
-                        } else {
-                            String::new()
-                        };
-
-                        self.emit(&format!("{name}() = default;"));
-                        self.emit(&format!("{name}(const {name}& other) : ptr(other.ptr), {target_f}(other.{target_f}) {{"));
-                        self.indent_level += 1;
-                        for f in &fields {
-                            if f.name != "ptr" && f.name != *target_f {
-                                self.emit(&format!("this->{} = other.{};", f.name, f.name));
-                            }
-                        }
-                        if !cond_str.is_empty() {
-                            self.emit(&format!("{cond_str}{{"));
-                            self.indent_level += 1;
-                        }
-                        self.emit(&format!(
-                            "if (this->{target_f}) {{ this->{target_f}->share(); }}"
-                        ));
-                        if let Some(ref stmts) = sd.then_block {
-                            for stmt in stmts {
-                                self.visit_statement(stmt);
-                            }
-                        }
-                        if !cond_str.is_empty() {
-                            self.indent_level -= 1;
-                            self.emit("}");
-                        }
-                        self.indent_level -= 1;
-                        self.emit("}");
-
-                        self.emit(&format!("{name}& operator=(const {name}& other) {{"));
-                        self.indent_level += 1;
-                        self.emit("if (this != &other) {");
-                        self.indent_level += 1;
-                        self.emit("this->ptr = other.ptr;");
-                        self.emit(&format!("this->{target_f} = other.{target_f};"));
-                        for f in &fields {
-                            if f.name != "ptr" && f.name != *target_f {
-                                self.emit(&format!("this->{} = other.{};", f.name, f.name));
-                            }
-                        }
-                        if !cond_str.is_empty() {
-                            self.emit(&format!("{cond_str}{{"));
-                            self.indent_level += 1;
-                        }
-                        self.emit(&format!(
-                            "if (this->{target_f}) {{ this->{target_f}->share(); }}"
-                        ));
-                        if let Some(ref stmts) = sd.then_block {
-                            for stmt in stmts {
-                                self.visit_statement(stmt);
-                            }
-                        }
-                        if !cond_str.is_empty() {
-                            self.indent_level -= 1;
-                            self.emit("}");
-                        }
-                        self.indent_level -= 1;
-                        self.emit("}");
-                        self.emit("return *this;");
-                        self.indent_level -= 1;
-                        self.emit("}");
-                    }
-
-                    let ptr_field = fields.iter().find(|f| f.name == "ptr");
-                    if let Some(pf) = ptr_field {
-                        let inner_t = match &pf.type_node {
-                            BaseType::RawPointer(inner) | BaseType::Address(inner) => {
-                                type_to_cpp(inner)
-                            }
-                            _ => {
-                                if !generics.is_empty() {
-                                    generics[0].as_str().trim_start_matches('.').to_string()
-                                } else {
-                                    "void".to_string()
-                                }
-                            }
-                        };
-                        let inner_t = inner_t.trim_start_matches('.').to_string();
-                        if inner_t != "void" {
-                            if let Some(ref sd) = share_directive {
-                                let target_f = &sd.target_field;
-                                self.emit(&format!("using _ShareTargetT_{target_f} = std::remove_pointer_t<decltype({target_f})>;"));
-                                self.emit(&format!("{name}({inner_t}* p) : ptr(p), {target_f}(p ? new _ShareTargetT_{target_f}{{1}} : nullptr) {{}}"));
-                                self.emit(&format!("{name}(const {inner_t}* p) : ptr(const_cast<{inner_t}*>(p)), {target_f}(p ? new _ShareTargetT_{target_f}{{1}} : nullptr) {{}}"));
-                                self.emit(&format!("{name}({inner_t}& r) : ptr(&r), {target_f}(new _ShareTargetT_{target_f}{{1}}) {{}}"));
-                                self.emit(&format!("{name}(const {inner_t}& r) : ptr(const_cast<{inner_t}*>(&r)), {target_f}(new _ShareTargetT_{target_f}{{1}}) {{}}"));
-                                self.emit(&format!("{name}& operator=({inner_t}* p) {{ *this = {name}(p); return *this; }}"));
-                                self.emit(&format!("{name}& operator=(const {inner_t}* p) {{ *this = {name}(p); return *this; }}"));
-                                self.emit(&format!("{name}& operator=({inner_t}& r) {{ *this = {name}(&r); return *this; }}"));
-                                self.emit(&format!("{name}& operator=(const {inner_t}& r) {{ *this = {name}(r); return *this; }}"));
-                                self.emit(&format!("template <typename _Fn, typename = std::enable_if_t<std::is_function_v<_Fn>>> {name}(_Fn* p) : ptr(new {inner_t}(p)), {target_f}(new _ShareTargetT_{target_f}{{1}}) {{}}"));
-                                self.emit(&format!("template <typename _Fn, typename = std::enable_if_t<std::is_function_v<_Fn>>> {name}& operator=(_Fn* p) {{ *this = {name}(p); return *this; }}"));
-                            } else {
-                                self.emit(&format!("{name}() : ptr(nullptr) {{}}"));
-                                self.emit(&format!("{name}({inner_t}* p) : ptr(p) {{}}"));
-                                self.emit(&format!(
-                                    "{name}(const {inner_t}* p) : ptr(const_cast<{inner_t}*>(p)) {{}}"
-                                ));
-                                self.emit(&format!("{name}({inner_t}& r) : ptr(&r) {{}}"));
-                                self.emit(&format!(
-                                    "{name}(const {inner_t}& r) : ptr(const_cast<{inner_t}*>(&r)) {{}}"
-                                ));
-                                self.emit(&format!(
-                                    "{name}& operator=({inner_t}* p) {{ ptr = p; return *this; }}"
-                                ));
-                                self.emit(&format!(
-                                    "{name}& operator=({inner_t}& r) {{ ptr = &r; return *this; }}"
-                                ));
-                                self.emit(&format!("template <typename _Fn, typename = std::enable_if_t<std::is_function_v<_Fn>>> {name}(_Fn* p) : ptr(new {inner_t}(p)) {{}}"));
-                                self.emit(&format!("template <typename _Fn, typename = std::enable_if_t<std::is_function_v<_Fn>>> {name}& operator=(_Fn* p) {{ *this = {name}(p); return *this; }}"));
-                            }
-                            self.emit(&format!("{inner_t}& operator*() const {{ return *ptr; }}"));
-                            self.emit(&format!("{inner_t}* operator->() const {{ return ptr; }}"));
-                            self.emit("template <typename... __Args> auto operator()(__Args&&... args) -> decltype((*ptr)(std::forward<__Args>(args)...)) { return (*ptr)(std::forward<__Args>(args)...); }");
-                            self.emit(&format!("operator {inner_t}*() const {{ return ptr; }}"));
-                            self.emit(&format!("operator {inner_t}&() {{ return *ptr; }}"));
-                            self.emit(&format!(
-                                "operator const {inner_t}&() const {{ return *ptr; }}"
-                            ));
-                            self.emit("explicit operator bool() const { return ptr != nullptr; }");
-                            self.emit(
-                                "bool operator==(std::nullptr_t) const { return ptr == nullptr; }",
-                            );
-                            self.emit(
-                                "bool operator!=(std::nullptr_t) const { return ptr != nullptr; }",
-                            );
-                        }
-                    }
-
-                    if let Some(methods) = impls.get(&name) {
-                        for m in methods {
-                            if let Decl::FnDecl {
-                                name: fn_name,
-                                params,
-                                ..
-                            } = m
-                            {
-                                if matches!(
-                                    fn_name.as_str(),
-                                    "property_access"
-                                        | "handle_access"
-                                        | "namespace_access"
-                                        | "arrow"
-                                        | "fat_arrow"
-                                ) && params.len() == 1
-                                    && matches!(
-                                        params[0].type_node.as_str().as_str(),
-                                        "MemberType" | "blueprint::MemberType" | "unknown"
-                                    )
-                                {
-                                    continue;
-                                }
-                            }
-                            let is_instance = m.is_instance_method();
-                            if !is_instance {
-                                self.in_static_block = true;
-                            }
-                            self.visit_declaration(m);
-                            if !is_instance {
-                                self.in_static_block = false;
-                            }
-                        }
-                    }
-
-                    if let Some(statics) = impl_statics.get(&name) {
-                        for s in statics {
-                            self.in_static_block = true;
-                            self.visit_declaration(s);
-                            self.in_static_block = false;
-                        }
-                    }
-
-                    if let Some(handles) = blueprint_handles.get(&name) {
-                        for h in handles {
-                            if let Decl::FnDecl {
-                                name: fn_name,
-                                params,
-                                ..
-                            } = h
-                            {
-                                if matches!(
-                                    fn_name.as_str(),
-                                    "property_access"
-                                        | "handle_access"
-                                        | "namespace_access"
-                                        | "arrow"
-                                        | "fat_arrow"
-                                ) && params.len() == 1
-                                    && matches!(
-                                        params[0].type_node.as_str().as_str(),
-                                        "MemberType" | "blueprint::MemberType" | "unknown"
-                                    )
-                                {
-                                    continue;
-                                }
-                            }
-                            self.visit_declaration(h);
-                            if let Decl::FnDecl {
-                                name: fn_name,
-                                params,
-                                return_type,
-                                ..
-                            } = h
-                            {
-                                let op = match fn_name.as_str() {
-                                    "add" => Some("+"),
-                                    "sub" => Some("-"),
-                                    "mul" => Some("*"),
-                                    "div" => Some("/"),
-                                    "mod" => Some("%"),
-                                    "shift_left" => Some("<<"),
-                                    "shift_right" => Some(">>"),
-                                    "caret" => Some("^"),
-                                    "partial_equal" => Some("=="),
-                                    "not_equal" => Some("!="),
-                                    "less_than" => Some("<"),
-                                    "greater_than" => Some(">"),
-                                    "less_than_equal" => Some("<="),
-                                    "greater_than_equal" => Some(">="),
-                                    "equal" | "assign" => Some("="),
-                                    "add_reassign" => Some("+="),
-                                    "sub_reassign" => Some("-="),
-                                    "mul_reassign" => Some("*="),
-                                    "div_reassign" => Some("/="),
-                                    "mod_reassign" => Some("%="),
-                                    _ => None,
-                                };
-                                let ret_str = type_to_cpp(return_type);
-                                if let Some(o) = op {
-                                    if params.len() == 1 {
-                                        let param_type = type_to_cpp(&params[0].type_node);
-                                        let param_name = &params[0].name;
-                                        let (op_ret, is_void) = if ret_str == "void" {
-                                            (format!("{}&", name), true)
-                                        } else {
-                                            (ret_str, false)
-                                        };
-                                        self.emit(&format!(
-                                            "{} operator{}({} {}) {{",
-                                            op_ret, o, param_type, param_name
-                                        ));
-                                        self.indent_level += 1;
-                                        if is_void {
-                                            self.emit(&format!(
-                                                "this->{}({});",
-                                                fn_name, param_name
-                                            ));
-                                            self.emit("return *this;");
-                                        } else {
-                                            self.emit(&format!(
-                                                "return this->{}({});",
-                                                fn_name, param_name
-                                            ));
-                                        }
-                                        self.indent_level -= 1;
-                                        self.emit("}");
-                                    }
-                                } else if fn_name == "index_access" {
-                                    if params.len() == 1 {
-                                        let param_type = type_to_cpp(&params[0].type_node);
-                                        let param_name = &params[0].name;
-                                        self.emit(&format!(
-                                            "{} operator[]({} {}) {{",
-                                            ret_str, param_type, param_name
-                                        ));
-                                        self.indent_level += 1;
-                                        self.emit(&format!(
-                                            "return this->{}({});",
-                                            fn_name, param_name
-                                        ));
-                                        self.indent_level -= 1;
-                                        self.emit("}");
-                                    }
-                                } else if fn_name == "call"
-                                    && !fields.iter().any(|f| f.name == "ptr")
-                                {
-                                    let param_sigs: Vec<String> = params
-                                        .iter()
-                                        .map(|p| {
-                                            let pt = type_to_cpp(&p.type_node);
-                                            format!("{} {}", pt, p.name)
-                                        })
-                                        .collect();
-                                    let param_names: Vec<String> =
-                                        params.iter().map(|p| p.name.clone()).collect();
-                                    self.emit(&format!(
-                                        "{} operator()({}) {{",
-                                        ret_str,
-                                        param_sigs.join(", ")
-                                    ));
-                                    self.indent_level += 1;
-                                    self.emit(&format!(
-                                        "return this->{}({});",
-                                        fn_name,
-                                        param_names.join(", ")
-                                    ));
-                                    self.indent_level -= 1;
-                                    self.emit("}");
-                                } else if fn_name == "deref" && params.is_empty() {
-                                    self.emit(&format!("{} operator*() {{", ret_str));
-                                    self.indent_level += 1;
-                                    self.emit(&format!("return this->{}();", fn_name));
-                                    self.indent_level -= 1;
-                                    self.emit("}");
-                                }
-                            }
-                        }
-                    }
-
-                    if let Some(handles) = blueprint_handles.get(&name) {
-                        let has_drop_handle = handles.iter().any(|h| {
-                            if let Decl::FnDecl { name: fn_name, .. } = h {
-                                fn_name == "drop"
-                            } else {
-                                false
-                            }
-                        });
-                        if has_drop_handle {
-                            self.types_with_drop.insert(name.clone());
-                            self.emit("bool _fastlang_dropped = false;");
-                            self.emit("void _fastlang_call_drop() {");
-                            self.emit("    if (!_fastlang_dropped) {");
-                            self.emit("        _fastlang_dropped = true;");
-                            self.emit("        this->drop();");
-                            self.emit("    }");
-                            self.emit("}");
-                            self.emit(&format!("~{}() {{ this->_fastlang_call_drop(); }}", name));
-                            if share_directive.is_none() {
-                                self.emit(&format!("{}() = default;", name));
-                                self.emit(&format!("{}(const {}&) = default;", name, name));
-                                self.emit(&format!(
-                                    "{}& operator=(const {}&) = default;",
-                                    name, name
-                                ));
-                            }
-                            self.emit(&format!("{}({}&& _other) noexcept {{ *this = _other; _other._fastlang_dropped = true; }}", name, name));
-                            self.emit(&format!("{}& operator=({}&& _other) noexcept {{ if (this != &_other) {{ this->_fastlang_call_drop(); *this = _other; _other._fastlang_dropped = true; this->_fastlang_dropped = false; }} return *this; }}", name, name));
-                        }
-                    }
-
-                    self.indent_level -= 1;
-                    self.emit("};");
-                    if let Some(handles) = blueprint_handles.get(&name) {
-                        let has_display_handle = handles.iter().any(|h| matches!(h, Decl::FnDecl { name: fn_name, .. } if fn_name == "display"));
-                        if has_display_handle && generics.is_empty() {
-                            self.emit(&format!(
-                                "inline char* fastlang_as_str(const {}& obj) {{ return const_cast<{}&>(obj).display(); }}",
-                                name, name
-                            ));
-                        }
-                    }
-                    self.current_type_name = old_type_name;
-                }
-                _ => {
-                    self.emit(&format!("// Unsupported BlueprintDef for {}", name));
-                }
+            if self.emitted_type_defs.contains(&name) {
+                continue;
             }
+            let (generics, definition, share_directive) = blueprints.remove(&name).unwrap();
+            self.emit_blueprint_decl(
+                &name,
+                &generics,
+                &definition,
+                &share_directive,
+                &impls,
+                &impl_statics,
+                &blueprint_handles,
+            );
         }
 
         // 1. Emit all top-level types (Enums, Structs, Classes, Arrays) first
         for stmt in ast {
             match &stmt {
+                Stmt::Declaration(Decl::StructDecl { name, .. })
+                | Stmt::Declaration(Decl::ArrayDecl { name, .. })
+                    if self.emitted_type_defs.contains(name) => {}
                 Stmt::Declaration(Decl::StructDecl { .. })
                 | Stmt::Declaration(Decl::ArrayDecl { .. }) => {
                     self.visit_statement(stmt);
                 }
-                Stmt::Declaration(Decl::EnumDecl { variants, .. }) => {
-                    if variants
-                        .iter()
-                        .any(|v| !matches!(v.payload, EnumVariantPayload::None))
+                Stmt::Declaration(Decl::EnumDecl { name, variants, .. }) => {
+                    if !self.emitted_type_defs.contains(name)
+                        && variants
+                            .iter()
+                            .any(|v| !matches!(v.payload, EnumVariantPayload::None))
                     {
                         self.visit_statement(stmt);
                     }
@@ -1619,13 +1907,12 @@ impl CodeGenerator {
                 is_abstract,
                 ..
             }) = stmt
+                && name != "main"
+                && !name.starts_with("@compile::")
+                && !*is_abstract
+                && !body.is_empty()
+                && detect_execution_mode(body) != ExecutionMode::FullyCompilable
             {
-                if name != "main"
-                    && !name.starts_with("@compile::")
-                    && !*is_abstract
-                    && !body.is_empty()
-                    && detect_execution_mode(body) != ExecutionMode::FullyCompilable
-                {
                     let has_variadic_param = params.iter().any(|p| p.is_variadic);
                     let has_variadic_generic = generics
                         .iter()
@@ -1684,7 +1971,6 @@ impl CodeGenerator {
                         .entry(name.clone())
                         .or_default()
                         .push(pts);
-                }
             }
         }
 
@@ -1937,5 +2223,438 @@ impl CodeGenerator {
                 &generated,
             ));
         generated
+    }
+
+    fn emit_blueprint_decl(
+        &mut self,
+        name: &str,
+        generics: &[BaseType],
+        definition: &BlueprintDef,
+        share_directive: &Option<BlueprintShareDirective>,
+        impls: &HashMap<String, Vec<Decl>>,
+        impl_statics: &HashMap<String, Vec<Decl>>,
+        blueprint_handles: &HashMap<String, Vec<Decl>>,
+    ) {
+        match definition {
+            BlueprintDef::Explicit(fields) => {
+                if !generics.is_empty() {
+                    let tparams: Vec<String> = generics
+                        .iter()
+                        .map(|g| {
+                            let s = g.as_str();
+                            if s.starts_with("...") {
+                                let clean = s.trim_start_matches('.');
+                                format!("typename {}, typename... _Rest_{}", clean, clean)
+                            } else {
+                                format!("typename {}", s)
+                            }
+                        })
+                        .collect();
+                    self.emit(&format!("template <{}>", tparams.join(", ")));
+                }
+                let old_type_name = self.current_type_name.clone();
+                let clean_name = name.split('<').next().unwrap_or(name).trim().to_string();
+                self.current_type_name = Some(clean_name);
+                self.emit(&format!("struct {} {{", name));
+                self.indent_level += 1;
+
+                for field in fields {
+                    let cpp_f_type = type_to_cpp(&field.type_node);
+                    if is_raw_pointer(&field.type_node, &cpp_f_type) {
+                        self.raw_pointer_vars.insert(field.name.clone());
+                        self.raw_pointer_vars
+                            .insert(format!("this->{}", field.name));
+                        self.pointer_vars.insert(field.name.clone());
+                        self.pointer_vars.insert(format!("this->{}", field.name));
+                    }
+                    if matches!(field.type_node, BaseType::Type(_)) {
+                        if let Some(ref def_val) = field.default_value {
+                            let def_code = self.visit_expression(def_val);
+                            self.emit(&format!("type {} = \"{}\";", field.name, def_code));
+                        } else {
+                            self.emit(&format!("type {} = \"\";", field.name));
+                        }
+                    } else if let BaseType::Array { ref base_type, .. } = field.type_node {
+                        if matches!(&**base_type, BaseType::Type(_)) {
+                            self.emit(&format!("fast_std::array<type> {} = {{}}; ", field.name));
+                        } else {
+                            let type_str = type_to_cpp(&field.type_node);
+                            if let Some(ref def_val) = field.default_value {
+                                let def_code = self.visit_expression(def_val);
+                                self.emit(&format!("{} {} = {};", type_str, field.name, def_code));
+                            } else {
+                                self.emit(&format!("{} {};", type_str, field.name));
+                            }
+                        }
+                    } else {
+                        let type_str = type_to_cpp(&field.type_node);
+                        if let Some(ref def_val) = field.default_value {
+                            let def_code = self.visit_expression(def_val);
+                            self.emit(&format!("{} {} = {};", type_str, field.name, def_code));
+                        } else {
+                            self.emit(&format!("{} {};", type_str, field.name));
+                        }
+                    }
+                }
+
+                if let Some(sd) = share_directive {
+                    let target_f = &sd.target_field;
+                    let cond_str = if let Some(ref c) = sd.condition {
+                        let mut cond_code = self.visit_expression(c);
+                        cond_code = cond_code.replace("this.", "this->");
+                        format!("if ({}) ", cond_code)
+                    } else {
+                        String::new()
+                    };
+
+                    self.emit(&format!("{name}() = default;"));
+                    self.emit(&format!("{name}(const {name}& other) : ptr(other.ptr), {target_f}(other.{target_f}) {{"));
+                    self.indent_level += 1;
+                    for f in fields {
+                        if f.name != "ptr" && f.name != *target_f {
+                            self.emit(&format!("this->{} = other.{};", f.name, f.name));
+                        }
+                    }
+                    if !cond_str.is_empty() {
+                        self.emit(&format!("{cond_str}{{"));
+                        self.indent_level += 1;
+                    }
+                    self.emit(&format!(
+                        "if (this->{target_f}) {{ this->{target_f}->share(); }}"
+                    ));
+                    if let Some(ref stmts) = sd.then_block {
+                        for stmt in stmts {
+                            self.visit_statement(stmt);
+                        }
+                    }
+                    if !cond_str.is_empty() {
+                        self.indent_level -= 1;
+                        self.emit("}");
+                    }
+                    self.indent_level -= 1;
+                    self.emit("}");
+
+                    self.emit(&format!("{name}& operator=(const {name}& other) {{"));
+                    self.indent_level += 1;
+                    self.emit("if (this != &other) {");
+                    self.indent_level += 1;
+                    self.emit("this->ptr = other.ptr;");
+                    self.emit(&format!("this->{target_f} = other.{target_f};"));
+                    for f in fields {
+                        if f.name != "ptr" && f.name != *target_f {
+                            self.emit(&format!("this->{} = other.{};", f.name, f.name));
+                        }
+                    }
+                    if !cond_str.is_empty() {
+                        self.emit(&format!("{cond_str}{{"));
+                        self.indent_level += 1;
+                    }
+                    self.emit(&format!(
+                        "if (this->{target_f}) {{ this->{target_f}->share(); }}"
+                    ));
+                    if let Some(ref stmts) = sd.then_block {
+                        for stmt in stmts {
+                            self.visit_statement(stmt);
+                        }
+                    }
+                    if !cond_str.is_empty() {
+                        self.indent_level -= 1;
+                        self.emit("}");
+                    }
+                    self.indent_level -= 1;
+                    self.emit("}");
+                    self.emit("return *this;");
+                    self.indent_level -= 1;
+                    self.emit("}");
+                }
+
+                let ptr_field = fields.iter().find(|f| f.name == "ptr");
+                if let Some(pf) = ptr_field {
+                    let inner_t = match &pf.type_node {
+                        BaseType::RawPointer(inner) | BaseType::Address(inner) => {
+                            type_to_cpp(inner)
+                        }
+                        _ => {
+                            if !generics.is_empty() {
+                                generics[0].as_str().trim_start_matches('.').to_string()
+                            } else {
+                                "void".to_string()
+                            }
+                        }
+                    };
+                    let inner_t = inner_t.trim_start_matches('.').to_string();
+                    if inner_t != "void" {
+                        if let Some(sd) = share_directive {
+                            let target_f = &sd.target_field;
+                            self.emit(&format!("using _ShareTargetT_{target_f} = std::remove_pointer_t<decltype({target_f})>;"));
+                            self.emit(&format!("{name}({inner_t}* p) : ptr(p), {target_f}(p ? new _ShareTargetT_{target_f}{{1}} : nullptr) {{}}"));
+                            self.emit(&format!("{name}(const {inner_t}* p) : ptr(const_cast<{inner_t}*>(p)), {target_f}(p ? new _ShareTargetT_{target_f}{{1}} : nullptr) {{}}"));
+                            self.emit(&format!("{name}({inner_t}& r) : ptr(&r), {target_f}(new _ShareTargetT_{target_f}{{1}}) {{}}"));
+                            self.emit(&format!("{name}(const {inner_t}& r) : ptr(const_cast<{inner_t}*>(&r)), {target_f}(new _ShareTargetT_{target_f}{{1}}) {{}}"));
+                            self.emit(&format!("{name}& operator=({inner_t}* p) {{ *this = {name}(p); return *this; }}"));
+                            self.emit(&format!("{name}& operator=(const {inner_t}* p) {{ *this = {name}(p); return *this; }}"));
+                            self.emit(&format!("{name}& operator=({inner_t}& r) {{ *this = {name}(&r); return *this; }}"));
+                            self.emit(&format!("{name}& operator=(const {inner_t}& r) {{ *this = {name}(r); return *this; }}"));
+                            self.emit(&format!("template <typename _Fn, typename = std::enable_if_t<std::is_function_v<_Fn>>> {name}(_Fn* p) : ptr(new {inner_t}(p)), {target_f}(new _ShareTargetT_{target_f}{{1}}) {{}}"));
+                            self.emit(&format!("template <typename _Fn, typename = std::enable_if_t<std::is_function_v<_Fn>>> {name}& operator=(_Fn* p) {{ *this = {name}(p); return *this; }}"));
+                        } else {
+                            self.emit(&format!("{name}() : ptr(nullptr) {{}}"));
+                            self.emit(&format!("{name}({inner_t}* p) : ptr(p) {{}}"));
+                            self.emit(&format!(
+                                "{name}(const {inner_t}* p) : ptr(const_cast<{inner_t}*>(p)) {{}}"
+                            ));
+                            self.emit(&format!("{name}({inner_t}& r) : ptr(&r) {{}}"));
+                            self.emit(&format!(
+                                "{name}(const {inner_t}& r) : ptr(const_cast<{inner_t}*>(&r)) {{}}"
+                            ));
+                            self.emit(&format!(
+                                "{name}& operator=({inner_t}* p) {{ ptr = p; return *this; }}"
+                            ));
+                            self.emit(&format!(
+                                "{name}& operator=({inner_t}& r) {{ ptr = &r; return *this; }}"
+                            ));
+                            self.emit(&format!("template <typename _Fn, typename = std::enable_if_t<std::is_function_v<_Fn>>> {name}(_Fn* p) : ptr(new {inner_t}(p)) {{}}"));
+                            self.emit(&format!("template <typename _Fn, typename = std::enable_if_t<std::is_function_v<_Fn>>> {name}& operator=(_Fn* p) {{ *this = {name}(p); return *this; }}"));
+                        }
+                        self.emit(&format!("{inner_t}& operator*() const {{ return *ptr; }}"));
+                        self.emit(&format!("{inner_t}* operator->() const {{ return ptr; }}"));
+                        self.emit("template <typename... __Args> auto operator()(__Args&&... args) -> decltype((*ptr)(std::forward<__Args>(args)...)) { return (*ptr)(std::forward<__Args>(args)...); }");
+                        self.emit(&format!("operator {inner_t}*() const {{ return ptr; }}"));
+                        self.emit(&format!("operator {inner_t}&() {{ return *ptr; }}"));
+                        self.emit(&format!(
+                            "operator const {inner_t}&() const {{ return *ptr; }}"
+                        ));
+                        self.emit("explicit operator bool() const { return ptr != nullptr; }");
+                        self.emit(
+                            "bool operator==(std::nullptr_t) const { return ptr == nullptr; }",
+                        );
+                        self.emit(
+                            "bool operator!=(std::nullptr_t) const { return ptr != nullptr; }",
+                        );
+                    }
+                }
+
+                if let Some(methods) = impls.get(name) {
+                    for m in methods {
+                        if let Decl::FnDecl {
+                            name: fn_name,
+                            params,
+                            ..
+                        } = m
+                        {
+                            if matches!(
+                                fn_name.as_str(),
+                                "property_access"
+                                    | "handle_access"
+                                    | "namespace_access"
+                                    | "arrow"
+                                    | "fat_arrow"
+                            ) && params.len() == 1
+                                && matches!(
+                                    params[0].type_node.as_str().as_str(),
+                                    "MemberType" | "blueprint::MemberType" | "unknown"
+                                )
+                            {
+                                continue;
+                            }
+                        }
+                        let is_instance = m.is_instance_method();
+                        if !is_instance {
+                            self.in_static_block = true;
+                        }
+                        self.visit_declaration(m);
+                        if !is_instance {
+                            self.in_static_block = false;
+                        }
+                    }
+                }
+
+                if let Some(statics) = impl_statics.get(name) {
+                    for s in statics {
+                        self.in_static_block = true;
+                        self.visit_declaration(s);
+                        self.in_static_block = false;
+                    }
+                }
+
+                if let Some(handles) = blueprint_handles.get(name) {
+                    for h in handles {
+                        if let Decl::FnDecl {
+                            name: fn_name,
+                            params,
+                            ..
+                        } = h
+                        {
+                            if matches!(
+                                fn_name.as_str(),
+                                "property_access"
+                                    | "handle_access"
+                                    | "namespace_access"
+                                    | "arrow"
+                                    | "fat_arrow"
+                            ) && params.len() == 1
+                                && matches!(
+                                    params[0].type_node.as_str().as_str(),
+                                    "MemberType" | "blueprint::MemberType" | "unknown"
+                                )
+                            {
+                                continue;
+                            }
+                        }
+                        self.visit_declaration(h);
+                        if let Decl::FnDecl {
+                            name: fn_name,
+                            params,
+                            return_type,
+                            ..
+                        } = h
+                        {
+                            let op = match fn_name.as_str() {
+                                "add" => Some("+"),
+                                "sub" => Some("-"),
+                                "mul" => Some("*"),
+                                "div" => Some("/"),
+                                "mod" => Some("%"),
+                                "shift_left" => Some("<<"),
+                                "shift_right" => Some(">>"),
+                                "caret" => Some("^"),
+                                "partial_equal" => Some("=="),
+                                "not_equal" => Some("!="),
+                                "less_than" => Some("<"),
+                                "greater_than" => Some(">"),
+                                "less_than_equal" => Some("<="),
+                                "greater_than_equal" => Some(">="),
+                                "equal" | "assign" => Some("="),
+                                "add_reassign" => Some("+="),
+                                "sub_reassign" => Some("-="),
+                                "mul_reassign" => Some("*="),
+                                "div_reassign" => Some("/="),
+                                "mod_reassign" => Some("%="),
+                                _ => None,
+                            };
+                            let ret_str = type_to_cpp(return_type);
+                            if let Some(o) = op {
+                                if params.len() == 1 {
+                                    let param_type = type_to_cpp(&params[0].type_node);
+                                    let param_name = &params[0].name;
+                                    let (op_ret, is_void) = if ret_str == "void" {
+                                        (format!("{}&", name), true)
+                                    } else {
+                                        (ret_str, false)
+                                    };
+                                    self.emit(&format!(
+                                        "{} operator{}({} {}) {{",
+                                        op_ret, o, param_type, param_name
+                                    ));
+                                    self.indent_level += 1;
+                                    if is_void {
+                                        self.emit(&format!("this->{}({});", fn_name, param_name));
+                                        self.emit("return *this;");
+                                    } else {
+                                        self.emit(&format!(
+                                            "return this->{}({});",
+                                            fn_name, param_name
+                                        ));
+                                    }
+                                    self.indent_level -= 1;
+                                    self.emit("}");
+                                }
+                            } else if fn_name == "index_access" {
+                                if params.len() == 1 {
+                                    let param_type = type_to_cpp(&params[0].type_node);
+                                    let param_name = &params[0].name;
+                                    self.emit(&format!(
+                                        "{} operator[]({} {}) {{",
+                                        ret_str, param_type, param_name
+                                    ));
+                                    self.indent_level += 1;
+                                    self.emit(&format!(
+                                        "return this->{}({});",
+                                        fn_name, param_name
+                                    ));
+                                    self.indent_level -= 1;
+                                    self.emit("}");
+                                }
+                            } else if fn_name == "call" && !fields.iter().any(|f| f.name == "ptr") {
+                                let param_sigs: Vec<String> = params
+                                    .iter()
+                                    .map(|p| {
+                                        let pt = type_to_cpp(&p.type_node);
+                                        format!("{} {}", pt, p.name)
+                                    })
+                                    .collect();
+                                let param_names: Vec<String> =
+                                    params.iter().map(|p| p.name.clone()).collect();
+                                self.emit(&format!(
+                                    "{} operator()({}) {{",
+                                    ret_str,
+                                    param_sigs.join(", ")
+                                ));
+                                self.indent_level += 1;
+                                self.emit(&format!(
+                                    "return this->{}({});",
+                                    fn_name,
+                                    param_names.join(", ")
+                                ));
+                                self.indent_level -= 1;
+                                self.emit("}");
+                            } else if fn_name == "deref" && params.is_empty() {
+                                self.emit(&format!("{} operator*() {{", ret_str));
+                                self.indent_level += 1;
+                                self.emit(&format!("return this->{}();", fn_name));
+                                self.indent_level -= 1;
+                                self.emit("}");
+                            }
+                        }
+                    }
+                }
+
+                if let Some(handles) = blueprint_handles.get(name) {
+                    let has_drop_handle = handles.iter().any(|h| {
+                        if let Decl::FnDecl { name: fn_name, .. } = h {
+                            fn_name == "drop"
+                        } else {
+                            false
+                        }
+                    });
+                    if has_drop_handle {
+                        self.types_with_drop.insert(name.to_string());
+                        self.emit("bool _fastlang_dropped = false;");
+                        self.emit("void _fastlang_call_drop() {");
+                        self.emit("    if (!_fastlang_dropped) {");
+                        self.emit("        _fastlang_dropped = true;");
+                        self.emit("        this->drop();");
+                        self.emit("    }");
+                        self.emit("}");
+                        self.emit(&format!("~{}() {{ this->_fastlang_call_drop(); }}", name));
+                        if share_directive.is_none() {
+                            self.emit(&format!("{}() = default;", name));
+                            self.emit(&format!("{}(const {}&) = default;", name, name));
+                            self.emit(&format!("{}& operator=(const {}&) = default;", name, name));
+                        }
+                        self.emit(&format!("{}({}&& _other) noexcept {{ *this = _other; _other._fastlang_dropped = true; }}", name, name));
+                        self.emit(&format!("{}& operator=({}&& _other) noexcept {{ if (this != &_other) {{ this->_fastlang_call_drop(); *this = _other; _other._fastlang_dropped = true; this->_fastlang_dropped = false; }} return *this; }}", name, name));
+                    }
+                }
+
+                self.indent_level -= 1;
+                self.emit("};");
+                if let Some(handles) = blueprint_handles.get(name) {
+                    let has_display_handle = handles.iter().any(
+                        |h| matches!(h, Decl::FnDecl { name: fn_name, .. } if fn_name == "display"),
+                    );
+                    if has_display_handle && generics.is_empty() {
+                        self.emit(&format!(
+                            "inline char* fastlang_as_str(const {}& obj) {{ return const_cast<{}&>(obj).display(); }}",
+                            name, name
+                        ));
+                    }
+                }
+                self.current_type_name = old_type_name;
+            }
+            _ => {
+                self.emit(&format!("// Unsupported BlueprintDef for {}", name));
+            }
+        }
     }
 }

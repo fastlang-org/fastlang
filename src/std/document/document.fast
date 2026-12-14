@@ -1,0 +1,5 @@
+// FastLang Standard Library: Unified Document Architecture
+// Directory-module entry: re-exports the split submodules.
+public import std::document::core::*;
+public import std::document::htmldoc::*;
+public import std::document::jsondoc::*;

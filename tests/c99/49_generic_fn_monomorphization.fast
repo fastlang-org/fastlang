@@ -1,0 +1,46 @@
+// Compile-time monomorphization of standalone generic functions: explicit
+// (`id<int32>(5)`) and inferred (`id(5)`) type arguments, nested generic
+// calls inside generic bodies, and namespace-scoped generic functions.
+// Unused generic templates must emit zero C99 code.
+import std::fmt::*;
+
+fn id<T>(x: T) -> T {
+    return x;
+}
+
+fn pair_first<A, B>(a: A, b: B) -> A {
+    println("  b was: ", b);
+    return a;
+}
+
+fn wrap<T>(x: T) -> T {
+    return id(x);
+}
+
+fn twice<T>(x: T) -> T {
+    return id<T>(id<T>(x));
+}
+
+fn unused_gen<U>(x: U) -> U {
+    return x;
+}
+
+helpers :: {
+    public fn shout<T>(x: T) -> T {
+        return id<T>(x);
+    }
+}
+
+fn main() -> int32 {
+    println(id<int32>(5)); // EXPECT: 5
+    println(id(7)); // EXPECT: 7
+    println(id("hi")); // EXPECT: hi
+    println(pair_first<int32, str>(1, "yo")); // EXPECT:   b was: yo
+    // EXPECT: 1
+    println(pair_first(2.5, 9)); // EXPECT:   b was: 9
+    // EXPECT: 2.5
+    println(wrap(3)); // EXPECT: 3
+    println(twice<int32>(4)); // EXPECT: 4
+    println(helpers::shout(8)); // EXPECT: 8
+    return 0;
+}

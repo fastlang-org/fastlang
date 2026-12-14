@@ -1,0 +1,125 @@
+// HTMX helpers and HTML element constructors (h1, p, div, button, ...).
+// FastLang Standard Library: HTML Parser & Document Object Model (DOM)
+import std::types::*;
+import std::document::*;
+import std::time::*;
+
+using types;
+using document;
+using time;
+import std::html::node::*;
+import std::html::parser::*;
+
+public fn to_htmx(doc: HtmlDocument) -> HtmlDocument {
+    HtmlNode root = html(doc.get_content());
+    HtmlNode h_root = root.to_htmx();
+    HtmlDocument res = new HtmlDocument();
+    res.set_content(h_root.render());
+    res.is_htmx = true;
+    return res;
+}
+
+public fn htmx(doc: HtmlDocument) -> HtmlDocument {
+    return to_htmx(doc);
+}
+
+public fn htmx(node: HtmlNode) -> HtmlNode {
+    return node.to_htmx();
+}
+
+public fn htmx(content: str) -> str {
+    return html(content).to_htmx().render();
+}
+
+public fn h1(text: str) -> HtmlDocument {
+    HtmlDocument doc = new HtmlDocument();
+    doc.set_content("<h1>" + text + "</h1>");
+    return doc;
+}
+
+public fn h2(text: str) -> HtmlDocument {
+    HtmlDocument doc = new HtmlDocument();
+    doc.set_content("<h2>" + text + "</h2>");
+    return doc;
+}
+
+public fn h3(text: str) -> HtmlDocument {
+    HtmlDocument doc = new HtmlDocument();
+    doc.set_content("<h3>" + text + "</h3>");
+    return doc;
+}
+
+public fn p(text: str := "") -> HtmlDocument {
+    HtmlDocument doc = new HtmlDocument();
+    doc.set_content("<p>" + text + "</p>");
+    return doc;
+}
+
+public fn span(text: str := "") -> HtmlDocument {
+    HtmlDocument doc = new HtmlDocument();
+    doc.set_content("<span>" + text + "</span>");
+    return doc;
+}
+
+public fn div(text: str := "") -> HtmlDocument {
+    HtmlDocument doc = new HtmlDocument();
+    doc.set_content("<div>" + text + "</div>");
+    return doc;
+}
+
+public fn div(child_doc: HtmlDocument) -> HtmlDocument {
+    HtmlDocument doc = new HtmlDocument();
+    doc.set_content("<div>" + child_doc.render() + "</div>");
+    return doc;
+}
+
+public fn button(btn_text: str := "Button", on_click: str := "", class_name: str := "") -> HtmlDocument {
+    HtmlDocument doc = new HtmlDocument();
+    str out = "<button";
+    if (class_name.len > 0) {
+        out = out + " class=\"" + class_name + "\"";
+    }
+    if (on_click.len > 0) {
+        out = out + " onclick=\"" + on_click + "\"";
+    }
+    out = out + ">" + btn_text + "</button>";
+    doc.set_content(out);
+    return doc;
+}
+
+public fn a(link_text: str, target_href: str, class_name: str := "") -> HtmlDocument {
+    HtmlDocument doc = new HtmlDocument();
+    str out = "<a";
+    if (target_href.len > 0) {
+        out = out + " href=\"" + target_href + "\"";
+    }
+    if (class_name.len > 0) {
+        out = out + " class=\"" + class_name + "\"";
+    }
+    out = out + ">" + link_text + "</a>";
+    doc.set_content(out);
+    return doc;
+}
+
+public fn input_tag(input_type: str := "text", input_name: str := "", placeholder_text: str := "") -> HtmlDocument {
+    HtmlDocument doc = new HtmlDocument();
+    str out = "<input";
+    if (input_type.len > 0) {
+        out = out + " type=\"" + input_type + "\"";
+    }
+    if (input_name.len > 0) {
+        out = out + " name=\"" + input_name + "\"";
+    }
+    if (placeholder_text.len > 0) {
+        out = out + " placeholder=\"" + placeholder_text + "\"";
+    }
+    out = out + " />";
+    doc.set_content(out);
+    return doc;
+}
+
+public fn card(title_text: str, body_doc: HtmlDocument, class_name: str := "card") -> HtmlDocument {
+    HtmlDocument doc = new HtmlDocument();
+    doc.set_content("<div class=\"" + class_name + "\"><h2>" + title_text + "</h2>" + body_doc.render() + "</div>");
+    return doc;
+}
