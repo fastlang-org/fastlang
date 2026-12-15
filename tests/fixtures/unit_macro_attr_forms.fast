@@ -1,0 +1,90 @@
+import std::fmt::*;
+
+// Form A: standalone `attribute` declaration with positional `in {}`
+// emission (before), `return in {}` (replace), and `in {}` (after).
+attribute replace_and_log for item : [fn] -> {
+    in {
+        fn log_helper() -> void {
+            println("LOG_HELPER");
+        }
+    }
+    return in {
+        fn emitted_fn() -> void {
+            println("EMITTED_FN");
+        }
+    }
+    in {
+        fn trailing_fn() -> void {
+            println("TRAILING");
+        }
+    }
+}
+
+// Form B: macro exposed as attribute via #[attribute(item : fn)].
+#[attribute(item : fn)]
+macro mark_inline -> {
+    item.add_attr("inline");
+}
+
+// Form B with discard binding: #[attribute(_ : fn)] macro.
+#[attribute(_ : fn)]
+macro inject_local -> {
+    in {
+        fn injected_fn() -> void {
+            println("INJECTED");
+        }
+    }
+}
+
+// Form C: compile-time fn exposed as attribute, mutating `item`.
+#[attribute(item : fn)]
+fn log_body() -> void {
+    item.prepend_body(##{ println("PRE_BODY"); }##);
+}
+
+// Form C returning TokenStream replaces the target item.
+#[attribute(_ : fn)]
+fn replace_with_log() -> unknown {
+    return ##{ fn replaced() -> void { println("REPLACED"); } }##;
+}
+
+// Stacked attributes: applied top-to-bottom.
+#[mark_inline]
+#[inject_local]
+fn hello() -> void {
+    println("HELLO");
+}
+
+#[replace_and_log]
+fn old_target() -> void {
+    println("OLD");
+}
+
+#[log_body]
+fn target2() -> void {
+    println("TARGET2");
+}
+
+#[replace_with_log]
+fn old_fn() -> void {
+    println("OLD_FN");
+}
+
+fn main() -> int32 {
+    hello();
+    injected_fn();
+    emitted_fn();
+    log_helper();
+    trailing_fn();
+    target2();
+    replaced();
+    return 0;
+}
+// EXPECT: HELLO
+// EXPECT: INJECTED
+// EXPECT: EMITTED_FN
+// EXPECT: LOG_HELPER
+// EXPECT: TRAILING
+// EXPECT: PRE_BODY
+// EXPECT: TARGET2
+// EXPECT: REPLACED

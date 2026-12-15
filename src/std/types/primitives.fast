@@ -3,6 +3,7 @@ public enum Backend -> {
     Cpp,
     Cranelift,
     C99, // WE will add it
+    Interpreter,
 }
 
 public enum System -> {

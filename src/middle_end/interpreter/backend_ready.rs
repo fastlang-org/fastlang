@@ -308,6 +308,7 @@ fn sweep_expr(expr: &mut Expr) {
             }
         }
         Expr::InPlaceBlock { body } => sweep_compile_time_nodes(body),
+        Expr::TokenStream(_) => {}
         Expr::ForeignBlock { chunks, .. } => {
             for chunk in chunks.iter_mut() {
                 match chunk {
@@ -763,6 +764,7 @@ fn check_expr(expr: &Expr, generic: bool) -> Result<(), String> {
             }
         }
         Expr::InPlaceBlock { body } => check_stmts(body, false, generic),
+        Expr::TokenStream(_) => Ok(()),
         Expr::ForeignBlock { chunks, .. } => {
             for chunk in chunks {
                 match chunk {

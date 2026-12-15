@@ -140,7 +140,8 @@ fn scan_expr_value_types(expr: &Expr, out: &mut Vec<BaseType>) {
         | Expr::Label(_)
         | Expr::Super
         | Expr::This
-        | Expr::Global => {}
+        | Expr::Global
+        | Expr::TokenStream(_) => {}
         Expr::ArrayLiteral(elements) => {
             for e in elements {
                 scan_expr_value_types(e, out);

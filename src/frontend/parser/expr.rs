@@ -810,9 +810,9 @@ impl Parser {
                 self.parse_interpolated_string(&val)
             }
             TokenKind::TokenStream(stream) => {
-                let val = stream.as_str();
+                let stream = stream.clone();
                 self.advance();
-                self.parse_interpolated_string(&val)
+                Ok(Expr::TokenStream(stream))
             }
             TokenKind::UString(s) => {
                 let val = s.clone();
@@ -1768,7 +1768,7 @@ impl Parser {
                 // matched against a registered macro whose pattern starts with
                 // `[param : ident]`. Falls back to struct literal / block parsing
                 // when no pattern matches.
-                if let Some(mc) = self.try_match_ident_led_macro(&lhs) {
+                if let Some(mc) = self.try_match_ident_led_macro(&lhs)? {
                     return Ok(mc);
                 }
 
@@ -2212,67 +2212,76 @@ impl Parser {
     }
 
     pub(crate) fn parse_interpolated_string(&mut self, text: &str) -> Result<Expr, String> {
-        if !text.contains("{{") || !text.contains("}}") {
-            return Ok(Expr::LiteralString(text.to_string()));
-        }
-
-        let mut chunks = Vec::new();
-        let mut rest = text;
-
-        while let Some(start_idx) = rest.find("{{") {
-            let prefix = &rest[..start_idx];
-            if !prefix.is_empty() {
-                chunks.push(ForeignChunk::Static(prefix.to_string()));
-            }
-
-            let after_open = &rest[start_idx + 2..];
-            let end_idx = match after_open.find("}}") {
-                Some(idx) => idx,
-                None => {
-                    return Err("Unclosed in-place block '{{' inside string literal".to_string());
-                }
-            };
-
-            let inner = after_open[..end_idx].trim();
-            if !inner.is_empty() {
-                let sub_tokens = crate::frontend::lexer::scanner::Scanner::scan_all(inner);
-                let mut sub_parser =
-                    Parser::new_with_aliases(sub_tokens, self.type_aliases.clone());
-                if inner.starts_with("for ")
-                    || inner.starts_with("while ")
-                    || (inner.contains(';') && !inner.starts_with('{'))
-                {
-                    let mut stmts = Vec::new();
-                    while !sub_parser.is_at_end() {
-                        if let Some(s) = sub_parser.parse_statement(ScopeType::Block)? {
-                            stmts.push(s);
-                        }
-                    }
-                    chunks.push(ForeignChunk::Statements(stmts));
-                } else {
-                    let sub_expr = sub_parser.parse_expression()?;
-                    let handle_expr = match sub_expr {
-                        Expr::LiteralString(_) => sub_expr,
-                        _ => Expr::HandleCall {
-                            object: Box::new(sub_expr),
-                            handle_name: "display".to_string(),
-                            args: Vec::new(),
-                        },
-                    };
-                    chunks.push(ForeignChunk::Interpolation(Box::new(handle_expr)));
-                }
-            }
-
-            rest = &after_open[end_idx + 2..];
-        }
-
-        if !rest.is_empty() {
-            chunks.push(ForeignChunk::Static(rest.to_string()));
-        }
-
-        Ok(Expr::ForeignBlock {
-            kind: ForeignKind::Safe,
-            chunks,
-        })
+        parse_interpolated_text(text, &self.type_aliases)
     }
+}
+
+/// Build an `Expr::ForeignBlock` (or plain `LiteralString`) from text
+/// containing `{{...}}` interpolation chunks. Shared by string literals and
+/// by `Expr::TokenStream` values consumed in expression position.
+pub(crate) fn parse_interpolated_text(
+    text: &str,
+    type_aliases: &std::collections::HashMap<String, BaseType>,
+) -> Result<Expr, String> {
+    if !text.contains("{{") || !text.contains("}}") {
+        return Ok(Expr::LiteralString(text.to_string()));
+    }
+
+    let mut chunks = Vec::new();
+    let mut rest = text;
+
+    while let Some(start_idx) = rest.find("{{") {
+        let prefix = &rest[..start_idx];
+        if !prefix.is_empty() {
+            chunks.push(ForeignChunk::Static(prefix.to_string()));
+        }
+
+        let after_open = &rest[start_idx + 2..];
+        let end_idx = match after_open.find("}}") {
+            Some(idx) => idx,
+            None => {
+                return Err("Unclosed in-place block '{{' inside string literal".to_string());
+            }
+        };
+
+        let inner = after_open[..end_idx].trim();
+        if !inner.is_empty() {
+            let sub_tokens = crate::frontend::lexer::scanner::Scanner::scan_all(inner);
+            let mut sub_parser = Parser::new_with_aliases(sub_tokens, type_aliases.clone());
+            if inner.starts_with("for ")
+                || inner.starts_with("while ")
+                || (inner.contains(';') && !inner.starts_with('{'))
+            {
+                let mut stmts = Vec::new();
+                while !sub_parser.is_at_end() {
+                    if let Some(s) = sub_parser.parse_statement(ScopeType::Block)? {
+                        stmts.push(s);
+                    }
+                }
+                chunks.push(ForeignChunk::Statements(stmts));
+            } else {
+                let sub_expr = sub_parser.parse_expression()?;
+                let handle_expr = match sub_expr {
+                    Expr::LiteralString(_) => sub_expr,
+                    _ => Expr::HandleCall {
+                        object: Box::new(sub_expr),
+                        handle_name: "display".to_string(),
+                        args: Vec::new(),
+                    },
+                };
+                chunks.push(ForeignChunk::Interpolation(Box::new(handle_expr)));
+            }
+        }
+
+        rest = &after_open[end_idx + 2..];
+    }
+
+    if !rest.is_empty() {
+        chunks.push(ForeignChunk::Static(rest.to_string()));
+    }
+
+    Ok(Expr::ForeignBlock {
+        kind: ForeignKind::Safe,
+        chunks,
+    })
 }

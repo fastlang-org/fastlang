@@ -26,10 +26,55 @@ impl Parser {
             }
             let name = self.get_identifier("Expected attribute name")?;
             let mut args = Vec::new();
+            let mut binding = None;
             if self.peek().kind == TokenKind::LParen {
                 self.advance();
                 while !self.is_at_end() && self.peek().kind != TokenKind::RParen {
-                    args.push(self.parse_expression()?);
+                    // `#[attribute(item : fn)]` / `#[attribute(_ : [fn, struct])]`
+                    // carry a target binding instead of expression arguments.
+                    if name == "attribute"
+                        && matches!(
+                            self.peek().kind,
+                            TokenKind::Identifier(_) | TokenKind::Underscore
+                        )
+                        && self.peek_ahead(1).map(|t| &t.kind) == Some(&TokenKind::Colon)
+                    {
+                        let item_name = match self.peek().kind.clone() {
+                            TokenKind::Identifier(id) => id,
+                            _ => "_".to_string(),
+                        };
+                        self.advance();
+                        self.consume(TokenKind::Colon, "Expected ':' after attribute item binding")?;
+                        let mut targets = Vec::new();
+                        if self.peek().kind == TokenKind::LBracket {
+                            self.advance();
+                            while !self.is_at_end() && self.peek().kind != TokenKind::RBracket {
+                                targets.push(self.attribute_target_name()?);
+                                if self.peek().kind == TokenKind::Comma {
+                                    self.advance();
+                                } else if self.peek().kind != TokenKind::RBracket {
+                                    return Err(
+                                        "Syntax Error: expected ',' or ']' in attribute targets"
+                                            .to_string(),
+                                    );
+                                }
+                            }
+                            self.consume(
+                                TokenKind::RBracket,
+                                "Expected ']' after attribute targets",
+                            )?;
+                        } else {
+                            targets.push(self.attribute_target_name()?);
+                        }
+                        if binding.replace((item_name, targets)).is_some() {
+                            return Err(
+                                "Syntax Error: duplicate target binding in #[attribute]"
+                                    .to_string(),
+                            );
+                        }
+                    } else {
+                        args.push(self.parse_expression()?);
+                    }
                     if self.peek().kind == TokenKind::Comma {
                         self.advance();
                     } else if self.peek().kind != TokenKind::RParen {
@@ -41,7 +86,12 @@ impl Parser {
                 self.consume(TokenKind::RParen, "Expected ')' after attribute arguments")?;
             }
             self.consume(TokenKind::RBracket, "Expected ']' after attribute")?;
-            attributes.push(Attribute { name, args, span });
+            attributes.push(Attribute {
+                name,
+                args,
+                span,
+                binding,
+            });
         }
         Ok(attributes)
     }
@@ -86,9 +136,122 @@ impl Parser {
                 self.macro_patterns.pop();
             }
             self.validate_macro_definition(&decl)?;
-            self.macro_patterns.push(decl.clone());
+            self.push_macro_pattern(decl.clone());
         }
         Ok(decl)
+    }
+
+    fn is_user_attribute_decl_ahead(&self) -> bool {
+        matches!(&self.peek().kind, TokenKind::Identifier(name) if name == "attribute")
+            && matches!(self.peek_ahead(1).map(|token| &token.kind), Some(TokenKind::Identifier(_)))
+            && matches!(
+                self.peek_ahead(2).map(|token| &token.kind),
+                Some(TokenKind::LParen | TokenKind::For)
+            )
+    }
+
+    fn parse_user_attribute_decl(&mut self) -> Result<Decl, String> {
+        self.advance(); // contextual identifier `attribute`
+        let name = self.get_identifier("Expected user attribute name")?;
+        let mut params = Vec::new();
+        if self.peek().kind == TokenKind::LParen {
+            self.advance();
+            while !self.is_at_end() && self.peek().kind != TokenKind::RParen {
+                let is_variadic = if self.peek().kind == TokenKind::DotDotDot {
+                    self.advance();
+                    true
+                } else {
+                    false
+                };
+                let param_name = self.get_identifier("Expected user-attribute parameter name")?;
+                self.consume(TokenKind::Colon, "Expected ':' after user-attribute parameter")?;
+                let type_node = self.parse_type()?;
+                params.push(Param {
+                    name: param_name,
+                    type_node,
+                    default_value: None,
+                    is_variadic,
+                });
+                if self.peek().kind == TokenKind::Comma {
+                    if is_variadic {
+                        return Err("Syntax Error: variadic user-attribute parameter must be last".into());
+                    }
+                    self.advance();
+                } else if self.peek().kind != TokenKind::RParen {
+                    return Err("Syntax Error: expected ',' or ')' in user-attribute parameters".into());
+                }
+            }
+            self.consume(TokenKind::RParen, "Expected ')' after user-attribute parameters")?;
+        }
+        self.consume(TokenKind::For, "Expected 'for' after user-attribute signature")?;
+        let item_binding = match self.peek().kind.clone() {
+            TokenKind::Identifier(id) => {
+                self.advance();
+                id
+            }
+            TokenKind::Underscore => {
+                self.advance();
+                "_".to_string()
+            }
+            _ => return Err("Expected item binding after 'for'".to_string()),
+        };
+        self.consume(TokenKind::Colon, "Expected ':' before user-attribute targets")?;
+        self.consume(TokenKind::LBracket, "Expected '[' before user-attribute targets")?;
+        let mut targets = Vec::new();
+        while !self.is_at_end() && self.peek().kind != TokenKind::RBracket {
+            targets.push(self.attribute_target_name()?);
+            if self.peek().kind == TokenKind::Comma {
+                self.advance();
+            } else if self.peek().kind != TokenKind::RBracket {
+                return Err("Syntax Error: expected ',' or ']' in user-attribute targets".into());
+            }
+        }
+        self.consume(TokenKind::RBracket, "Expected ']' after user-attribute targets")?;
+        if targets.is_empty() {
+            return Err("Syntax Error: user attribute must declare at least one target".into());
+        }
+        self.consume(TokenKind::Arrow, "Expected '->' before user-attribute body")?;
+        self.consume(TokenKind::LBrace, "Expected '{' to open user-attribute body")?;
+        let mut body = Vec::new();
+        while !self.is_at_end() && self.peek().kind != TokenKind::RBrace {
+            let start = self.current;
+            if let Some(stmt) = self.parse_statement(ScopeType::Block)? {
+                body.push(stmt);
+            } else if start == self.current && !self.is_at_end() {
+                self.advance();
+            }
+        }
+        self.consume(TokenKind::RBrace, "Expected '}' to close user-attribute body")?;
+        if self.peek().kind == TokenKind::SemiColon {
+            self.advance();
+        }
+        Ok(crate::middle_end::interpreter::eval::user_attributes::encode_attribute_definition(
+            name,
+            item_binding,
+            targets,
+            params,
+            body,
+        ))
+    }
+
+    /// Parse one target name inside `#[attribute(item : ...)]` bindings and
+    /// `attribute ... for item : [...]` target lists (`fn`, `struct`, ...).
+    fn attribute_target_name(&mut self) -> Result<String, String> {
+        let token = self.advance().kind.clone();
+        let target = match token {
+            TokenKind::TypeStruct => "struct".to_string(),
+            TokenKind::TypeObject => "object".to_string(),
+            TokenKind::TypeBlock => "block".to_string(),
+            TokenKind::Identifier(id) => id,
+            other => other
+                .type_keyword()
+                .map(str::to_string)
+                .unwrap_or_else(|| other.as_str().to_string()),
+        };
+        if target == "error" || target.is_empty() {
+            return Err("Syntax Error: expected a target name in attribute targets".into());
+        }
+        Ok(target)
     }
 
     pub(crate) fn parse_statement(&mut self, scope: ScopeType) -> Result<Option<Stmt>, String> {
@@ -127,12 +290,27 @@ impl Parser {
                 column: spread_token.column,
             })));
         }
+        if self.is_user_attribute_decl_ahead() {
+            return self
+                .parse_user_attribute_decl()
+                .map(Stmt::Declaration)
+                .map(Some);
+        }
         // General pattern-driven macro matching: any registered macro pattern
         // may start with the current token (keyword, operator, or leading
         // parameter). Failed matches restore the parser position, so blocks,
         // struct literals, and control-flow statements fall through to the
         // normal dispatch below unchanged.
-        if let Some(stmt) = self.try_match_macro_statement() {
+        // Built-in label directives are parsed below and must not be captured
+        // by an imported `@[label]#{...}` macro pattern.
+        if !matches!(
+            &self.peek().kind,
+            TokenKind::LabelName(label)
+                if label.eq_ignore_ascii_case("@compile")
+                    || label.eq_ignore_ascii_case("@sys")
+                    || label.eq_ignore_ascii_case("@dependency")
+        ) && let Some(stmt) = self.try_match_macro_statement()?
+        {
             return Ok(Some(stmt));
         }
         // Migration diagnostic for the removed `set` keyword.

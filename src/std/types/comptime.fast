@@ -1,28 +1,110 @@
 // Compile-time token utilities.
-// TokenStream is currently represented by raw block text at the parser boundary.
-public blueprint TokenStream -> {
-    char content[];
-}
-
-public impl TokenStream -> {
-    fn as_str() -> str {
-        return this.content.as_str();
-    }
-    fn len() -> usize {
-        return this.content.len;
-    }
-    fn tokens() -> str[] {
-        return [this.content];
-    }
-}
-
-public blueprint MemberType -> {
-    char name[];
-    type ty;
-}
+// TokenStream/Token are comptime-only values produced by `#{...}` /
+// `###{...}` fences; the compiler hydrates their `Token[]` fields from the
+// lexer's `TokenTree`s and evaluates method bodies through the general
+// comptime function dispatcher (`this` is bound to the token value).
+// Everything below lives inside `@compile` so it never reaches codegen.
+import std::types::option::*;
 
 public @compile :: {
+    public enum TokenKind -> {
+        Ident(str),
+        Keyword(str),
+        LiteralInt(int64),
+        LiteralFloat(float64),
+        LiteralStr(str),
+        LiteralChar(char),
+        LiteralBool(bool),
+        Operator(str),
+        Delimiter(str),
+        Group(Token[]),
+        Comment(str),
+        Unknown(str),
+        Eof,
+    }
+
+    public blueprint Token -> {
+        TokenKind kind;
+        str text;
+        usize line;
+        usize col;
+    }
+
+    public impl Token -> {
+        fn kind_name() -> str {
+            return @compile::token_kind(this);
+        }
+        fn is_ident() -> bool {
+            return @compile::token_kind(this) == "Ident";
+        }
+        fn is_keyword() -> bool {
+            return @compile::token_kind(this) == "Keyword";
+        }
+        fn is_literal() -> bool {
+            str k = @compile::token_kind(this);
+            return k == "LiteralInt" || k == "LiteralFloat" || k == "LiteralStr"
+                || k == "LiteralChar" || k == "LiteralBool";
+        }
+        fn is_operator() -> bool {
+            return @compile::token_kind(this) == "Operator";
+        }
+        fn is_delimiter() -> bool {
+            return @compile::token_kind(this) == "Delimiter";
+        }
+        fn is_group() -> bool {
+            return @compile::token_kind(this) == "Group";
+        }
+        fn is_unknown() -> bool {
+            return @compile::token_kind(this) == "Unknown";
+        }
+        fn is_eof() -> bool {
+            return @compile::token_kind(this) == "Eof";
+        }
+        fn payload() -> unknown {
+            return @compile::token_payload(this);
+        }
+        fn as_str() -> str {
+            return this.text;
+        }
+    }
+
+    public blueprint TokenStream -> {
+        Token tokens[];
+        str source;
+    }
+
+    public impl TokenStream -> {
+        fn len() -> usize {
+            return this.tokens.len;
+        }
+        fn is_empty() -> bool {
+            return this.tokens.len == 0;
+        }
+        fn nth(idx: usize) -> Option<Token> {
+            if (idx < this.tokens.len) {
+                return Some(this.tokens[idx]);
+            }
+            return None;
+        }
+        fn tokens() -> Token[] {
+            return this.tokens;
+        }
+        fn as_str() -> str {
+            return this.source;
+        }
+        fn concat(other: TokenStream) -> TokenStream {
+            return @compile::tokenstream_concat(this, other);
+        }
+    }
+
+    public blueprint MemberType -> {
+        char name[];
+        type ty;
+    }
+
     fn access<T>(obj: T, member: MemberType) -> unknown*;
     fn access<T>(obj: T, member: str) -> unknown*;
+    fn token_kind(t: unknown) -> str;
+    fn token_payload(t: unknown) -> unknown;
+    fn tokenstream_concat(a: TokenStream, b: TokenStream) -> TokenStream;
 }
-

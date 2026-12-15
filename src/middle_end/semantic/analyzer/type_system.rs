@@ -683,6 +683,13 @@ impl SemanticAnalyzer {
         if expected == "expr" || actual == "expr" {
             return true;
         }
+        // `TokenStream` coerces to `str` (via `.as_str()` / string emission)
+        // and `str` literals are usable where a `TokenStream` is expected.
+        if (expected == "str" && actual == "blueprint::TokenStream")
+            || (expected == "blueprint::TokenStream" && actual == "str")
+        {
+            return true;
+        }
         if (actual == "str" || actual == "array<char>")
             && (expected == "str"
                 || expected == "array<char>"
@@ -959,6 +966,8 @@ impl SemanticAnalyzer {
                                                             "Cranelift"
                                                         } else if analyzer.target_backend == "c99" {
                                                             "C99"
+                                                        } else if analyzer.target_backend == "interpreter" {
+                                                            "Interpreter"
                                                         } else {
                                                             "Cpp"
                                                         };
@@ -990,6 +999,8 @@ impl SemanticAnalyzer {
                                                         "Cranelift"
                                                     } else if analyzer.target_backend == "c99" {
                                                         "C99"
+                                                    } else if analyzer.target_backend == "interpreter" {
+                                                        "Interpreter"
                                                     } else {
                                                         "Cpp"
                                                     };

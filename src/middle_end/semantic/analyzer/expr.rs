@@ -239,6 +239,9 @@ impl SemanticAnalyzer {
             Expr::LiteralUInt(_) => Ok("uint".to_string()),
             Expr::LiteralFloat(_) => Ok("float".to_string()),
             Expr::LiteralString(_) => Ok("str".to_string()),
+            // `#{...}` / `###{...}` produce first-class `TokenStream` values;
+            // `str` contexts coerce via `.as_str()` / string emission.
+            Expr::TokenStream(_) => Ok("blueprint::TokenStream".to_string()),
             Expr::LiteralChar(_) => Ok("char".to_string()),
             Expr::LiteralUChar(_) => Ok("uchar".to_string()),
             Expr::LiteralBool(_) => Ok("bool".to_string()),
@@ -1275,6 +1278,21 @@ impl SemanticAnalyzer {
                                     } else {
                                         (None, false)
                                     }
+                                } else if let Some(sigs) = self.fn_overloads.get(prop_name).or_else(|| {
+                                    self.fn_overloads.iter().find_map(|(key, sigs)| {
+                                        (key.rsplit("::").next() == Some(prop_name))
+                                            .then_some(sigs)
+                                    })
+                                }) {
+                                    // A public import may re-export a
+                                    // function from a deeper module without
+                                    // preserving that module's namespace in
+                                    // the importing environment.  Accept the
+                                    // qualified spelling when the exported
+                                    // local function is available; backend
+                                    // lowering still resolves the actual
+                                    // declaration later.
+                                    (sigs.first().map(|sig| sig.return_type.as_str()), false)
                                 } else {
                                     (None, false)
                                 }
@@ -1555,7 +1573,17 @@ impl SemanticAnalyzer {
                         .fn_overloads
                         .get(name)
                         .cloned()
-                        .or_else(|| self.fn_overloads.get(lookup_name).cloned());
+                        .or_else(|| self.fn_overloads.get(lookup_name).cloned())
+                        .or_else(|| {
+                            name.rsplit_once("::").and_then(|(_, local)| {
+                                self.fn_overloads.get(local).cloned().or_else(|| {
+                                    self.fn_overloads.iter().find_map(|(key, sigs)| {
+                                        (key.rsplit("::").next() == Some(local))
+                                            .then_some(sigs.clone())
+                                    })
+                                })
+                            })
+                        });
                     if let Some(sigs) = sigs_opt {
                         let mut best_match = None;
                         // Pass 1: Prioritize exact concrete overloads

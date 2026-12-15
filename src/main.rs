@@ -2,6 +2,7 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::rc::Rc;
+use std::time::Instant;
 
 use crate::backend::cpp::runtime::{CppRuntimeHelper, generate_runtime_header};
 use crate::backend::cranelift::aot::CraneliftAotBackend;
@@ -24,6 +25,115 @@ pub mod project;
 
 fn include_flag(path: &std::path::Path) -> Option<String> {
     (!path.as_os_str().is_empty()).then(|| format!("-I{}", path.display()))
+}
+
+fn compile_c_translation_units(
+    compiler: &str,
+    jobs: Vec<(std::path::PathBuf, std::path::PathBuf)>,
+    flags: &[String],
+) -> Result<Vec<std::path::PathBuf>, String> {
+    if jobs.is_empty() {
+        return Ok(Vec::new());
+    }
+    let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let results = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Result<std::path::PathBuf, String>>::new()));
+    let worker_count = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(jobs.len());
+    std::thread::scope(|scope| {
+        let jobs_ref = &jobs;
+        for _ in 0..worker_count {
+            let next = std::sync::Arc::clone(&next);
+            let results = std::sync::Arc::clone(&results);
+            scope.spawn(move || loop {
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((source, object)) = jobs_ref.get(index) else { break; };
+                let mut bytes = match std::fs::read(source) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        results.lock().unwrap().push(Err(format!("Could not read {}: {error}", source.display())));
+                        continue;
+                    }
+                };
+                let source_text = String::from_utf8_lossy(&bytes).into_owned();
+                for line in source_text.lines() {
+                    let Some(header) = line.trim().strip_prefix("#include \"").and_then(|s| s.strip_suffix('"')) else { continue; };
+                    let mut candidates = Vec::new();
+                    if let Some(parent) = source.parent() { candidates.push(parent.join(header)); }
+                    for flag in flags {
+                        if let Some(dir) = flag.strip_prefix("-I") { candidates.push(std::path::PathBuf::from(dir).join(header)); }
+                    }
+                    for candidate in candidates {
+                        if let Ok(header_bytes) = std::fs::read(candidate) { bytes.extend(header_bytes); break; }
+                    }
+                }
+                bytes.extend_from_slice(compiler.as_bytes());
+                for flag in flags { bytes.extend_from_slice(flag.as_bytes()); bytes.push(0); }
+                let mut hash = 0xcbf29ce484222325u64;
+                for byte in bytes { hash ^= u64::from(byte); hash = hash.wrapping_mul(0x100000001b3); }
+                let digest = format!("{hash:016x}");
+                let hash_path = object.with_extension("o.hash");
+                if object.is_file() && std::fs::read_to_string(&hash_path).is_ok_and(|old| old.trim() == digest) {
+                    results.lock().unwrap().push(Ok(object.clone()));
+                    continue;
+                }
+                let temporary_object = object.with_extension(format!("o.tmp.{}.{}", std::process::id(), index));
+                let result = std::process::Command::new(compiler)
+                    .arg("-c").arg(source).args(flags).arg("-o").arg(&temporary_object)
+                    .status()
+                    .map_err(|error| format!("Could not compile {}: {error}", source.display()))
+                    .and_then(|status| if status.success() { Ok(()) } else { Err(format!("C compilation failed for {}", source.display())) })
+                    .and_then(|_| {
+                        if object.exists() { let _ = std::fs::remove_file(object); }
+                        std::fs::rename(&temporary_object, object)
+                            .map_err(|error| format!("Could not install {}: {error}", object.display()))
+                    })
+                    .and_then(|_| std::fs::write(&hash_path, digest).map_err(|error| format!("Could not write {}: {error}", hash_path.display())))
+                    .map(|_| object.clone());
+                results.lock().unwrap().push(result);
+            });
+        }
+    });
+    let mut outputs = Vec::with_capacity(jobs.len());
+    for result in std::mem::take(&mut *results.lock().unwrap()) {
+        outputs.push(result?);
+    }
+    Ok(outputs)
+}
+
+struct PipelineTimings {
+    enabled: bool,
+    total: Instant,
+    stages: std::collections::BTreeMap<&'static str, f64>,
+}
+
+impl PipelineTimings {
+    fn new(enabled: bool) -> Self {
+        Self { enabled, total: Instant::now(), stages: std::collections::BTreeMap::new() }
+    }
+
+    fn record(&mut self, name: &'static str, started: Instant) {
+        if self.enabled {
+            self.stages.insert(name, started.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+}
+
+impl Drop for PipelineTimings {
+    fn drop(&mut self) {
+        if !self.enabled {
+            return;
+        }
+        let names = [
+            "lex_parse_ms", "module_load_ms", "macro_attr_expand_ms",
+            "comptime_fold_ms", "semantic_ms", "monomorphize_ms",
+            "codegen_or_interp_ms",
+        ];
+        let mut fields = Vec::new();
+        for name in names {
+            fields.push(format!("\"{}\":{:.3}", name, self.stages.get(name).copied().unwrap_or(0.0)));
+        }
+        fields.push(format!("\"total_ms\":{:.3}", self.total.elapsed().as_secs_f64() * 1000.0));
+        eprintln!("{{{}}}", fields.join(","));
+    }
 }
 
 fn copy_clib_dlls_next_to_exe(dll_files: &[std::path::PathBuf], exe_path: &str) {
@@ -656,6 +766,20 @@ fn add_public_decl_exports(
                 add_public_decl_exports(nested, &namespace, names, namespaces);
             }
         }
+        Decl::Import {
+            module_path,
+            is_public: true,
+            ..
+        } => {
+            // Preserve the namespace of a public re-export.  Without this,
+            // `public import leaf_mod;` re-exported its functions as symbols
+            // but dropped `leaf_mod` itself from the module export surface.
+            // A downstream module could then see `leaf_value` but not the
+            // valid qualified spelling `leaf_mod::leaf_value`.
+            if let Some(name) = module_path.last() {
+                namespaces.insert(qualify(name));
+            }
+        }
         _ => {}
     }
 }
@@ -1132,15 +1256,14 @@ fn prune_decl_for_reachability(
             must_use,
             parent,
         } => {
+            if !is_main_file {
+                return Some(decl.clone());
+            }
             if !reachable.contains(name) && !name.starts_with("__fl_") {
                 return None;
             }
 
             // For module files, keep all methods of reachable types.
-            if !is_main_file {
-                return Some(decl.clone());
-            }
-
             let filter_methods = |block: &[Decl]| -> Vec<Decl> {
                 block
                     .iter()
@@ -1243,13 +1366,11 @@ fn prune_decl_for_reachability(
             variants,
             deprecated,
         } => {
-            if !reachable.contains(name) && !name.starts_with("__fl_") {
-                return None;
-            }
-
-            // For module files, keep all handles of reachable enum types.
             if !is_main_file {
                 return Some(decl.clone());
+            }
+            if !reachable.contains(name) && !name.starts_with("__fl_") {
+                return None;
             }
 
             Some(Decl::EnumDecl {
@@ -1354,6 +1475,8 @@ fn main() {
         emit_expanded,
         clean_artifacts,
         debug_errors,
+        timings: timings_enabled,
+        backend_explicit: _backend_explicit,
         run_after_compile,
         run_target,
         is_build_cmd: _,
@@ -1361,6 +1484,8 @@ fn main() {
         is_test_file: _,
         is_module_project,
     } = cli::parse_cli(&args);
+
+    let mut timings = PipelineTimings::new(timings_enabled);
 
     let mut loader = match (&project_root, &manifest) {
         (Some(root), Some(m)) => {
@@ -1373,6 +1498,7 @@ fn main() {
     }
     loader.verbose = debug;
 
+    let load_started = Instant::now();
     let mut program = match loader.load(&path, target.as_deref()) {
         Ok(p) => p,
         Err(e) => {
@@ -1380,6 +1506,8 @@ fn main() {
             std::process::exit(1);
         }
     };
+    timings.record("lex_parse_ms", load_started);
+    timings.record("module_load_ms", load_started);
 
     if debug {
         println!("AST Length: {}", program.main_ast.len());
@@ -1456,8 +1584,21 @@ fn main() {
             );
             std::process::exit(1);
         };
+        // Keep a module-qualified run target structured in the AST.  Passing
+        // `entrypoints::module_entrypoint` as one Identifier happens to work
+        // for the interpreter, but the C99 backend emits identifiers
+        // verbatim and therefore produces invalid C.  NamespaceAccess lets
+        // each backend apply its own name-mangling rules.
+        let callee = if let Some((namespace, name)) = function_name.rsplit_once("::") {
+            Expr::NamespaceAccess {
+                namespace: namespace.to_string(),
+                property: Box::new(Expr::Identifier(name.to_string())),
+            }
+        } else {
+            Expr::Identifier(function_name)
+        };
         let call = Expr::Call {
-            callee: Box::new(Expr::Identifier(function_name)),
+            callee: Box::new(callee),
             generics: Vec::new(),
             args: Vec::new(),
         };
@@ -1513,19 +1654,28 @@ fn main() {
         return;
     }
 
+    let macro_attr_started = Instant::now();
+    let mut user_attribute_interpreter = Interpreter::new();
+    user_attribute_interpreter.load_from_program(&program.main_ast, &program.modules);
     let mut attribute_asts: Vec<&mut Vec<Stmt>> = program
         .modules
         .iter_mut()
         .map(|module| &mut module.ast)
         .collect();
     attribute_asts.push(&mut program.main_ast);
+    if let Err(error) = user_attribute_interpreter.expand_user_attributes(&mut attribute_asts) {
+        eprintln!("{}", error);
+        std::process::exit(1);
+    }
     if let Err(error) =
         crate::middle_end::interpreter::attributes::evaluate_program_attributes(&mut attribute_asts)
     {
         eprintln!("{}", error);
         std::process::exit(1);
     }
+    timings.record("macro_attr_expand_ms", macro_attr_started);
 
+    let semantic_started = Instant::now();
     let mut envs: HashMap<String, Rc<RefCell<Environment>>> = HashMap::new();
     let mut all_fn_overloads: HashMap<String, HashMap<String, Vec<FnSignature>>> = HashMap::new();
     let mut all_macro_overloads: HashMap<
@@ -1737,6 +1887,7 @@ fn main() {
             std::process::exit(1);
         }
     }
+    timings.record("semantic_ms", semantic_started);
 
     if debug_errors {
         println!("Debug Errors check finished. No critical errors found.");
@@ -1781,6 +1932,7 @@ fn main() {
     let mut reachable_symbols = main_analyzer.get_reachable_symbols();
 
     // Compile-Time AST Evaluation & Constant Folding Pass via Interpreter
+    let comptime_started = Instant::now();
     let mut interp = Interpreter::new();
     interp.target_backend = backend.clone();
     interp.current_env = Some(main_analyzer.current_env.clone());
@@ -1814,6 +1966,7 @@ fn main() {
             println!("  reachable: {}", sym);
         }
     }
+    timings.record("comptime_fold_ms", comptime_started);
 
     if emit_expanded {
         let json_str = ast_to_json_string_with_options(
@@ -1828,6 +1981,71 @@ fn main() {
         } else {
             println!("{}", json_str);
         }
+        return;
+    }
+
+    // The interpreter backend is deliberately executed after parsing,
+    // semantic analysis, macro expansion, and compile-time evaluation.  This
+    // keeps the runtime VM independent from parser/semantic shortcuts while
+    // still giving it the same validated program that native backends see.
+    if backend == "interpreter" {
+        let interpreter_started = Instant::now();
+        if debug {
+            println!("\n=== Execution (Value interpreter) ===");
+        }
+        let module_asts: Vec<Vec<Stmt>> = program.modules.iter().map(|module| module.ast.clone()).collect();
+        let mut value_interpreter = crate::middle_end::interpreter::ValueInterpreter::new(
+            &program.main_ast,
+            &module_asts,
+        );
+        match value_interpreter.run() {
+            Ok(value) => {
+                if run_after_compile && !matches!(value, crate::middle_end::interpreter::Value::Void) {
+                    println!("{}", value);
+                }
+                // Match native backend process semantics: the value returned
+                // by `main` is the process exit status.  Validation-only
+                // interpreter invocations must remain side-effect free.
+                if run_after_compile {
+                    let exit_code = match value {
+                        crate::middle_end::interpreter::Value::Int(value) => {
+                            Some(value.clamp(0, 255) as i32)
+                        }
+                        crate::middle_end::interpreter::Value::UInt(value) => {
+                            Some(value.min(255) as i32)
+                        }
+                        _ => None,
+                    };
+                    if let Some(exit_code) = exit_code {
+                        std::process::exit(exit_code);
+                    }
+                }
+                if !run_after_compile {
+                    println!("Interpreter validation successful.");
+                }
+            }
+            Err(error) => {
+                if !_backend_explicit && error.is_unsupported() {
+                    let mut fallback = args.clone();
+                    fallback.retain(|argument| argument != "--backend" && argument != "-b");
+                    fallback.push("--backend".to_string());
+                    fallback.push("c99".to_string());
+                    let status = std::process::Command::new(&fallback[0])
+                        .args(&fallback[1..])
+                        .status();
+                    match status {
+                        Ok(status) => std::process::exit(status.code().unwrap_or(1)),
+                        Err(spawn_error) => {
+                            eprintln!("Interpreter fallback to C99 failed: {}", spawn_error);
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                eprintln!("Interpreter execution failed: {}", error.with_expansion());
+                std::process::exit(1);
+            }
+        }
+        timings.record("codegen_or_interp_ms", interpreter_started);
         return;
     }
 
@@ -1986,6 +2204,7 @@ fn main() {
     // Collect only C sources/objects required by C imports in the loaded program.
     let mut clib_c_files = Vec::new();
     let mut clib_o_files = Vec::new();
+    let mut clib_link_sources = Vec::new();
     if clib_dir.exists() {
         for entry in std::fs::read_dir(&clib_dir).into_iter().flatten().flatten() {
             let p = entry.path();
@@ -2002,6 +2221,7 @@ fn main() {
             if p.extension().and_then(|e| e.to_str()) == Some("c")
                 && used_clib_sources.contains(file_name)
             {
+                clib_link_sources.push(p.clone());
                 let o_path = p.with_extension("o");
                 if source_needs_rebuild(&p, &o_path) {
                     clib_c_files.push(p);
@@ -2035,6 +2255,7 @@ fn main() {
                         if p.extension().and_then(|e| e.to_str()) == Some("o") {
                             clib_o_files.push(p);
                         } else if p.extension().and_then(|e| e.to_str()) == Some("c") {
+                            clib_link_sources.push(p.clone());
                             let o_path = p.with_extension("o");
                             if source_needs_rebuild(&p, &o_path) {
                                 clib_c_files.push(p);
@@ -2042,6 +2263,16 @@ fn main() {
                         }
                     }
                 }
+            }
+        }
+    }
+    if clib_dir.exists() {
+        for entry in std::fs::read_dir(&clib_dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|ext| ext.to_str()) == Some("c")
+                && !clib_link_sources.contains(&path)
+            {
+                clib_link_sources.push(path);
             }
         }
     }
@@ -2055,41 +2286,68 @@ fn main() {
     };
 
     let compiled_clib_c_files = clib_c_files.clone();
-    for c_file in &compiled_clib_c_files {
-        let o_file = c_file.with_extension("o");
-        let mut gcc_compile = std::process::Command::new("gcc");
-        gcc_compile
-            .arg("-c")
-            .arg(c_file)
-            .arg("-o")
-            .arg(&o_file)
-            .arg("-std=c99")
-            .arg("-I.")
-            .args(include_flag(&build_dir))
-            .args(include_flag(&lib_dir))
-            .arg("-Isrc/std")
-            .arg("-Isrc");
-        match gcc_compile.status() {
-            Ok(status) if status.success() => {}
-            Ok(_) => {
-                eprintln!("C dependency compilation failed for {}", c_file.display());
-                std::process::exit(1);
-            }
-            Err(error) => {
-                eprintln!(
-                    "Could not compile C dependency {}: {}",
-                    c_file.display(),
-                    error
-                );
-                std::process::exit(1);
-            }
+    let compiler_flags = vec![
+        "-c".to_string(), "-std=c99".to_string(), "-I.".to_string(),
+        include_flag(&build_dir).unwrap_or_default(), include_flag(&lib_dir).unwrap_or_default(),
+        "-Isrc/std".to_string(), "-Isrc".to_string(),
+    ];
+    let compile_jobs: Vec<_> = compiled_clib_c_files.iter().map(|source| {
+        (source.clone(), source.with_extension("o"))
+    }).collect();
+    let compile_results = std::thread::scope(|scope| {
+        let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let results = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let build_dir_ref = &build_dir;
+        let lib_dir_ref = &lib_dir;
+        let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4)
+            .min(compile_jobs.len().max(1));
+        for _ in 0..workers {
+            let next = std::sync::Arc::clone(&next);
+            let results = std::sync::Arc::clone(&results);
+            let jobs = &compile_jobs;
+            let flags = &compiler_flags;
+            let build_dir = build_dir_ref;
+            let lib_dir = lib_dir_ref;
+            scope.spawn(move || loop {
+                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some((source, object)) = jobs.get(index) else { break; };
+                let hash_path = object.with_extension("o.hash");
+                let mut hash = 0xcbf29ce484222325u64;
+                let mut bytes = std::fs::read(source).unwrap_or_default();
+                // Local include bytes participate so header edits invalidate their dependents.
+                let source_text = String::from_utf8_lossy(&bytes).into_owned();
+                for line in source_text.lines() {
+                    let Some(include) = line.trim().strip_prefix("#include \"").and_then(|s| s.strip_suffix('\"')) else { continue; };
+                    for directory in [source.parent().unwrap_or(std::path::Path::new(".")), build_dir.as_path(), lib_dir.as_path()] {
+                        let header = directory.join(include);
+                        if let Ok(header_bytes) = std::fs::read(header) { bytes.extend(header_bytes); break; }
+                    }
+                }
+                bytes.extend_from_slice(b"gcc");
+                for flag in flags { bytes.extend_from_slice(flag.as_bytes()); bytes.push(0); }
+                for byte in bytes { hash ^= u64::from(byte); hash = hash.wrapping_mul(0x100000001b3); }
+                let digest = format!("{hash:016x}");
+                if object.is_file() && std::fs::read_to_string(&hash_path).is_ok_and(|old| old.trim() == digest) {
+                    results.lock().unwrap().push(Ok(object.clone()));
+                    continue;
+                }
+                let outcome = std::process::Command::new("gcc").arg("-c").arg(source).arg("-o").arg(object)
+                    .args(flags.iter().skip(1)).status()
+                    .map_err(|e| format!("Could not compile C dependency {}: {e}", source.display()))
+                    .and_then(|status| if status.success() { std::fs::write(&hash_path, digest).map_err(|e| e.to_string()) } else { Err(format!("C dependency compilation failed for {}", source.display())) })
+                    .map(|_| object.clone());
+                results.lock().unwrap().push(outcome);
+            });
         }
-        if !clib_o_files.contains(&o_file) {
-            clib_o_files.push(o_file);
+        std::mem::take(&mut *results.lock().unwrap())
+    });
+    for result in compile_results {
+        match result {
+            Ok(object) if !clib_o_files.contains(&object) => clib_o_files.push(object),
+            Ok(_) => {},
+            Err(error) => { eprintln!("{error}"); std::process::exit(1); }
         }
     }
-    clib_c_files.clear();
-
     if backend == "cranelift" {
         if debug {
             println!("\n=== Code Generation (Cranelift IR) ===");
@@ -2148,10 +2406,10 @@ fn main() {
                         run_cmd.args(&run_args);
                         match run_cmd.status() {
                             Ok(r_status) => {
-                                if let Some(code) = r_status.code() {
-                                    if code != 0 {
-                                        std::process::exit(code);
-                                    }
+                                if let Some(code) = r_status.code()
+                                    && code != 0
+                                {
+                                    std::process::exit(code);
                                 }
                             }
                             Err(e) => {
@@ -2174,6 +2432,7 @@ fn main() {
         return;
     }
 
+    let codegen_started = Instant::now();
     if backend == "c99" {
         if debug {
             println!("\n=== Code Generation (C99) ===");
@@ -2192,6 +2451,7 @@ fn main() {
             &mut c99_main_ast,
             &mut c99_modules,
         );
+        timings.record("monomorphize_ms", codegen_started);
         let expanded_modules: Vec<&crate::loader::LoadedModule> = c99_modules.iter().collect();
         match crate::backend::c::generator::C99Generator::collect_post_expansion_reachable_names(
             &expanded_modules,
@@ -2333,29 +2593,33 @@ fn main() {
                 .unwrap_or(false);
             if gcc_ok { "gcc" } else { "clang" }
         };
-        let mut cc = std::process::Command::new(compiler);
-        cc.arg("-std=c99")
-            .arg("-Wall")
-            .arg("-Wextra")
-            .arg("-Werror")
-            .arg("-I.")
-            .args(include_flag(&build_dir))
-            .args(include_flag(&lib_dir))
-            .arg(&c_path);
+        let mut c_flags = vec!["-std=c99".to_string(), "-Wall".to_string(), "-Wextra".to_string(), "-Werror".to_string(), "-I.".to_string()];
+        if let Some(flag) = include_flag(&build_dir) { c_flags.push(flag); }
+        if let Some(flag) = include_flag(&lib_dir) { c_flags.push(flag); }
+        let main_c_path = std::path::PathBuf::from(&c_path);
+        let mut c_jobs = vec![(main_c_path.clone(), main_c_path.with_extension("o"))];
         for (lib_name, _) in &c99_output.lib_files {
             if lib_name.ends_with(".c") {
-                cc.arg(lib_dir.join(lib_name));
+                let source = lib_dir.join(lib_name);
+                c_jobs.push((source.clone(), source.with_extension("o")));
             }
         }
-        for object in &clib_o_files {
-            cc.arg(object);
+        let generated_objects = match compile_c_translation_units(compiler, c_jobs, &c_flags) {
+            Ok(objects) => objects,
+            Err(error) => { eprintln!("{error}"); std::process::exit(1); }
+        };
+        let mut cc = std::process::Command::new(compiler);
+        for object in generated_objects.iter().chain(clib_o_files.iter()) { cc.arg(object); }
+        for source in &clib_link_sources {
+            if !clib_o_files.contains(&source.with_extension("o")) {
+                cc.arg(source);
+            }
         }
-        for dll in &clib_dll_files {
-            cc.arg(dll);
-        }
+        for dll in &clib_dll_files { cc.arg(dll); }
         if cfg!(windows) {
             cc.arg("-lws2_32");
         }
+        cc.args(include_flag(&build_dir)).args(include_flag(&lib_dir));
         cc.arg("-o").arg(&exe_path);
         let status = cc.status();
         match status {
@@ -2367,10 +2631,10 @@ fn main() {
                     run_cmd.args(&run_args);
                     match run_cmd.status() {
                         Ok(r_status) => {
-                            if let Some(code) = r_status.code() {
-                                if code != 0 {
-                                    std::process::exit(code);
-                                }
+                            if let Some(code) = r_status.code()
+                                && code != 0
+                            {
+                                std::process::exit(code);
                             }
                         }
                         Err(e) => {
@@ -2385,6 +2649,7 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        timings.record("codegen_or_interp_ms", codegen_started);
         return;
     }
 
@@ -2816,11 +3081,9 @@ fn main() {
 
     let mut gpp_cmd = std::process::Command::new("g++");
     gpp_cmd.arg(&out_path);
-    for c_file in &clib_c_files {
-        gpp_cmd.arg(c_file);
-    }
-    for o_file in &clib_o_files {
-        gpp_cmd.arg(o_file);
+    for o_file in &clib_o_files { gpp_cmd.arg(o_file); }
+    for c_file in &clib_link_sources {
+        if !clib_o_files.contains(&c_file.with_extension("o")) { gpp_cmd.arg(c_file); }
     }
     for dll in &clib_dll_files {
         gpp_cmd.arg(dll);
@@ -2876,6 +3139,7 @@ fn main() {
     }
 
     let status = gpp_cmd.status();
+    timings.record("codegen_or_interp_ms", codegen_started);
 
     match status {
         Ok(s) if s.success() => {
@@ -2893,10 +3157,10 @@ fn main() {
                 match run_cmd.status() {
                     Ok(r_status) => {
                         println!();
-                        if let Some(code) = r_status.code() {
-                            if code != 0 {
-                                std::process::exit(code);
-                            }
+                        if let Some(code) = r_status.code()
+                            && code != 0
+                        {
+                            std::process::exit(code);
                         }
                     }
                     Err(e) => {

@@ -37,9 +37,10 @@ OPTIONS:
     -h, --help, -help              Print this help information and exit
     -d, --debug, -v, --verbose     Enable verbose debug and compilation trace output
     --debug-error, --debug-errors  Accumulate and report all semantic errors without generating code
+    --timings                      Print compiler pipeline timings to stderr
     -o, --output <PATH>            Specify output binary or build directory path
     -I, --include <DIR>            Add module search directory
-    -b, --backend <BACKEND>        Set code generator backend: 'cpp' (C++20, default), 'c99', or 'cranelift'
+    -b, --backend <BACKEND>        Set backend: 'cpp', 'c99', 'cranelift', or 'interpreter'
     --ast, --emit-ast [FILE]       Dump parsed AST as formatted JSON (to stdout or FILE)
     --ast-out, --ast-file, --json-ast <FILE>
                                    Export parsed AST as formatted JSON directly to FILE
@@ -645,6 +646,7 @@ pub struct CliOptions {
     pub target: Option<String>,
     pub custom_includes: Vec<String>,
     pub backend: String,
+    pub backend_explicit: bool,
     pub emit_ir: bool,
     pub ir_output_file: Option<String>,
     pub emit_cpp: bool,
@@ -657,6 +659,7 @@ pub struct CliOptions {
     pub emit_expanded: bool,
     pub clean_artifacts: bool,
     pub debug_errors: bool,
+    pub timings: bool,
     pub run_after_compile: bool,
     pub run_target: Option<String>,
     pub is_build_cmd: bool,
@@ -694,6 +697,7 @@ pub fn parse_cli(args: &[String]) -> CliOptions {
     let mut emit_expanded = false;
     let mut clean_artifacts = false;
     let mut debug_errors = false;
+    let mut timings = false;
     let mut run_args = Vec::new();
     let mut run_target: Option<String> = None;
 
@@ -779,6 +783,9 @@ pub fn parse_cli(args: &[String]) -> CliOptions {
         } else if args[i] == "--debug-error" || args[i] == "--debug-errors" {
             debug_errors = true;
             i += 1;
+        } else if args[i] == "--timings" {
+            timings = true;
+            i += 1;
         } else if (args[i] == "-o" || args[i] == "--output") && i + 1 < args.len() {
             custom_output = Some(args[i + 1].clone());
             i += 2;
@@ -836,9 +843,26 @@ pub fn parse_cli(args: &[String]) -> CliOptions {
         None => (None, None),
     };
 
-    let backend = cli_backend
+    let backend_explicit = cli_backend.is_some();
+    let requested_backend = cli_backend
         .or_else(|| manifest.as_ref().and_then(|m| m.package.backend.clone()))
         .unwrap_or_else(|| "cpp".to_string());
+    let backend = match requested_backend.as_str() {
+        "i" | "interp" => "interpreter".to_string(),
+        // A manifest backend is an explicit project policy (the scaffold
+        // currently records C++), so preserve it.  Standalone scripts and
+        // projects without a backend declaration default to the Value
+        // interpreter; native fallback remains available for unsupported
+        // interpreter features.
+        _ if !is_build_cmd
+            && !backend_explicit
+            && manifest
+                .as_ref()
+                .and_then(|manifest| manifest.package.backend.as_ref())
+                .is_none()
+            && (run_after_compile || custom_output.is_none()) => "interpreter".to_string(),
+        _ => requested_backend,
+    };
 
     if custom_output.is_some() && backend == "cranelift" {
         use_aot = true;
@@ -870,6 +894,7 @@ pub fn parse_cli(args: &[String]) -> CliOptions {
         target,
         custom_includes,
         backend,
+        backend_explicit,
         emit_ir,
         ir_output_file,
         emit_cpp,
@@ -882,6 +907,7 @@ pub fn parse_cli(args: &[String]) -> CliOptions {
         emit_expanded,
         clean_artifacts,
         debug_errors,
+        timings,
         run_after_compile,
         run_target,
         is_build_cmd,

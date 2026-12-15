@@ -1,0 +1,43 @@
+import std::fmt::*;
+
+attribute add_generated_field for item : [struct] -> {
+    item.add_field("generated", int32);
+}
+
+#[add_generated_field]
+struct Tagged -> {
+    public -> {
+        int32 original = 0;
+    }
+}
+
+attribute inspect_tokens for item : [fn] -> {
+    auto stream = ##{ alpha + 42 }##;
+    auto all = stream.tokens();
+    if (stream.is_empty() || all.len == 0) {
+        item.prepend_body(##{ println("TOKENSTREAM_BROKEN"); }##);
+    } else {
+        auto first = all[0];
+        if (first.is_ident() && first.kind == TokenKind::Ident && first.as_str() == "alpha") {
+            item.prepend_body(##{ println("TOKENSTREAM_TOKENKIND_OK"); }##);
+        } else {
+            item.prepend_body(##{ println("TOKENSTREAM_REFLECTION_FAIL"); }##);
+        }
+    }
+}
+
+#[inspect_tokens]
+fn target() -> void {
+    println("BODY");
+}
+
+fn main() -> int32 {
+    target();
+    Tagged tagged = new Tagged();
+    tagged.generated = 17;
+    println("GENERATED_FIELD: ", tagged.generated);
+    return 0;
+}
+// EXPECT: TOKENSTREAM_TOKENKIND_OK
+// EXPECT: BODY
+// EXPECT: GENERATED_FIELD: 17

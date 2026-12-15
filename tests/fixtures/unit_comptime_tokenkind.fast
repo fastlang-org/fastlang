@@ -1,0 +1,58 @@
+import std::fmt::*;
+import std::types::comptime::*;
+
+// TokenKind payload extraction from a real TokenStream captured via `#{...}`.
+// Checks run at compile time inside the macro body (@compile::print).
+macro check_payloads = () -> {
+    auto ts = #{ 123 + "hi" (a) };
+    auto toks = ts.tokens();
+    if (toks.len == 4) {
+        @compile::print("COUNT_OK");
+    }
+    auto t0 = toks[0];
+    if (t0.kind == TokenKind::LiteralInt && t0.kind.value == 123) {
+        @compile::print("INT_OK");
+    }
+    auto t1 = toks[1];
+    if (t1.kind == TokenKind::Operator && t1.text == "+") {
+        @compile::print("OP_OK");
+    }
+    auto t2 = toks[2];
+    if (t2.kind == TokenKind::LiteralStr) {
+        @compile::print("STR_OK");
+    }
+    auto t3 = toks[3];
+    if (t3.kind == TokenKind::Group) {
+        auto inner = t3.kind.value;
+        if (inner.len == 1 && inner[0].is_ident()) {
+            @compile::print("GROUP_OK");
+        }
+    }
+    if (ts.len() == 4 && !ts.is_empty()) {
+        @compile::print("LEN_OK");
+    }
+    return in { println("PAYLOADS_DONE"); }
+}
+
+// TokenKind::Unknown payloads are preserved inside `#{...}` for DSLs,
+// while `###{...}` produces a raw non-interpolated TokenStream.
+macro check_unknown = () -> {
+    auto dsl = #{ ⟁ ◈[Ψ₀] };
+    auto dtoks = dsl.tokens();
+    if (dtoks.len >= 1 && dtoks[0].is_unknown()) {
+        @compile::print("UNKNOWN_OK");
+    }
+    auto raw = ###{ raw tokens here }###;
+    if (!raw.is_empty()) {
+        @compile::print("RAW_OK");
+    }
+    return in { println("UNKNOWN_DONE"); }
+}
+
+fn main() -> int32 {
+    check_payloads();
+    check_unknown();
+    return 0;
+}
+// EXPECT: PAYLOADS_DONE
+// EXPECT: UNKNOWN_DONE

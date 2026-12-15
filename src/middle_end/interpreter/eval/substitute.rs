@@ -1,6 +1,7 @@
 use super::*;
 use crate::frontend::parser::ast::*;
-use std::collections::HashMap;
+use crate::frontend::lexer::token::{apply_mark, ExpnId, Span, TokenStream, TokenTree};
+use std::collections::{HashMap, HashSet};
 
 pub fn is_compile_condition(expr: &Expr) -> bool {
     match expr {
@@ -255,6 +256,146 @@ pub fn substitute_expr(expr: &Expr, param_map: &HashMap<String, Expr>) -> Expr {
         Expr::InPlaceBlock { body } => Expr::InPlaceBlock {
             body: body.iter().map(|s| substitute_stmt(s, param_map)).collect(),
         },
+        // Token streams stay opaque to argument substitution. The private
+        // expansion marker is applied only during the template pre-pass,
+        // before call-site captures are inserted.
+        Expr::TokenStream(stream) => {
+            let mark = param_map.get(HYGIENE_MARK_KEY).and_then(|value| match value {
+                Expr::LiteralUInt(id) => Some(ExpnId(*id as u32)),
+                _ => None,
+            });
+            Expr::TokenStream(mark.map_or_else(
+                || stream.clone(),
+                |mark| mark_token_stream(stream, mark),
+            ))
+        }
+    }
+}
+
+const HYGIENE_MARK_KEY: &str = "\0__fastlang_expansion_mark";
+
+/// Give macro-template locals fresh names and mark template-owned token
+/// streams. This runs before parameter substitution, so captured expressions
+/// and token streams retain call-site identity.
+pub fn hygienize_macro_template(
+    body: &[Stmt],
+    params: &[Param],
+    expansion: ExpnId,
+) -> Vec<Stmt> {
+    let mut locals = HashSet::new();
+    for stmt in body {
+        collect_macro_locals(stmt, &mut locals);
+    }
+    let param_names: HashSet<&str> = params.iter().map(|param| param.name.as_str()).collect();
+    let mut map = HashMap::new();
+    for name in locals {
+        if !param_names.contains(name.as_str()) {
+            map.insert(
+                name.clone(),
+                Expr::Identifier(format!("__fl_hygiene_{}_{}", expansion.0, name)),
+            );
+        }
+    }
+    map.insert(
+        HYGIENE_MARK_KEY.to_string(),
+        Expr::LiteralUInt(expansion.0 as u128),
+    );
+    body.iter().map(|stmt| substitute_stmt(stmt, &map)).collect()
+}
+
+fn mark_token_stream(stream: &TokenStream, mark: ExpnId) -> TokenStream {
+    fn marked(span: Span, mark: ExpnId) -> Span {
+        span.with_ctxt(apply_mark(span.ctxt, mark))
+    }
+    let mut stream = stream.clone();
+    stream.span = marked(stream.span, mark);
+    for tree in &mut stream.trees {
+        match tree {
+            TokenTree::Token(token) => token.span = marked(token.span, mark),
+            TokenTree::Group {
+                stream: nested,
+                span,
+                ..
+            } => {
+                *span = marked(*span, mark);
+                *nested = mark_token_stream(nested, mark);
+            }
+            TokenTree::RawText { span, .. } => *span = marked(*span, mark),
+        }
+    }
+    stream
+}
+
+fn collect_macro_locals(stmt: &Stmt, locals: &mut HashSet<String>) {
+    fn collect_list(stmts: &[Stmt], locals: &mut HashSet<String>) {
+        for stmt in stmts {
+            collect_macro_locals(stmt, locals);
+        }
+    }
+    fn collect_block(block: &EitherBlock, locals: &mut HashSet<String>) {
+        if let EitherBlock::Inline(stmts) = block {
+            collect_list(stmts, locals);
+        }
+    }
+    match stmt {
+        Stmt::Declaration(Decl::VarDecl { name, .. } | Decl::ArrayDecl { name, .. }) => {
+            locals.insert(name.clone());
+        }
+        Stmt::ReturnStmt(Some(Expr::BlockExpr { statements, .. })) => {
+            collect_list(statements, locals);
+        }
+        Stmt::Declaration(Decl::BlockDecl { statements, .. })
+        | Stmt::Block(statements)
+        | Stmt::ThisBlock(statements)
+        | Stmt::Splice(statements) => collect_list(statements, locals),
+        Stmt::Declaration(Decl::LabelDecl { body, .. }) => collect_list(body, locals),
+        Stmt::CompileValidation { body, .. }
+        | Stmt::CaseStmt { body, .. } => collect_list(body, locals),
+        Stmt::SwitchStmt { cases, .. } => collect_list(cases, locals),
+        Stmt::ForIn {
+            item_decl, body, ..
+        } => {
+            collect_macro_locals(item_decl, locals);
+            collect_list(body, locals);
+        }
+        Stmt::IfStmt {
+            then_block,
+            else_block,
+            ..
+        } => {
+            collect_list(then_block, locals);
+            if let Some(else_block) = else_block {
+                collect_list(else_block, locals);
+            }
+        }
+        Stmt::LoopStmt { body, .. }
+        | Stmt::WhileStmt { body, .. }
+        | Stmt::DoWhileStmt { body, .. } => collect_block(body, locals),
+        Stmt::ForStmt {
+            init,
+            increment,
+            body,
+            ..
+        } => {
+            if let Some(init) = init {
+                collect_macro_locals(init, locals);
+            }
+            if let Some(increment) = increment {
+                collect_macro_locals(increment, locals);
+            }
+            collect_block(body, locals);
+        }
+        Stmt::ForInStmt { item, body, .. } => {
+            collect_macro_locals(item, locals);
+            collect_block(body, locals);
+        }
+        Stmt::TryCatchStmt { try_block, catches } => {
+            collect_list(try_block, locals);
+            for clause in catches {
+                collect_list(&clause.body, locals);
+            }
+        }
+        _ => {}
     }
 }
 

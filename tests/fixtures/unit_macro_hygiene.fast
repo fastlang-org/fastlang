@@ -1,0 +1,17 @@
+import std::fmt::*;
+
+macro introduce_local[value: int32] -> {
+    return in {
+        int32 generated = value;
+        println("INTRO: ", generated);
+    }
+}
+
+fn main() -> int32 {
+    int32 generated = 5;
+    introduce_local 9;
+    println("CALLER: ", generated);
+    return 0;
+}
+// EXPECT: INTRO: 9
+// EXPECT: CALLER: 5

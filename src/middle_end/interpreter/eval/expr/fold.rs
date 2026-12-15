@@ -117,7 +117,7 @@ impl Interpreter {
                     }
                 }
 
-                if is_literal(left) && is_literal(right) {
+                if (is_literal(left) && is_literal(right)) || self.in_compile_block {
                     if let (Expr::LiteralString(s), "+", Expr::LiteralChar(c)) =
                         (&**left, operator.as_str(), &**right)
                     {
@@ -162,10 +162,14 @@ impl Interpreter {
                 if namespace == "@compile" {
                     if let Expr::Identifier(prop_name) = &**property {
                         if prop_name == "backend" {
-                            let variant = if self.target_backend == "cranelift" {
+                            let variant = if self.in_compile_block || self.target_backend == "interpreter" {
+                                "Interpreter"
+                            } else if self.target_backend == "cranelift" {
                                 "Cranelift"
                             } else if self.target_backend == "c99" {
                                 "C99"
+                            } else if self.target_backend == "interpreter" {
+                                "Interpreter"
                             } else {
                                 "Cpp"
                             };
@@ -202,6 +206,14 @@ impl Interpreter {
                         *expr = expanded;
                         return self.fold_expr(expr);
                     }
+                }
+                // `TokenKind::Ident` etc. fold to their variant name so
+                // comptime `token.kind == TokenKind::Ident` comparisons work.
+                if namespace == "TokenKind"
+                    && let Expr::Identifier(name) = &**property
+                {
+                    *expr = Expr::LiteralString(name.clone());
+                    return Ok(());
                 }
             }
             Expr::Cast {
@@ -262,6 +274,11 @@ impl Interpreter {
                                     current_switch_type: None,
                                     current_type: self.current_type.clone(),
                                     target_backend: self.target_backend.clone(),
+                                    type_decls: self.type_decls.clone(),
+                                    attribute_items: self.attribute_items.clone(),
+                                    attribute_replacements: self.attribute_replacements.clone(),
+                                    pending_dependencies: self.pending_dependencies.clone(),
+                                    macro_expand_depth: self.macro_expand_depth,
                                 };
 
                                 if base_name == "array" {
@@ -465,10 +482,14 @@ impl Interpreter {
                     if namespace == "@compile" {
                         if let Expr::Identifier(prop_name) = &**property {
                             if prop_name == "backend" {
-                                let variant = if self.target_backend == "cranelift" {
+                            let variant = if self.in_compile_block || self.target_backend == "interpreter" {
+                                "Interpreter"
+                            } else if self.target_backend == "cranelift" {
                                     "Cranelift"
                                 } else if self.target_backend == "c99" {
                                     "C99"
+                                } else if self.target_backend == "interpreter" {
+                                    "Interpreter"
                                 } else {
                                     "Cpp"
                                 };
@@ -791,11 +812,74 @@ impl Interpreter {
                         }
                     }
                 }
+                // Try comptime method evaluation BEFORE folding the callee:
+                // folding `ts.tokens` first would collapse the field access
+                // and leave `Call { callee: ArrayLiteral, .. }` behind.
+                let early_folded = {
+                    let should_try_fold = match &**callee {
+                        Expr::PropertyAccess { property, .. } => {
+                            matches!(
+                                property.as_str(),
+                                "select"
+                                    | "insert"
+                                    | "get_content"
+                                    | "as_str"
+                                    | "len"
+                                    | "is_empty"
+                                    | "nth"
+                                    | "tokens"
+                                    | "concat"
+                                    | "is_some"
+                                    | "is_none"
+                                    | "get"
+                            ) || super::tokenstream::TYPE_DECL_METHODS
+                                .contains(&property.as_str())
+                        }
+                        Expr::Identifier(fn_name) => {
+                            matches!(fn_name.as_str(), "create_ident")
+                                || fn_name.starts_with("@compile::")
+                        }
+                        Expr::NamespaceAccess { namespace, .. } => namespace == "@compile",
+                        _ => false,
+                    };
+                    if should_try_fold {
+                        let temp_expr = Expr::Call {
+                            callee: callee.clone(),
+                            generics: generics.clone(),
+                            args: args.clone(),
+                        };
+                        match self.eval_expr(&temp_expr) {
+                            Ok(res) => Some(res),
+                            Err(_) => None,
+                        }
+                    } else {
+                        None
+                    }
+                };
+                if let Some(folded) = early_folded {
+                    *expr = folded;
+                    return Ok(());
+                }
                 self.fold_expr(callee)?;
                 let folded_opt = {
                     let should_try_fold = match &**callee {
                         Expr::PropertyAccess { property, .. } => {
-                            matches!(property.as_str(), "select" | "insert" | "get_content")
+                            matches!(
+                                property.as_str(),
+                                "select"
+                                    | "insert"
+                                    | "get_content"
+                                    | "as_str"
+                                    | "len"
+                                    | "is_empty"
+                                    | "nth"
+                                    | "tokens"
+                                    | "concat"
+                                    | "is_some"
+                                    | "is_none"
+                                    | "get"
+                            ) || super::tokenstream::TYPE_DECL_METHODS
+                                .contains(&property.as_str())
                         }
                         Expr::Identifier(fn_name) => {
                             matches!(fn_name.as_str(), "create_ident")
@@ -964,6 +1048,11 @@ impl Interpreter {
                         current_switch_type: None,
                         current_type: self.current_type.clone(),
                         target_backend: self.target_backend.clone(),
+                        type_decls: self.type_decls.clone(),
+                        attribute_items: self.attribute_items.clone(),
+                        attribute_replacements: self.attribute_replacements.clone(),
+                        pending_dependencies: self.pending_dependencies.clone(),
+                        macro_expand_depth: self.macro_expand_depth,
                     };
                     for (i, p) in params.iter().enumerate() {
                         if let Some(arg_val) = eval_args.get(i) {
@@ -1068,6 +1157,11 @@ impl Interpreter {
                                     current_switch_type: None,
                                     current_type: self.current_type.clone(),
                                     target_backend: self.target_backend.clone(),
+                                    type_decls: self.type_decls.clone(),
+                                    attribute_items: self.attribute_items.clone(),
+                                    attribute_replacements: self.attribute_replacements.clone(),
+                                    pending_dependencies: self.pending_dependencies.clone(),
+                                    macro_expand_depth: self.macro_expand_depth,
                                 };
                                 for (g_name, g_type) in &generic_map {
                                     val_interp.env.define(
@@ -1235,6 +1329,21 @@ impl Interpreter {
             }
             Expr::InPlaceBlock { body } => {
                 self.evaluate_ast(body)?;
+            }
+            Expr::TokenStream(stream)
+                if stream.interpolated
+                    && stream.source_text.contains("{{")
+                    && stream.source_text.contains("}}") =>
+            {
+                // `#{...{{expr}}...}` lowers to a `ForeignBlock` so runtime
+                // codegen interpolates; plain/raw streams stay opaque.
+                let text = stream.as_str();
+                let converted = crate::frontend::parser::expr::parse_interpolated_text(
+                    &text,
+                    &std::collections::HashMap::new(),
+                )?;
+                *expr = converted;
+                self.fold_expr(expr)?;
             }
             _ => {}
         }

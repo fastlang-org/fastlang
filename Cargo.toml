@@ -1,6 +1,6 @@
 [package]
 name = "fast_lang"
-version = "0.1.6-a23nsnf"
+version = "0.1.6-s1nsnf"
 edition = "2024"
 
 [dependencies]
@@ -15,3 +15,5 @@ cranelift-frontend = "0.134.3"
 cranelift-codegen = "0.134.3"
 cranelift-native = "0.134.3"
 toml = "1.1.7"
+indexmap = "2.12.0"
+libloading = "0.8"

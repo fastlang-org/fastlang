@@ -1,0 +1,15 @@
+import std::fmt::*;
+
+macro macro_a &foreach [x: int32] -> {
+    return in { println("A"); }
+}
+
+macro macro_b &foreach [x: int32] -> {
+    return in { println("B"); }
+}
+
+fn main() -> int32 {
+    foreach 5;
+    return 0;
+}
+// EXPECT_ERROR: ambiguous macro call matches multiple patterns

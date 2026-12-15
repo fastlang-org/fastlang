@@ -14,6 +14,30 @@ const EOF_TOKEN: Token = Token {
     span: Span::DUMMY,
 };
 
+fn token_dispatch_key(kind: &TokenKind) -> String {
+    match kind {
+        TokenKind::Identifier(name) | TokenKind::LabelName(name) => format!("ident:{name}"),
+        _ => format!("kind:{kind:?}"),
+    }
+}
+
+fn macro_dispatch_key(pattern: &[MacroPatternItem]) -> Option<String> {
+    match pattern.first()? {
+        MacroPatternItem::Keyword(MacroKeyword::Custom(name)) => Some(format!("ident:{name}")),
+        MacroPatternItem::Keyword(keyword) => Some(format!("kind:{keyword:?}")),
+        MacroPatternItem::Operator(operator) => Some(format!("kind:{operator:?}")),
+        MacroPatternItem::ParamGroup { delimiter, .. } | MacroPatternItem::Group { delimiter, .. } => match delimiter {
+            MacroDelimiter::Brace => Some("kind:LBrace".to_string()),
+            MacroDelimiter::Bracket => Some("kind:LBracket".to_string()),
+            MacroDelimiter::Paren => Some("kind:LParen".to_string()),
+            MacroDelimiter::Angle => Some("kind:Less".to_string()),
+            MacroDelimiter::Pipe => Some("kind:Pipe".to_string()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub struct Parser {
     pub(crate) tokens: Vec<Token>,
     pub(crate) current: usize,
@@ -25,6 +49,8 @@ pub struct Parser {
     pub(crate) type_aliases: HashMap<String, BaseType>,
     pub(crate) in_match_pattern: bool,
     pub(crate) macro_patterns: Vec<Decl>,
+    pub(crate) macro_first_token: HashMap<String, Vec<usize>>,
+    pub(crate) macro_wildcards: Vec<usize>,
     pub(crate) inplace_block_depth: usize,
     pub(crate) member_scope_depth: usize,
     /// Depth of `fn`/lambda bodies currently being parsed. Higher-level
@@ -74,6 +100,8 @@ impl Parser {
             type_aliases,
             in_match_pattern: false,
             macro_patterns: Vec::new(),
+            macro_first_token: HashMap::new(),
+            macro_wildcards: Vec::new(),
             inplace_block_depth: 0,
             member_scope_depth: 0,
             fn_body_depth: 0,
@@ -86,7 +114,35 @@ impl Parser {
 
     pub fn with_macro_patterns(mut self, patterns: Vec<Decl>) -> Self {
         self.macro_patterns = patterns;
+        self.rebuild_macro_dispatch_index();
         self
+    }
+
+    pub(crate) fn push_macro_pattern(&mut self, decl: Decl) {
+        self.macro_patterns.push(decl);
+        self.rebuild_macro_dispatch_index();
+    }
+
+    pub(crate) fn rebuild_macro_dispatch_index(&mut self) {
+        self.macro_first_token.clear();
+        self.macro_wildcards.clear();
+        for (index, decl) in self.macro_patterns.iter().enumerate() {
+            let Decl::MacroDecl { pattern, .. } = decl else { continue; };
+            if let Some(key) = macro_dispatch_key(pattern) {
+                self.macro_first_token.entry(key).or_default().push(index);
+            } else {
+                self.macro_wildcards.push(index);
+            }
+        }
+    }
+
+    pub(crate) fn macro_dispatch_candidates(&self) -> Vec<usize> {
+        let key = token_dispatch_key(&self.peek().kind);
+        let mut result = self.macro_first_token.get(&key).cloned().unwrap_or_default();
+        result.extend(self.macro_wildcards.iter().copied());
+        result.sort_unstable();
+        result.dedup();
+        result
     }
 
     pub(crate) fn peek(&self) -> &Token {

@@ -1016,6 +1016,10 @@ impl C99Generator {
                 }
             }
 
+            Expr::TokenStream(stream) => {
+                Ok(format!("\"{}\"", escape_c_string(&stream.as_str())))
+            }
+
             _ => Err(self.unsupported_with_context(&format!("expression {:?}", expr))),
         }
     }
@@ -4062,6 +4066,7 @@ impl C99Generator {
             Expr::LiteralBool(_) => Some(BaseType::Bool),
             Expr::LiteralChar(_) => Some(BaseType::Char),
             Expr::LiteralUChar(_) => Some(BaseType::UChar),
+            Expr::TokenStream(_) => Some(BaseType::Str),
             Expr::Identifier(name) => self
                 .var_types
                 .get(name)

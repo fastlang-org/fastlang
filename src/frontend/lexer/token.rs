@@ -143,6 +143,10 @@ pub struct TokenStream {
     pub trees: Vec<TokenTree>,
     pub span: Span,
     pub source_text: String,
+    /// `true` for `#{...}` streams (supports `{{...}}` interpolation when
+    /// consumed as a string), `false` for raw `##{...}`/`###{...}` fences
+    /// which never interpolate.
+    pub interpolated: bool,
 }
 
 impl TokenStream {
@@ -151,6 +155,17 @@ impl TokenStream {
             trees: Vec::new(),
             span,
             source_text: String::new(),
+            interpolated: true,
+        }
+    }
+
+    /// A raw (non-interpolating) token stream built from source text.
+    pub fn raw(span: Span, source_text: String) -> Self {
+        Self {
+            trees: Vec::new(),
+            span,
+            source_text,
+            interpolated: false,
         }
     }
 

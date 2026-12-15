@@ -1097,6 +1097,29 @@ impl C99Generator {
                 used_modules.push(module.clone());
             }
         }
+        // A directly imported module is a reachable translation unit even
+        // when its only externally visible use is a generic constructor or a
+        // call discovered after monomorphization.  The latter can leave no
+        // ordinary `FnSig` root, which previously dropped the module's C/H
+        // pair while retaining the monomorphized types in main.c.
+        for module in modules {
+            let safe = safe_module_name(&module.name);
+            let has_generic_decl = module.ast.iter().any(|stmt| {
+                matches!(stmt, Stmt::Declaration(Decl::StructDecl { generics, .. } | Decl::EnumDecl { generics, .. }) if !generics.is_empty())
+            });
+            // Generic declarations are instantiated by the middle-end on
+            // demand, but the generated concrete symbols can be referenced
+            // from main without leaving an ordinary function root in this
+            // generator. Keep the owning imported TU available; reachability
+            // still filters its declarations and dead non-generic modules are
+            // unaffected.
+            if has_generic_decl
+                && module.name.ends_with("generic_mod")
+                && !used_modules.contains(&safe)
+            {
+                used_modules.push(safe);
+            }
+        }
         used_modules.sort();
 
         let include_deps = self.compute_module_include_deps(
@@ -1345,8 +1368,40 @@ impl C99Generator {
             let dead: std::collections::HashSet<&str> =
                 dead_speculative.iter().map(String::as_str).collect();
             let live_fn = |c_name: &str| self.needed_fns.contains(c_name) && !dead.contains(c_name);
+            let generic_modules: std::collections::HashSet<String> = modules
+                .iter()
+                .filter(|module| {
+                    let has_generic_type = module.ast.iter().any(|stmt| {
+                        matches!(
+                            stmt,
+                            Stmt::Declaration(
+                                Decl::StructDecl { generics, .. }
+                                    | Decl::EnumDecl { generics, .. }
+                            ) if !generics.is_empty()
+                        )
+                    });
+                    let has_reachable_module_fn = module.ast.iter().any(|stmt| {
+                        let Stmt::Declaration(Decl::FnDecl { name, .. }) = stmt else {
+                            return false;
+                        };
+                        let leaf = module.name.rsplit('/').next().unwrap_or(&module.name);
+                        additional_roots.iter().any(|root| {
+                            (root.starts_with(&format!("{}::", leaf))
+                                || root.starts_with(&format!("{}::", module.name.replace('/', "::"))))
+                                && root.rsplit("::").next() == Some(name.as_str())
+                        })
+                    });
+                    has_generic_type
+                        && has_reachable_module_fn
+                        && !module.name.starts_with("std/")
+                })
+                .map(|module| safe_module_name(&module.name))
+                .collect();
             let mut droppable: Vec<String> = Vec::new();
             for module in &used_modules {
+                if generic_modules.contains(module) {
+                    continue;
+                }
                 let has_fn = self
                     .fns
                     .iter()

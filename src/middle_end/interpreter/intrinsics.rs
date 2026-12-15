@@ -3,6 +3,60 @@
 
 use crate::frontend::parser::ast::BaseType;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NativeIntrinsic {
+    Print,
+    Println,
+    Input,
+    StringLength,
+    ArrayLength,
+    MathAbs,
+    MathSqrt,
+    FsRead,
+    FsWrite,
+    FsAppend,
+    FsExists,
+    FsRemove,
+    FsMkdir,
+    FsListDir,
+    TimeNowMs,
+    TimeMonotonicNs,
+    TimeSleepMs,
+    TomlParse,
+    TomlGetString,
+    TomlGetInt,
+    TomlGetBool,
+    TomlGetArray,
+}
+
+pub fn resolve_native_intrinsic(name: &str) -> Option<NativeIntrinsic> {
+    match name {
+        "@compile::print" => Some(NativeIntrinsic::Print),
+        "@compile::print_line" => Some(NativeIntrinsic::Println),
+        "@compile::input" => Some(NativeIntrinsic::Input),
+        "@compile::string_len" => Some(NativeIntrinsic::StringLength),
+        "@compile::array_len" => Some(NativeIntrinsic::ArrayLength),
+        "@compile::abs" => Some(NativeIntrinsic::MathAbs),
+        "@compile::sqrt" => Some(NativeIntrinsic::MathSqrt),
+        "@compile::read" => Some(NativeIntrinsic::FsRead),
+        "@compile::write" => Some(NativeIntrinsic::FsWrite),
+        "@compile::append" => Some(NativeIntrinsic::FsAppend),
+        "@compile::exists" => Some(NativeIntrinsic::FsExists),
+        "@compile::remove" => Some(NativeIntrinsic::FsRemove),
+        "@compile::mkdir" => Some(NativeIntrinsic::FsMkdir),
+        "@compile::list_dir" => Some(NativeIntrinsic::FsListDir),
+        "@compile::now_ms" => Some(NativeIntrinsic::TimeNowMs),
+        "@compile::monotonic_ns" => Some(NativeIntrinsic::TimeMonotonicNs),
+        "@compile::sleep_ms" => Some(NativeIntrinsic::TimeSleepMs),
+        "@compile::toml_parse" => Some(NativeIntrinsic::TomlParse),
+        "@compile::toml_get_string" => Some(NativeIntrinsic::TomlGetString),
+        "@compile::toml_get_int" => Some(NativeIntrinsic::TomlGetInt),
+        "@compile::toml_get_bool" => Some(NativeIntrinsic::TomlGetBool),
+        "@compile::toml_get_array" => Some(NativeIntrinsic::TomlGetArray),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IntrinsicSignature {
     pub name: &'static str,
@@ -40,6 +94,13 @@ impl CompilerIntrinsics {
             max_args: usize::MAX,
             return_type: "void",
             description: "Compile-time diagnostic printing during build",
+        },
+        IntrinsicSignature {
+            name: "print_line",
+            min_args: 1,
+            max_args: usize::MAX,
+            return_type: "void",
+            description: "Low-level interpreter diagnostic printing with newline",
         },
         IntrinsicSignature {
             name: "access",
@@ -153,6 +214,27 @@ impl CompilerIntrinsics {
             return_type: "unknown",
             description: "Compile-time read and parse TOML file",
         },
+        IntrinsicSignature {
+            name: "token_kind",
+            min_args: 1,
+            max_args: 1,
+            return_type: "str",
+            description: "Compile-time TokenKind tag reflection for comptime Token values",
+        },
+        IntrinsicSignature {
+            name: "token_payload",
+            min_args: 1,
+            max_args: 1,
+            return_type: "unknown",
+            description: "Compile-time TokenKind payload extraction for comptime Token values",
+        },
+        IntrinsicSignature {
+            name: "tokenstream_concat",
+            min_args: 2,
+            max_args: 2,
+            return_type: "TokenStream",
+            description: "Compile-time TokenStream concatenation",
+        },
     ];
 
     pub const TYPE_PROPERTIES: &'static [&'static str] = &[
@@ -178,6 +260,22 @@ impl CompilerIntrinsics {
         "on_stack",
         "defaultable",
         "default",
+        // `impl type<T>` comptime type reflection / mutation methods
+        "name",
+        "kind",
+        "fields",
+        "methods",
+        "params",
+        "return_type",
+        "body",
+        "attrs",
+        "prepend_fields",
+        "add_field",
+        "prepend_body",
+        "append_body",
+        "add_attr",
+        "remove_attr",
+        "replace",
     ];
 
     pub fn find_compile_member(name: &str) -> Option<&'static IntrinsicSignature> {

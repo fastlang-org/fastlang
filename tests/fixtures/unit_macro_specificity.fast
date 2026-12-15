@@ -1,0 +1,22 @@
+import std::fmt::*;
+
+macro generic_stmt &foreach [x: int32] -> {
+    return in {
+        println("GENERIC");
+    }
+}
+
+macro specific_stmt &foreach [x: int32] &end -> {
+    return in {
+        println("SPECIFIC");
+    }
+}
+
+fn main() -> int32 {
+    // More specific pattern (extra `end` token) wins over the generic one.
+    foreach 5 end;
+    foreach 5;
+    return 0;
+}
+// EXPECT: SPECIFIC
+// EXPECT: GENERIC

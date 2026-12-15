@@ -1478,6 +1478,16 @@ impl CodeGenerator {
                 let base_indent = "    ".repeat(self.indent_level);
                 format!("([&]() {{\n{}{}}}())", body_code, base_indent)
             }
+            Expr::TokenStream(stream) => {
+                let s = stream.as_str();
+                let escaped = s
+                    .replace('\\', "\\\\")
+                    .replace('"', "\\\"")
+                    .replace('\n', "\\n")
+                    .replace('\r', "\\r")
+                    .replace('\t', "\\t");
+                format!("fastlang_string_create_from_ptr(\"{}\")", escaped)
+            }
         }
     }
 
@@ -1922,6 +1932,7 @@ impl CodeGenerator {
                 ForeignKind::Json => Some("fast_std::JsonDocument".to_string()),
                 ForeignKind::Safe | ForeignKind::Raw => Some("str".to_string()),
             },
+            Expr::TokenStream(_) => Some("str".to_string()),
             _ => None,
         }
     }

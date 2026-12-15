@@ -18,7 +18,11 @@ public fn print<...T>(...args: ...T) -> void {
             }
         }
     }(args);
-    @c::fast_print(...args);
+    if (@compile::backend() == Backend::Interpreter) {
+        @compile::print_line(...args);
+    } else {
+        @c::fast_print(...args);
+    }
 }
 
 public fn println<...T>(...args: ...T) -> void {
@@ -29,7 +33,11 @@ public fn println<...T>(...args: ...T) -> void {
             }
         }
     }(args);
-    @c::fast_println(...args);
+    if (@compile::backend() == Backend::Interpreter) {
+        @compile::print_line(...args);
+    } else {
+        @c::fast_println(...args);
+    }
 }
 
 public fn eprint<...T>(...args: ...T) -> void {
@@ -40,7 +48,11 @@ public fn eprint<...T>(...args: ...T) -> void {
             }
         }
     }(args);
-    @c::fast_eprint(...args);
+    if (@compile::backend() == Backend::Interpreter) {
+        @compile::print(...args);
+    } else {
+        @c::fast_eprint(...args);
+    }
 }
 
 public fn eprintln<...T>(...args: ...T) -> void {
@@ -51,9 +63,16 @@ public fn eprintln<...T>(...args: ...T) -> void {
             }
         }
     }(args);
-    @c::fast_eprintln(...args);
+    if (@compile::backend() == Backend::Interpreter) {
+        @compile::print(...args);
+    } else {
+        @c::fast_eprintln(...args);
+    }
 }
 
 public fn input(prompt := "") -> char[] {
+    if (@compile::backend() == Backend::Interpreter) {
+        return @compile::input(prompt);
+    }
     return @c::fast_input(prompt);
 }

@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::SystemTime;
 
 use crate::frontend::lexer::scanner::Scanner;
 use crate::frontend::lexer::token::TokenKind;
@@ -32,6 +34,14 @@ pub struct Program {
     pub modules: Vec<LoadedModule>,
     pub global_metadata: HashMap<String, TypeMetadata>,
     pub main_deps: Vec<ImportSpec>,
+}
+
+type ParsedFile = (Vec<Stmt>, HashMap<String, TypeMetadata>);
+type ParsedFileCache = HashMap<PathBuf, (SystemTime, Arc<ParsedFile>)>;
+
+fn parsed_file_cache() -> &'static Mutex<ParsedFileCache> {
+    static CACHE: OnceLock<Mutex<ParsedFileCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// One resolved `import` edge: target module plus how its symbols are exposed.
@@ -641,6 +651,23 @@ impl ProjectLoader {
         &mut self,
         path: &str,
     ) -> Result<(Vec<Stmt>, HashMap<String, TypeMetadata>), String> {
+        let cache_path = Path::new(path)
+            .canonicalize()
+            .unwrap_or_else(|_| PathBuf::from(path));
+        let modified = std::fs::metadata(&cache_path)
+            .and_then(|metadata| metadata.modified())
+            .map_err(|_| format!("Could not stat '{}'. Make sure the file exists.", path))?;
+        if let Some(cached) = parsed_file_cache()
+            .lock()
+            .map_err(|_| "stdlib/parser cache is poisoned".to_string())?
+            .get(&cache_path)
+            .filter(|(cached_mtime, _)| *cached_mtime == modified)
+            .map(|(_, parsed)| Arc::clone(parsed))
+        {
+            self.register_cached_macros(&cached.0);
+            return Ok((cached.0.clone(), cached.1.clone()));
+        }
+
         let contents = std::fs::read_to_string(path)
             .map_err(|_| format!("Could not read '{}'. Make sure the file exists.", path))?;
 
@@ -719,8 +746,11 @@ impl ProjectLoader {
                 }
                 let metadata = parser.metadata.clone();
                 let stmts = program.statements;
-
-                Ok((stmts, metadata))
+                let parsed = Arc::new((stmts, metadata));
+                if let Ok(mut cache) = parsed_file_cache().lock() {
+                    cache.insert(cache_path, (modified, Arc::clone(&parsed)));
+                }
+                Ok((parsed.0.clone(), parsed.1.clone()))
             }
             Err(err_msg) => {
                 let (line_opt, col_opt) = extract_line_col_from_msg(&err_msg);
@@ -745,6 +775,24 @@ impl ProjectLoader {
         }
     }
 
+    fn register_cached_macros(&mut self, statements: &[Stmt]) {
+        for statement in statements {
+            match statement {
+                Stmt::Declaration(decl @ Decl::MacroDecl { .. }) => {
+                    self.macro_patterns.push(decl.clone());
+                }
+                Stmt::Declaration(Decl::NamespaceDecl { decls, .. }) => {
+                    for decl in decls {
+                        if matches!(decl, Decl::MacroDecl { .. }) {
+                            self.macro_patterns.push(decl.clone());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     pub fn load(&mut self, path: &str, target_module: Option<&str>) -> Result<Program, String> {
         let entry_path = if let Some(target) = target_module {
             self.resolve_path(target)
@@ -763,13 +811,8 @@ impl ProjectLoader {
 
         println!("Compiling {}...", entry_path);
         let mut global_metadata = HashMap::new();
-        let main_ast = match self.parse_file(&entry_path) {
-            Ok(res) => {
-                merge_metadata(&mut global_metadata, res.1);
-                res.0
-            }
-            Err(e) => return Err(e),
-        };
+        let (main_ast, main_metadata) = self.parse_file(&entry_path)?;
+        merge_metadata(&mut global_metadata, main_metadata);
 
         let deps = self.collect_deps_from_ast(&main_ast);
 

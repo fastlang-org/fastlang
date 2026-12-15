@@ -175,11 +175,27 @@ impl Scanner {
         (body, false)
     }
 
+    /// Lex `source` into a balanced `TokenStream` (groups nested by
+    /// delimiter). Used to hydrate comptime `TokenStream` values such as
+    /// `item.body()` results so `.tokens()`/`.len()` see real trees.
+    pub fn token_stream_for(source: &str, span: Span, interpolated: bool) -> TokenStream {
+        let scanner = Scanner::new(source.to_string());
+        TokenStream {
+            trees: scanner.tokenize_token_trees(source, span),
+            span,
+            source_text: source.to_string(),
+            interpolated,
+        }
+    }
+
     fn tokenize_token_trees(&self, body: &str, span: Span) -> Vec<TokenTree> {
         let tokens = Scanner::scan_all(body);
         let mut trees = Vec::new();
         let mut i = 0usize;
         while i < tokens.len() {
+            if tokens[i].kind == TokenKind::EOF {
+                break;
+            }
             let open = match tokens[i].kind {
                 TokenKind::LParen => Some((Delim::Parenthesis, TokenKind::RParen)),
                 TokenKind::LBrace => Some((Delim::Brace, TokenKind::RBrace)),
@@ -203,11 +219,16 @@ impl Scanner {
                     }
                 }
                 if depth == 0 {
-                    let inner_tokens = tokens[inner_start..i].to_vec();
+                    let inner_tokens = tokens[inner_start..i]
+                        .iter()
+                        .filter(|t| t.kind != TokenKind::EOF)
+                        .cloned()
+                        .collect::<Vec<_>>();
                     let stream = TokenStream {
                         trees: inner_tokens.into_iter().map(TokenTree::Token).collect(),
                         span,
                         source_text: String::new(),
+                        interpolated: true,
                     };
                     trees.push(TokenTree::Group {
                         delim,
@@ -1032,13 +1053,26 @@ impl Scanner {
                         } else {
                             let span =
                                 Span::new(self.file_id, span_start as u32, self.position as u32);
-                            TokenKind::TokenStream(TokenStream {
-                                trees: vec![TokenTree::RawText {
+                            let content_span = Span::new(
+                                self.file_id,
+                                raw_start as u32,
+                                (self.position - 1) as u32,
+                            );
+                            // Raw fences are non-interpolated but still carry
+                            // real token trees; fall back to RawText only when
+                            // the body cannot be tokenized at all.
+                            let mut trees = self.tokenize_token_trees(&raw, content_span);
+                            if trees.is_empty() && !raw.trim().is_empty() {
+                                trees.push(TokenTree::RawText {
                                     content: raw.clone(),
-                                    span,
-                                }],
+                                    span: content_span,
+                                });
+                            }
+                            TokenKind::TokenStream(TokenStream {
+                                trees,
                                 span,
                                 source_text: raw,
+                                interpolated: false,
                             })
                         }
                     } else {
@@ -1068,6 +1102,7 @@ impl Scanner {
                                 trees,
                                 span,
                                 source_text: body,
+                                interpolated: true,
                             })
                         }
                     }

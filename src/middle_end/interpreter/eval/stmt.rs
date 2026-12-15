@@ -538,7 +538,13 @@ impl Interpreter {
                 self.fold_expr(a)?;
             }
             let param_map = self.build_micro_param_map(&params, &call_args);
-            let substituted_body: Vec<Stmt> = body
+            self.macro_hygiene_id = self.macro_hygiene_id.saturating_add(1);
+            let expansion = crate::frontend::lexer::token::register_expansion(
+                crate::frontend::lexer::token::Span::DUMMY,
+                crate::frontend::lexer::token::Span::DUMMY,
+            );
+            let hygienic_template = hygienize_macro_template(&body, &params, expansion);
+            let substituted_body: Vec<Stmt> = hygienic_template
                 .iter()
                 .map(|s| substitute_stmt(s, &param_map))
                 .collect();
@@ -1260,10 +1266,12 @@ impl Interpreter {
                 }
                 let prev_in_func = self.in_function_body;
                 self.in_function_body = true;
-                if generics.is_empty() {
-                    self.evaluate_ast(body)?;
-                } else {
-                    self.prune_static_branches(body, params, generics)?;
+                if self.target_backend != "interpreter" {
+                    if generics.is_empty() {
+                        self.evaluate_ast(body)?;
+                    } else {
+                        self.prune_static_branches(body, params, generics)?;
+                    }
                 }
                 self.in_function_body = prev_in_func;
                 self.functions.insert(
@@ -1469,6 +1477,8 @@ impl Interpreter {
                 }
             }
             Decl::CompileDecl { name, decls } => {
+                let old_compile_block = self.in_compile_block;
+                self.in_compile_block = true;
                 for d in decls {
                     self.evaluate_decl(d)?;
                     match d {
@@ -1523,6 +1533,7 @@ impl Interpreter {
                         _ => {}
                     }
                 }
+                self.in_compile_block = old_compile_block;
             }
             Decl::BlockDecl { statements, .. } => {
                 self.evaluate_ast(statements)?;

@@ -1,0 +1,8 @@
+// A user-defined attribute may not shadow a built-in attribute name.
+attribute sealed(x : ident) for _ : [fn] -> {
+    return in { fn sealed_target() -> int32 { return 1; } }
+}
+#[sealed]
+fn foo() -> int32 { return 2; }
+fn main() -> int32 { return foo(); }
+// EXPECT_ERROR: collides with a built-in attribute

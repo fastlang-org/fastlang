@@ -1,0 +1,55 @@
+import std::fmt::*;
+import std::types::comptime::*;
+
+// impl type<T> reflection and mutation via `typeof` inside `@compile`.
+@compile :: {
+    public blueprint Point -> {
+        int32 x;
+        int32 y;
+    }
+    public impl Point -> {
+        fn norm2() -> int32 { return this.x * this.x + this.y * this.y; }
+    }
+}
+
+@compile {
+    type t = typeof(Point);
+    if (t.name() != "Point") @compile::throw new Error("name fail");
+    if (t.kind() == "") @compile::throw new Error("kind fail");
+    MemberType fs[] = t.fields();
+    if (fs.len != 2) @compile::throw new Error("fields fail");
+    MemberType ms[] = t.methods();
+    if (ms.len != 1) @compile::throw new Error("methods fail");
+    if (!t.has_field("x")) @compile::throw new Error("has_field fail");
+    if (!t.has_field("y")) @compile::throw new Error("has_field y fail");
+    if (!t.has_method("norm2")) @compile::throw new Error("has_method fail");
+    if (t.has_method("missing")) @compile::throw new Error("has_method neg fail");
+    // impl type<&T> storage queries.
+    if (t.on_heap()) @compile::throw new Error("on_heap fail");
+    if (!t.on_stack()) @compile::throw new Error("on_stack fail");
+    // impl type<T> mutation: add_field / prepend_fields.
+    t.add_field("z", int32);
+    MemberType fs2[] = t.fields();
+    if (fs2.len != 3) @compile::throw new Error("add_field fail");
+    t.prepend_fields(MemberType { name: "w", ty: int32 });
+    MemberType fs3[] = t.fields();
+    if (fs3.len != 4) @compile::throw new Error("prepend_fields fail");
+}
+
+// impl type<T> inspection/mutation through an attribute-bound `item`.
+#[attribute(item : fn)]
+fn check_fn_type() -> void {
+    if (item.name() != "sample") @compile::throw new Error("attr item name fail");
+    if (item.kind() == "") @compile::throw new Error("attr item kind fail");
+}
+
+#[check_fn_type]
+fn sample() -> int32 {
+    return 7;
+}
+
+fn main() -> int32 {
+    println("sample: ", sample());
+    return 0;
+}
+// EXPECT: sample: 7

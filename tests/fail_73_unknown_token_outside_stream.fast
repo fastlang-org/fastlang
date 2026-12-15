@@ -1,0 +1,6 @@
+fn main() -> int32 {
+    // Unknown-kind tokens are only legal inside a balanced #{...} stream.
+    ⟁ ◈[Ψ₀]
+    return 0;
+}
+// EXPECT_ERROR: outside a balanced #{...} TokenStream

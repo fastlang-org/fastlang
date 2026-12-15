@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use crate::frontend::lexer::token::TokenKind::{self};
+use crate::frontend::lexer::token::TokenStream;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Visibility {
@@ -1734,6 +1735,9 @@ pub enum Expr {
         kind: ForeignKind,
         chunks: Vec<ForeignChunk>,
     },
+    /// A first-class compile-time token stream produced by `#{...}` or
+    /// `###{...}` fences. Never evaluated at runtime.
+    TokenStream(TokenStream),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1864,6 +1868,7 @@ impl Expr {
             }
             Expr::InPlaceBlock { .. } => "{{ ... }}".to_string(),
             Expr::ForeignBlock { kind, .. } => format!("{:?}Block", kind),
+            Expr::TokenStream(stream) => stream.as_str(),
             Expr::QuestionMark(inner) => format!("{}?", inner.as_str()),
             _ => unreachable!(),
         }
@@ -2093,6 +2098,9 @@ pub struct Attribute {
     pub name: String,
     pub args: Vec<Expr>,
     pub span: crate::frontend::lexer::token::Span,
+    /// `#[attribute(item : fn)]`-style target binding: `(item_name, targets)`.
+    /// `item_name == "_"` discards the target binding.
+    pub binding: Option<(String, Vec<String>)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

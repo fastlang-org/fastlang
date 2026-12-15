@@ -3883,3 +3883,32 @@ int32 j, (float k, bool l) = 10, (3.12, false);
 // new :
 j : int32 ,(k : float, l : bool) = 10, (3.12, false);
 // we must allow the users add whatever flags thay like to the c/c++ compiler
+// T index
+fn index_access(ele : T) -> (usize,bool) {
+    for(usize i = 0 ;i < this.len;i++) {
+        if(ele == this[i]) return (i , true);
+    }
+    return (0 , false);
+}
+[attribute(_:fn)]
+macro static_data (
+    ...[
+        [name : ident]&[:][type : type]
+    ]
+) -> {
+    usize i = 0;
+    for n in name {
+         in {
+             static {
+                 type[i] n;
+            }
+         }
+        i++;
+    }
+}
+attribute no_args for item : [fn] -> {}
+attribute with_arg(arg : ident) for item : [fn] -> {}
+attribute with_args(...args : ident) for item : [fn] -> {}
+attribute with_args_and_types(...[[args : ident]&[:][ty : type]]) for item : [fn] -> {}
+#[attribute(item : fn)] macro must_have (...[[args : ident]&[:][ty : type]]) -> {}
+#[attribute(item : fn)] fn with_n_args(arg : ident) -> unknown {}

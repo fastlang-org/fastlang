@@ -3,6 +3,7 @@ pub mod macro_exec;
 pub mod reflection;
 pub mod stmt;
 pub mod substitute;
+pub mod user_attributes;
 
 #[allow(unused_imports)]
 pub use expr::*;
@@ -30,8 +31,19 @@ pub fn is_literal(expr: &Expr) -> bool {
         | Expr::LiteralChar(_)
         | Expr::LiteralUChar(_)
         | Expr::LiteralString(_)
-        | Expr::LiteralVoid => true,
+        | Expr::LiteralVoid
+        | Expr::TokenStream(_) => true,
         Expr::ArrayLiteral(elems) => elems.iter().all(is_literal),
+        // Comptime `Option` constructors and object literal bags are values.
+        Expr::Identifier(id) if id == "None" => true,
+        Expr::Call { callee, args, .. } if matches!(&**callee, Expr::Identifier(id) if id == "Some") => {
+            args.iter().all(is_literal)
+        }
+        Expr::ObjectLiteral(stmts) => stmts.iter().all(|s| match s {
+            Stmt::ReassignStmt { value, .. } => is_literal(value),
+            Stmt::Declaration(Decl::VarDecl { value, .. }) => is_literal(value),
+            _ => false,
+        }),
         _ => false,
     }
 }
@@ -258,6 +270,20 @@ pub struct Interpreter {
     pub current_switch_type: Option<String>,
     pub current_type: Option<String>,
     pub target_backend: String,
+    /// Program-level decl registry for `impl type<T>` inspection
+    /// (`item.name()`, `item.fields()`, ...). Keyed by decl name.
+    pub type_decls: HashMap<String, Decl>,
+    /// Attribute `item` bindings: synthetic type name -> the attributed
+    /// decl, mutated in place by `impl type<T>` methods during attribute
+    /// expansion.
+    pub attribute_items: HashMap<String, Decl>,
+    /// `item.replace(...)` results: item key -> replacement statements.
+    pub attribute_replacements: HashMap<String, Vec<Stmt>>,
+    /// Paths registered via `@compile::insert_dependency`.
+    pub pending_dependencies: Vec<String>,
+    /// Current macro/attribute expansion nesting depth (hygiene + recursion
+    /// guard).
+    pub macro_expand_depth: u32,
 }
 
 impl Default for Interpreter {
@@ -283,6 +309,11 @@ impl Interpreter {
             current_switch_type: None,
             current_type: None,
             target_backend: "cpp".to_string(),
+            type_decls: HashMap::new(),
+            attribute_items: HashMap::new(),
+            attribute_replacements: HashMap::new(),
+            pending_dependencies: Vec::new(),
+            macro_expand_depth: 0,
         }
     }
 
@@ -298,6 +329,13 @@ impl Interpreter {
         all_stmts.extend(main_ast.to_vec());
 
         for s in all_stmts {
+            if let Stmt::Declaration(decl) = &s {
+                crate::middle_end::interpreter::eval::expr::tokenstream::register_type_decl(
+                    &mut self.type_decls,
+                    "",
+                    decl,
+                );
+            }
             if let Stmt::Declaration(decl) = s {
                 match decl {
                     Decl::FnDecl {
@@ -343,14 +381,18 @@ impl Interpreter {
                         ..
                     } => {
                         let clean_target = self.extract_clean_blueprint_name(&target);
-                        for m in methods.into_iter().chain(handle_block).chain(static_block) {
+                        for method in methods
+                            .iter()
+                            .chain(handle_block.iter())
+                            .chain(static_block.iter())
+                        {
                             if let Decl::FnDecl {
                                 name,
                                 generics,
                                 params,
                                 body,
                                 ..
-                            } = m
+                            } = method
                             {
                                 self.functions.insert(
                                     name.clone(),
@@ -358,7 +400,7 @@ impl Interpreter {
                                 );
                                 self.functions.insert(
                                     format!("{}::{}", clean_target, name),
-                                    (generics, params, body),
+                                    (generics.clone(), params.clone(), body.clone()),
                                 );
                             }
                         }
@@ -492,6 +534,34 @@ impl Interpreter {
                                         format!("{}::{}", name, fn_name),
                                         (generics.clone(), params.clone(), body.clone()),
                                     );
+                                }
+                                Decl::ImplDecl {
+                                    target,
+                                    methods,
+                                    handle_block,
+                                    static_block,
+                                    ..
+                                } => {
+                                    let clean_target = self.extract_clean_blueprint_name(&target);
+                                    for method in methods
+                                        .iter()
+                                        .chain(handle_block.iter())
+                                        .chain(static_block.iter())
+                                    {
+                                        if let Decl::FnDecl {
+                                            name: method_name,
+                                            generics,
+                                            params,
+                                            body,
+                                            ..
+                                        } = method
+                                        {
+                                            self.functions.insert(
+                                                format!("{}::{}", clean_target, method_name),
+                                                (generics.clone(), params.clone(), body.clone()),
+                                            );
+                                        }
+                                    }
                                 }
                                 Decl::MacroDecl {
                                     name: m_name,

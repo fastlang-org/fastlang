@@ -11,6 +11,18 @@ pub(crate) struct MacroCallSig {
     pub has_block_param: bool,
 }
 
+/// A macro pattern that matched at the call site, kept while the matcher
+/// scans all candidates for the most specific one.
+struct MatchedMacro {
+    score: u32,
+    sealed: bool,
+    name: String,
+    params: Vec<Param>,
+    bindings: Vec<(String, Expr)>,
+    /// Parser position right after the matched pattern (before `;`).
+    end_pos: usize,
+}
+
 impl Parser {
     pub(crate) fn parse_macro_decl(&mut self) -> Result<Decl, String> {
         self.parse_macro_decl_inner(false, true)
@@ -161,7 +173,7 @@ impl Parser {
             sealed,
         };
         self.validate_macro_definition(&decl)?;
-        self.macro_patterns.push(decl.clone());
+        self.push_macro_pattern(decl.clone());
         Ok(decl)
     }
 
@@ -798,13 +810,19 @@ impl Parser {
     /// `lhs` is the already-parsed leading identifier expression, bound to the
     /// first `[param : ident]` pattern parameter. On success returns an
     /// `Expr::MacroCall` whose args align with the macro's flat parameter list
-    /// (repetition captures are bound as `Expr::ArrayLiteral`).
-    pub(crate) fn try_match_ident_led_macro(&mut self, lhs: &Expr) -> Option<Expr> {
+    /// (repetition captures are bound as `Expr::ArrayLiteral`). When several
+    /// patterns match, the most specific wins; distinct non-sealed ties are
+    /// reported as ambiguity errors.
+    pub(crate) fn try_match_ident_led_macro(
+        &mut self,
+        lhs: &Expr,
+    ) -> Result<Option<Expr>, String> {
         if !matches!(lhs, Expr::Identifier(_)) {
-            return None;
+            return Ok(None);
         }
-        let candidates = self.macro_pattern_candidates();
-        for (name, params, pattern) in candidates {
+        let mut best: Option<MatchedMacro> = None;
+        let mut tied: Vec<String> = Vec::new();
+        for (name, params, pattern, sealed) in self.macro_pattern_candidates() {
             let Some(MacroPatternItem::ParamGroup {
                 delimiter: MacroDelimiter::None,
                 params: first_params,
@@ -820,13 +838,55 @@ impl Parser {
             let mut bindings: Vec<(String, Expr)> =
                 vec![(first_params[0].name.clone(), lhs.clone())];
             if self.match_pattern_items(&pattern[1..], &mut bindings) {
-                if let Some(expr) = Self::build_macro_call_expr(&name, &params, &bindings) {
-                    return Some(expr);
+                let end_pos = self.current;
+                let score = Self::pattern_specificity(&pattern);
+                match &best {
+                    None => {
+                        best = Some(MatchedMacro {
+                            score,
+                            sealed,
+                            name,
+                            params,
+                            bindings,
+                            end_pos,
+                        });
+                    }
+                    Some(best_m) => {
+                        if score > best_m.score
+                            || (score == best_m.score && sealed && !best_m.sealed)
+                        {
+                            best = Some(MatchedMacro {
+                                score,
+                                sealed,
+                                name,
+                                params,
+                                bindings,
+                                end_pos,
+                            });
+                            tied.clear();
+                        } else if score == best_m.score && name != best_m.name {
+                            tied.push(name.clone());
+                        }
+                    }
                 }
             }
             self.current = checkpoint;
         }
-        None
+        if !tied.is_empty() {
+            let names = std::iter::once(best.as_ref().map(|b| b.name.clone()).unwrap_or_default())
+                .chain(tied)
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(format!(
+                "Semantic Error: ambiguous macro call matches multiple patterns: {}",
+                names
+            ));
+        }
+        let Some(best) = best else {
+            return Ok(None);
+        };
+        self.current = best.end_pos;
+        Ok(Self::build_macro_call_expr(&best.name, &best.params, &best.bindings))
     }
 
     /// Attempts to match any registered macro pattern at statement level.
@@ -836,9 +896,16 @@ impl Parser {
     /// expression statement; on failure the parser position is restored so
     /// normal statement parsing (blocks, struct literals, control flow)
     /// proceeds unchanged. No macro name or keyword is hardcoded here.
-    pub(crate) fn try_match_macro_statement(&mut self) -> Option<Stmt> {
+    /// When several patterns match, the most specific wins; distinct
+    /// non-sealed ties are reported as ambiguity errors.
+    pub(crate) fn try_match_macro_statement(&mut self) -> Result<Option<Stmt>, String> {
+        let mut best: Option<MatchedMacro> = None;
+        let mut tied: Vec<String> = Vec::new();
         let candidates = self.macro_pattern_candidates();
-        for (name, params, pattern) in candidates {
+        for index in self.macro_dispatch_candidates() {
+            let Some((name, params, pattern, sealed)) = candidates.get(index).cloned() else {
+                continue;
+            };
             let Some(first) = pattern.first() else {
                 continue;
             };
@@ -849,30 +916,102 @@ impl Parser {
             }
             let checkpoint = self.current;
             let mut bindings: Vec<(String, Expr)> = Vec::new();
-            let first_ok = match first {
-                MacroPatternItem::ParamGroup { delimiter, params } => {
-                    self.match_param_group(delimiter, params, &mut bindings, &pattern[1..])
-                }
-                MacroPatternItem::Keyword(kw) => self.match_keyword(kw),
-                MacroPatternItem::Operator(op) => self.match_operator(op),
-                _ => false,
-            };
-            if first_ok && self.match_pattern_items(&pattern[1..], &mut bindings) {
-                if let Some(expr) = Self::build_macro_call_expr(&name, &params, &bindings) {
-                    if self.peek().kind == TokenKind::SemiColon {
-                        self.advance();
+            if self.match_pattern_items(&pattern, &mut bindings) {
+                let end_pos = self.current;
+                let score = Self::pattern_specificity(&pattern);
+                match &best {
+                    None => {
+                        best = Some(MatchedMacro {
+                            score,
+                            sealed,
+                            name,
+                            params,
+                            bindings,
+                            end_pos,
+                        });
                     }
-                    return Some(Stmt::ExpressionStmt(expr));
+                    Some(best_m) => {
+                        if score > best_m.score
+                            || (score == best_m.score && sealed && !best_m.sealed)
+                        {
+                            best = Some(MatchedMacro {
+                                score,
+                                sealed,
+                                name,
+                                params,
+                                bindings,
+                                end_pos,
+                            });
+                            tied.clear();
+                        } else if score == best_m.score && name != best_m.name {
+                            tied.push(name.clone());
+                        }
+                    }
                 }
             }
             self.current = checkpoint;
         }
-        None
+        if !tied.is_empty() {
+            let names = std::iter::once(best.as_ref().map(|b| b.name.clone()).unwrap_or_default())
+                .chain(tied)
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(format!(
+                "Semantic Error: ambiguous macro call matches multiple patterns: {}",
+                names
+            ));
+        }
+        let Some(best) = best else {
+            return Ok(None);
+        };
+        self.current = best.end_pos;
+        let Some(expr) = Self::build_macro_call_expr(&best.name, &best.params, &best.bindings)
+        else {
+            return Ok(None);
+        };
+        if self.peek().kind == TokenKind::SemiColon {
+            self.advance();
+        }
+        Ok(Some(Stmt::ExpressionStmt(expr)))
+    }
+
+    /// Specificity score for a macro pattern: literal tokens and exact
+    /// labels outrank typed captures, which outrank wildcards. Structural
+    /// wrappers (groups, optionals, repetitions) contribute their inner
+    /// score plus a small constant.
+    fn pattern_specificity(items: &[MacroPatternItem]) -> u32 {
+        items
+            .iter()
+            .map(|item| match item {
+                MacroPatternItem::Keyword(_) | MacroPatternItem::Operator(_) => 8,
+                MacroPatternItem::LabelParam(_) | MacroPatternItem::HashParam(_) => 8,
+                MacroPatternItem::ParamGroup { params, .. } => {
+                    if params.iter().all(|p| p.name == "_") {
+                        1
+                    } else {
+                        4
+                    }
+                }
+                MacroPatternItem::BlockParam { .. } => 4,
+                MacroPatternItem::Group { items, .. } => 1 + Self::pattern_specificity(items),
+                MacroPatternItem::Optional(items) => Self::pattern_specificity(items),
+                MacroPatternItem::Repetition { items, .. } => {
+                    1 + Self::pattern_specificity(items)
+                }
+                MacroPatternItem::Alternation(branches) => branches
+                    .iter()
+                    .map(|b| Self::pattern_specificity(b))
+                    .max()
+                    .unwrap_or(0),
+            })
+            .sum()
     }
 
     /// Collects all registered macro declarations as
-    /// `(name, params, pattern)` triples for pattern matching.
-    fn macro_pattern_candidates(&self) -> Vec<(String, Vec<Param>, Vec<MacroPatternItem>)> {
+    /// `(name, params, pattern, sealed)` quadruples for pattern matching.
+    fn macro_pattern_candidates(
+        &self,
+    ) -> Vec<(String, Vec<Param>, Vec<MacroPatternItem>, bool)> {
         self.macro_patterns
             .iter()
             .filter_map(|d| {
@@ -880,10 +1019,11 @@ impl Parser {
                     name,
                     params,
                     pattern,
+                    sealed,
                     ..
                 } = d
                 {
-                    Some((name.clone(), params.clone(), pattern.clone()))
+                    Some((name.clone(), params.clone(), pattern.clone(), *sealed))
                 } else {
                     None
                 }
@@ -920,9 +1060,45 @@ impl Parser {
                 };
                 self.peek().kind == open
             }
-            MacroPatternItem::LabelParam(_) => self.peek().kind == TokenKind::At,
+            MacroPatternItem::LabelParam(_) => {
+                matches!(self.peek().kind, TokenKind::LabelName(_) | TokenKind::At)
+            }
             MacroPatternItem::HashParam(_) => self.peek().kind == TokenKind::Hash,
-            _ => false,
+            MacroPatternItem::BlockParam { kind, .. } => match kind {
+                MacroBlockKind::HashBrace => matches!(
+                    self.peek().kind,
+                    TokenKind::TokenStream(_) | TokenKind::TemplateText(_) | TokenKind::LBrace
+                ),
+                MacroBlockKind::Backtick => matches!(
+                    self.peek().kind,
+                    TokenKind::TemplateText(_) | TokenKind::TokenStream(_)
+                ),
+            },
+            MacroPatternItem::Group { delimiter, .. } => {
+                let open = match delimiter {
+                    MacroDelimiter::Brace => TokenKind::LBrace,
+                    MacroDelimiter::Bracket => TokenKind::LBracket,
+                    MacroDelimiter::Paren => TokenKind::LParen,
+                    MacroDelimiter::Angle => TokenKind::Less,
+                    MacroDelimiter::Pipe => TokenKind::Pipe,
+                    _ => return false,
+                };
+                self.peek().kind == open
+            }
+            MacroPatternItem::Optional(_) => true,
+            MacroPatternItem::Repetition { items, min, .. } => {
+                *min == 0
+                    || items
+                        .first()
+                        .map(|first| self.pattern_first_item_could_match(first))
+                        .unwrap_or(false)
+            }
+            MacroPatternItem::Alternation(branches) => branches.iter().any(|branch| {
+                branch
+                    .first()
+                    .map(|first| self.pattern_first_item_could_match(first))
+                    .unwrap_or(true)
+            }),
         }
     }
 
@@ -960,6 +1136,11 @@ impl Parser {
             let ok = match item {
                 MacroPatternItem::ParamGroup { delimiter, params } => {
                     self.match_param_group(delimiter, params, bindings, rest)
+                }
+                MacroPatternItem::LabelParam(param) => self.match_label_param(param, bindings),
+                MacroPatternItem::HashParam(param) => self.match_hash_param(param, bindings),
+                MacroPatternItem::BlockParam { kind, param } => {
+                    self.match_block_param(kind, param, bindings, rest)
                 }
                 MacroPatternItem::Operator(op) => self.match_operator(op),
                 MacroPatternItem::Keyword(kw) => self.match_keyword(kw),
@@ -1017,7 +1198,6 @@ impl Parser {
                 MacroPatternItem::Group { delimiter, items } => {
                     self.match_group(delimiter, items, bindings)
                 }
-                _ => false,
             };
             if !ok {
                 return false;
@@ -1237,6 +1417,107 @@ impl Parser {
         }
     }
 
+    fn match_label_param(&mut self, param: &Param, bindings: &mut Vec<(String, Expr)>) -> bool {
+        let label = match self.peek().kind.clone() {
+            TokenKind::LabelName(name) => {
+                self.advance();
+                name.trim_start_matches('@').to_string()
+            }
+            TokenKind::At => {
+                self.advance();
+                if let TokenKind::Identifier(name) = self.peek().kind.clone() {
+                    self.advance();
+                    name
+                } else {
+                    return false;
+                }
+            }
+            _ => return false,
+        };
+        bindings.push((param.name.clone(), Expr::LiteralString(label)));
+        true
+    }
+
+    fn match_hash_param(&mut self, param: &Param, bindings: &mut Vec<(String, Expr)>) -> bool {
+        if self.peek().kind != TokenKind::Hash {
+            return false;
+        }
+        self.advance();
+        let TokenKind::Identifier(name) = self.peek().kind.clone() else {
+            return false;
+        };
+        self.advance();
+        bindings.push((param.name.clone(), Expr::LiteralString(name)));
+        true
+    }
+
+    fn match_block_param(
+        &mut self,
+        kind: &MacroBlockKind,
+        param: &Param,
+        bindings: &mut Vec<(String, Expr)>,
+        rest: &[MacroPatternItem],
+    ) -> bool {
+        if matches!(param.type_node, BaseType::Block { .. }) {
+            return self.match_param_capture(param, bindings, rest);
+        }
+        let text = match (*kind, self.peek().kind.clone()) {
+            (MacroBlockKind::HashBrace, TokenKind::TokenStream(stream)) => {
+                self.advance();
+                Some(stream.as_str())
+            }
+            (MacroBlockKind::HashBrace, TokenKind::LBrace) => self.capture_brace_text(),
+            (MacroBlockKind::Backtick, TokenKind::TemplateText(text)) => {
+                self.advance();
+                Some(text)
+            }
+            (MacroBlockKind::Backtick, TokenKind::TokenStream(stream)) => {
+                self.advance();
+                Some(stream.as_str())
+            }
+            _ => None,
+        };
+        let Some(text) = text else {
+            return false;
+        };
+        bindings.push((param.name.clone(), Expr::LiteralString(text)));
+        true
+    }
+
+    fn capture_brace_text(&mut self) -> Option<String> {
+        if self.peek().kind != TokenKind::LBrace {
+            return None;
+        }
+        self.advance();
+        let mut depth = 1usize;
+        let mut parts = Vec::new();
+        while !self.is_at_end() {
+            let token = self.advance().clone();
+            match &token.kind {
+                TokenKind::LBrace => depth += 1,
+                TokenKind::RBrace => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(parts.join(" "));
+                    }
+                }
+                _ => {}
+            }
+            parts.push(match &token.kind {
+                TokenKind::Int(value) => value.to_string(),
+                TokenKind::UInt(value) => value.to_string(),
+                TokenKind::Float(value) => value.to_string(),
+                TokenKind::String(value) => format!("{:?}", value),
+                TokenKind::UString(value) => format!("u{:?}", value),
+                TokenKind::Char(value) => format!("{:?}", value),
+                TokenKind::UChar(value) => format!("u{:?}", value),
+                TokenKind::Bool(value) => value.to_string(),
+                TokenKind::TokenStream(stream) => stream.as_str(),
+                _ => token.kind.as_str().to_string(),
+            });
+        }
+        None
+    }
     /// Non-consuming check whether a keyword/operator pattern item matches at
     /// the current token position. Used to detect block-capture terminators.
     fn pattern_item_matches_at(&self, item: &MacroPatternItem) -> bool {
@@ -1266,6 +1547,9 @@ impl Parser {
             let mut iter_bindings: Vec<(String, Expr)> = Vec::new();
             if !self.match_pattern_items(items, &mut iter_bindings) {
                 self.current = iter_checkpoint;
+                break;
+            }
+            if self.current == iter_checkpoint {
                 break;
             }
             for (name, expr) in iter_bindings {

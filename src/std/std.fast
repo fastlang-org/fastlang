@@ -55,6 +55,21 @@ public @compile :: {
         fn castable() -> bool;
         fn castable_to(target: type) -> bool;
         fn size() -> uint32;
+        fn name() -> str;
+        fn kind() -> str;
+        fn fields() -> MemberType[];
+        fn methods() -> MemberType[];
+        fn params() -> MemberType[];
+        fn return_type() -> type;
+        fn body() -> TokenStream;
+        fn attrs() -> str[];
+        fn prepend_fields(...fields: MemberType) -> void;
+        fn add_field(name: str, ty: type) -> void;
+        fn prepend_body(code: TokenStream) -> void;
+        fn append_body(code: TokenStream) -> void;
+        fn add_attr(name: str, ...args: expr) -> void;
+        fn remove_attr(name: str) -> void;
+        fn replace(code: TokenStream) -> void;
     }
     impl type<&T> {
         fn on_heap() -> bool;

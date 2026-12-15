@@ -23,6 +23,7 @@ impl Interpreter {
     pub fn format_expr_for_print(&self, expr: &Expr) -> String {
         match expr {
             Expr::LiteralString(s) => s.clone(),
+            Expr::TokenStream(ts) => ts.as_str(),
             Expr::LiteralInt(i) => i.to_string(),
             Expr::LiteralUInt(u) => u.to_string(),
             Expr::LiteralFloat(f) => f.to_string(),
@@ -572,6 +573,7 @@ impl Interpreter {
             Expr::LiteralChar(_) => "char".to_string(),
             Expr::LiteralUChar(_) => "uchar".to_string(),
             Expr::LiteralVoid => "void".to_string(),
+            Expr::TokenStream(_) => "blueprint::TokenStream".to_string(),
             Expr::This => {
                 if let Some(ref t) = self.current_type {
                     t.clone()

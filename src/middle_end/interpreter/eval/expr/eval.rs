@@ -1,4 +1,5 @@
 use crate::frontend::parser::ast::{self, *};
+use crate::frontend::parser::parser::Parser;
 use crate::middle_end::interpreter::Interpreter;
 use crate::middle_end::interpreter::env::InterpreterEnv;
 use crate::middle_end::interpreter::eval::{
@@ -6,6 +7,10 @@ use crate::middle_end::interpreter::eval::{
 };
 use crate::middle_end::interpreter::intrinsics::CompilerIntrinsics;
 use crate::middle_end::semantic::analyzer::{detect_execution_mode, resolve_call_generics};
+use super::tokenstream::{
+    object_field_value, is_comptime_token_array, token_tree_expr, unwrap_option,
+    TYPE_DECL_METHODS,
+};
 
 impl Interpreter {
     pub fn eval_expr(&mut self, expr: &Expr) -> Result<Expr, String> {
@@ -18,7 +23,27 @@ impl Interpreter {
             | Expr::LiteralChar(_)
             | Expr::LiteralVoid
             | Expr::LiteralUndefined => Ok(expr.clone()),
+            Expr::TokenStream(stream) => {
+                // `#{...{{expr}}...}` interpolates like a string literal;
+                // plain and raw `###{...}` streams stay opaque values.
+                if stream.interpolated
+                    && stream.source_text.contains("{{")
+                    && stream.source_text.contains("}}")
+                {
+                    let text = stream.as_str();
+                    let converted = crate::frontend::parser::expr::parse_interpolated_text(
+                        &text,
+                        &std::collections::HashMap::new(),
+                    )?;
+                    return self.eval_expr(&converted);
+                }
+                Ok(expr.clone())
+            }
             Expr::Identifier(name) => self.env.get(name),
+            Expr::This => match self.env.get("this") {
+                Ok(val) => Ok(val),
+                Err(_) => Ok(expr.clone()),
+            },
             Expr::ArrayAllocate {
                 type_node, size, ..
             } => {
@@ -151,7 +176,36 @@ impl Interpreter {
                 Ok(Expr::LiteralVoid)
             }
             Expr::PropertyAccess { object, property } => {
-                let obj_val = self.eval_expr(object).unwrap_or_else(|_| *object.clone());
+                let obj_val = unwrap_option(self.eval_expr(object).unwrap_or_else(|_| *object.clone()));
+                if let Expr::ObjectLiteral(stmts) = &obj_val
+                    && let Some(value) = object_field_value(stmts, property)
+                {
+                    return self.eval_expr(&value);
+                }
+                // `this.tokens` / `this.source` hydrate a `TokenStream`
+                // value's blueprint fields for method bodies.
+                if let Expr::TokenStream(ts) = &obj_val {
+                    match property.as_str() {
+                        "tokens" => {
+                            return Ok(Expr::ArrayLiteral(
+                                ts.trees.iter().filter_map(token_tree_expr).collect(),
+                            ));
+                        }
+                        "source" => return Ok(Expr::LiteralString(ts.as_str())),
+                        _ => {}
+                    }
+                }
+                // `.len` on `ArrayLiteral` folds only in compile-time
+                // contexts (or for comptime `Token[]` values, which cannot
+                // be mutated at runtime) — runtime arrays are env-bound as
+                // literals but mutated later (push/pop), so a comptime fold
+                // would see a stale length.
+                if (self.in_compile_block || is_comptime_token_array(&obj_val))
+                    && let Expr::ArrayLiteral(elements) = &obj_val
+                    && property == "len"
+                {
+                    return Ok(Expr::LiteralInt(elements.len() as i128));
+                }
                 let type_name = match &obj_val {
                     Expr::LiteralString(s) => strip_type_wrapper(s).to_string(),
                     Expr::Identifier(id) => {
@@ -278,6 +332,12 @@ impl Interpreter {
                         }
                         Ok(Expr::LiteralString(a))
                     }
+                    (Expr::LiteralString(a), "==", Expr::LiteralString(b)) => {
+                        Ok(Expr::LiteralBool(a == b))
+                    }
+                    (Expr::LiteralString(a), "!=", Expr::LiteralString(b)) => {
+                        Ok(Expr::LiteralBool(a != b))
+                    }
                     (Expr::LiteralChar(c), "+", Expr::LiteralString(b)) => {
                         let mut s = c.to_string();
                         s.push_str(&b);
@@ -389,6 +449,42 @@ impl Interpreter {
                     (Expr::LiteralUChar(a), ">=", Expr::LiteralUChar(b)) => {
                         Ok(Expr::LiteralBool(a >= b))
                     }
+                    // Comptime `TokenKind` bags (`{tag, value}`) compare by
+                    // tag against `TokenKind::Variant` name strings.
+                    (l_val, "==" | "!=", r_val)
+                        if (matches!(l_val, Expr::ObjectLiteral(_))
+                            || matches!(r_val, Expr::ObjectLiteral(_)))
+                            && (matches!(l_val, Expr::LiteralString(_))
+                                || matches!(r_val, Expr::LiteralString(_))) =>
+                    {
+                        let l_tag = self.comptime_kind_tag(&l_val);
+                        let r_tag = self.comptime_kind_tag(&r_val);
+                        let l_str = match &l_val {
+                            Expr::LiteralString(s) => Some(s.clone()),
+                            _ => None,
+                        };
+                        let r_str = match &r_val {
+                            Expr::LiteralString(s) => Some(s.clone()),
+                            _ => None,
+                        };
+                        let l_cmp = l_tag.or(l_str);
+                        let r_cmp = r_tag.or(r_str);
+                        match (l_cmp, r_cmp) {
+                            (Some(a), Some(b)) => {
+                                let eq = a == b;
+                                Ok(Expr::LiteralBool(if operator == "==" {
+                                    eq
+                                } else {
+                                    !eq
+                                }))
+                            }
+                            _ => Ok(Expr::BinaryOp {
+                                left: Box::new(l_val),
+                                operator: operator.clone(),
+                                right: Box::new(r_val),
+                            }),
+                        }
+                    }
                     (l_val, op, r_val) => Ok(Expr::BinaryOp {
                         left: Box::new(l_val),
                         operator: op.to_string(),
@@ -413,8 +509,34 @@ impl Interpreter {
                 generics,
                 args,
             } => {
+                // `Some(x)` is a comptime `Option` constructor value, not a
+                // callable function — but its payload must be evaluated so
+                // `opt.get()` unwraps a materialized value.
+                if matches!(&**callee, Expr::Identifier(id) if id == "Some") {
+                    let evaled: Vec<Expr> = args
+                        .iter()
+                        .map(|a| self.eval_expr(a).unwrap_or_else(|_| a.clone()))
+                        .collect();
+                    return Ok(Expr::Call {
+                        callee: callee.clone(),
+                        generics: generics.clone(),
+                        args: evaled,
+                    });
+                }
                 if let Expr::PropertyAccess { object, property } = &**callee {
-                    let obj_val = self.eval_expr(object).unwrap_or_else(|_| *object.clone());
+                    let raw_obj =
+                        self.eval_expr(object).unwrap_or_else(|_| *object.clone());
+                    if let Some(res) = self.eval_option_method(&raw_obj, property, args) {
+                        return Ok(res);
+                    }
+                    let obj_val = unwrap_option(raw_obj);
+                    if (self.in_compile_block || is_comptime_token_array(&obj_val))
+                        && let Expr::ArrayLiteral(elements) = &obj_val
+                        && property == "is_empty"
+                        && args.is_empty()
+                    {
+                        return Ok(Expr::LiteralBool(elements.is_empty()));
+                    }
                     if property == "as_str" {
                         if let Expr::LiteralString(ref s) = obj_val {
                             let clean = s.strip_prefix("__toml_doc:").unwrap_or(s);
@@ -663,6 +785,18 @@ impl Interpreter {
                             }
                         }
                     }
+                    if TYPE_DECL_METHODS.contains(&property.as_str()) {
+                        return self.eval_type_decl_method(&type_name, property, args);
+                    }
+
+                    // General comptime method dispatch for materialized
+                    // values (`Token` bags, attribute `item` values):
+                    // resolves `Type::method` through the function registry.
+                    if let Some(res) =
+                        self.eval_value_method_call(object, &obj_val, property, args)?
+                    {
+                        return Ok(res);
+                    }
                 }
 
                 let target_fn_name = match &**callee {
@@ -807,6 +941,106 @@ impl Interpreter {
                     return Ok(super::builtins::create_comptime_time_expr());
                 }
 
+                if target_fn_name == "@compile::eval" || target_fn_name == "eval" {
+                    if let Some(arg) = args.first() {
+                        let val = self.eval_expr(arg).unwrap_or_else(|_| arg.clone());
+                        let code = match val {
+                            Expr::LiteralString(s) => s,
+                            Expr::TokenStream(ts) => ts.as_str(),
+                            other => self.format_expr_for_print(&other),
+                        };
+                        let stmts = self.tokenstream_to_stmts(
+                            &crate::frontend::lexer::token::TokenStream::raw(
+                                crate::frontend::lexer::token::Span::DUMMY,
+                                code,
+                            ),
+                            true,
+                        )?;
+                        for stmt in &stmts {
+                            self.eval_stmt(stmt)?;
+                        }
+                        return Ok(Expr::LiteralVoid);
+                    }
+                    return Err("@compile::eval requires a code string".to_string());
+                }
+
+                if target_fn_name == "@compile::extract" || target_fn_name == "extract" {
+                    if let Some(arg) = args.first() {
+                        let val = self.eval_expr(arg).unwrap_or_else(|_| arg.clone());
+                        let code = match val {
+                            Expr::LiteralString(s) => s,
+                            Expr::TokenStream(ts) => ts.as_str(),
+                            other => self.format_expr_for_print(&other),
+                        };
+                        let tokens =
+                            crate::frontend::lexer::scanner::Scanner::scan_all(&code);
+                        let mut parser = Parser::new(tokens);
+                        let extracted = parser.parse_expression()?;
+                        return Ok(extracted);
+                    }
+                    return Err("@compile::extract requires a code string".to_string());
+                }
+
+                if target_fn_name == "@compile::ident" || target_fn_name == "ident" {
+                    if let Some(arg) = args.first() {
+                        let val = self.eval_expr(arg).unwrap_or_else(|_| arg.clone());
+                        match val {
+                            Expr::Identifier(name) => return Ok(Expr::Identifier(name)),
+                            Expr::LiteralString(s) => {
+                                let clean = if s.starts_with("type<") && s.ends_with('>') {
+                                    s[5..s.len() - 1].to_string()
+                                } else {
+                                    s
+                                };
+                                return Ok(Expr::Identifier(clean));
+                            }
+                            other => {
+                                return Ok(Expr::Identifier(
+                                    self.format_expr_for_print(&other),
+                                ));
+                            }
+                        }
+                    }
+                    return Err("@compile::ident requires an expression".to_string());
+                }
+
+                if target_fn_name == "@compile::input" {
+                    use std::io::BufRead;
+                    let mut line = String::new();
+                    let _ = std::io::stdin().lock().read_line(&mut line);
+                    return Ok(Expr::LiteralString(line.trim_end().to_string()));
+                }
+
+                if target_fn_name == "@compile::insert_dependency" {
+                    if let Some(arg) = args.first() {
+                        let val = self.eval_expr(arg).unwrap_or_else(|_| arg.clone());
+                        if let Expr::LiteralString(path) = val {
+                            if !self.pending_dependencies.contains(&path) {
+                                self.pending_dependencies.push(path);
+                            }
+                            return Ok(Expr::LiteralVoid);
+                        }
+                    }
+                    return Err(
+                        "@compile::insert_dependency requires a string literal path".to_string(),
+                    );
+                }
+
+                if target_fn_name == "@compile::token_kind"
+                    || target_fn_name == "@compile::token_payload"
+                    || target_fn_name == "@compile::tokenstream_concat"
+                {
+                    let clean = target_fn_name.trim_start_matches("@compile::");
+                    match self.eval_token_intrinsic(clean, args)? {
+                        Some(res) => return Ok(res),
+                        // Arguments not comptime-resolvable yet (e.g. `this`
+                        // inside a method body during the declaration fold
+                        // pass): leave the call unevaluated for real comptime
+                        // execution.
+                        None => return Ok(expr.clone()),
+                    }
+                }
+
                 if target_fn_name == "@compile::get_toml" {
                     if let Some(arg) = args.first() {
                         let val = self.eval_expr(arg).unwrap_or_else(|_| arg.clone());
@@ -917,6 +1151,11 @@ impl Interpreter {
                         current_switch_type: None,
                         current_type: self.current_type.clone(),
                         target_backend: self.target_backend.clone(),
+                        type_decls: self.type_decls.clone(),
+                        attribute_items: self.attribute_items.clone(),
+                        attribute_replacements: self.attribute_replacements.clone(),
+                        pending_dependencies: self.pending_dependencies.clone(),
+                        macro_expand_depth: self.macro_expand_depth,
                     };
                     for (i, param) in params.iter().enumerate() {
                         if let Some(arg_val) = eval_args.get(i) {
@@ -998,6 +1237,11 @@ impl Interpreter {
                             current_switch_type: None,
                             current_type: self.current_type.clone(),
                             target_backend: self.target_backend.clone(),
+                            type_decls: self.type_decls.clone(),
+                            attribute_items: self.attribute_items.clone(),
+                            attribute_replacements: self.attribute_replacements.clone(),
+                            pending_dependencies: self.pending_dependencies.clone(),
+                            macro_expand_depth: self.macro_expand_depth,
                         };
                         for (g_name, g_type) in &generic_map {
                             func_interp.env.define(
@@ -1049,6 +1293,19 @@ impl Interpreter {
                     ));
                 }
 
+                Ok(expr.clone())
+            }
+            Expr::NamespaceAccess {
+                namespace,
+                property,
+            } => {
+                // `TokenKind::Ident` etc. evaluate to their variant name so
+                // comptime `token.kind == TokenKind::Ident` comparisons work.
+                if namespace == "TokenKind"
+                    && let Expr::Identifier(name) = &**property
+                {
+                    return Ok(Expr::LiteralString(name.clone()));
+                }
                 Ok(expr.clone())
             }
             _ => Ok(expr.clone()),
