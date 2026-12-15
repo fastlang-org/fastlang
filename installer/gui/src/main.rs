@@ -713,7 +713,7 @@ mod tests {
         )
         .unwrap();
 
-        assert!(directory.join("collections.fast").is_file());
+        assert!(directory.join("collections/collections.fast").is_file());
         assert!(directory.join("clib/sqlite3.c").is_file());
         assert!(!directory.join("clib/sqlite3.o").exists());
         assert!(copied > 0);
