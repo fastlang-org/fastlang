@@ -13,6 +13,28 @@ use super::tokenstream::{
 };
 
 impl Interpreter {
+    fn compile_print_parts(&mut self, args: &[Expr]) -> Vec<String> {
+        let mut parts = Vec::new();
+        for arg in args {
+            let value = match arg {
+                Expr::Spread { operand, .. } => self
+                    .eval_expr(operand)
+                    .unwrap_or_else(|_| (**operand).clone()),
+                _ => self.eval_expr(arg).unwrap_or_else(|_| arg.clone()),
+            };
+            if let Expr::ArrayLiteral(elements) = value {
+                parts.extend(
+                    elements
+                        .iter()
+                        .map(|element| self.format_expr_for_print(element)),
+                );
+            } else {
+                parts.push(self.format_expr_for_print(&value));
+            }
+        }
+        parts
+    }
+
     pub fn eval_expr(&mut self, expr: &Expr) -> Result<Expr, String> {
         match expr {
             Expr::LiteralInt(_)
@@ -814,6 +836,19 @@ impl Interpreter {
                     _ => self.format_expr_for_print(callee),
                 };
 
+                if target_fn_name == "@compile::backend" {
+                    let backend =
+                        if self.in_compile_block || self.target_backend == "interpreter" {
+                            "Interpreter"
+                        } else if self.target_backend == "c99" {
+                            "C99"
+                        } else if self.target_backend == "cranelift" {
+                            "Cranelift"
+                        } else {
+                            "Cpp"
+                        };
+                    return Ok(Expr::LiteralString(backend.to_string()));
+                }
                 if target_fn_name == "@compile::typeof" || target_fn_name == "typeof" {
                     if let Some(arg) = args.first() {
                         let t = self.fastlang_typeof(arg);
@@ -836,18 +871,11 @@ impl Interpreter {
                     return Ok(expr.clone());
                 }
                 if target_fn_name == "@compile::print" {
-                    let mut parts = Vec::new();
-                    for arg in args {
-                        let val = self.eval_expr(arg).unwrap_or_else(|_| arg.clone());
-                        if let Expr::ArrayLiteral(elems) = val {
-                            for elem in elems {
-                                parts.push(self.format_expr_for_print(&elem));
-                            }
-                        } else {
-                            parts.push(self.format_expr_for_print(&val));
-                        }
-                    }
-                    println!("{}", parts.join(" "));
+                    print!("{}", self.compile_print_parts(args).join(" "));
+                    return Ok(Expr::LiteralVoid);
+                }
+                if target_fn_name == "@compile::print_line" {
+                    println!("{}", self.compile_print_parts(args).join(" "));
                     return Ok(Expr::LiteralVoid);
                 }
 
@@ -1114,6 +1142,7 @@ impl Interpreter {
 
                 if target_fn_name.starts_with("@compile::")
                     && !self.functions.contains_key(&target_fn_name)
+                    && !self.compile_functions.contains_key(&target_fn_name)
                 {
                     let clean = target_fn_name.trim_start_matches("@compile::");
                     if !CompilerIntrinsics::is_compile_member(clean) {
@@ -1139,6 +1168,7 @@ impl Interpreter {
                     let mut micro_interp = Interpreter {
                         env: InterpreterEnv::with_parent(self.env.clone()),
                         functions: self.functions.clone(),
+                        compile_functions: self.compile_functions.clone(),
                         macros: self.macros.clone(),
                         macro_aliases: self.macro_aliases.clone(),
                         macro_hygiene_id: self.macro_hygiene_id,
@@ -1190,14 +1220,21 @@ impl Interpreter {
                     generics
                 };
 
-                let found_fn_decl = self
-                    .functions
-                    .get(&base_fn_name)
-                    .cloned()
-                    .or_else(|| self.functions.get(&target_fn_name).cloned());
-
                 let is_comptime_call =
                     base_fn_name.starts_with("@compile::") || self.in_compile_block;
+                let found_fn_decl = if is_comptime_call {
+                    self.compile_functions
+                        .get(&base_fn_name)
+                        .cloned()
+                        .or_else(|| self.compile_functions.get(&target_fn_name).cloned())
+                        .or_else(|| self.functions.get(&base_fn_name).cloned())
+                        .or_else(|| self.functions.get(&target_fn_name).cloned())
+                } else {
+                    self.functions
+                        .get(&base_fn_name)
+                        .cloned()
+                        .or_else(|| self.functions.get(&target_fn_name).cloned())
+                };
                 let can_eval = is_comptime_call || {
                     if let Some((_, _, body)) = &found_fn_decl {
                         detect_execution_mode(body) == ExecutionMode::FullyCompilable
@@ -1225,6 +1262,7 @@ impl Interpreter {
                         let mut func_interp = Interpreter {
                             env: InterpreterEnv::with_parent(self.env.clone()),
                             functions: self.functions.clone(),
+                            compile_functions: self.compile_functions.clone(),
                             macros: self.macros.clone(),
                             macro_aliases: self.macro_aliases.clone(),
                             macro_hygiene_id: self.macro_hygiene_id,
@@ -1299,6 +1337,11 @@ impl Interpreter {
                 namespace,
                 property,
             } => {
+                if namespace == "Backend"
+                    && let Expr::Identifier(name) = &**property
+                {
+                    return Ok(Expr::LiteralString(name.clone()));
+                }
                 // `TokenKind::Ident` etc. evaluate to their variant name so
                 // comptime `token.kind == TokenKind::Ident` comparisons work.
                 if namespace == "TokenKind"

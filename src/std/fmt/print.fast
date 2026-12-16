@@ -19,7 +19,7 @@ public fn print<...T>(...args: ...T) -> void {
         }
     }(args);
     if (@compile::backend() == Backend::Interpreter) {
-        @compile::print_line(...args);
+        @compile::print(...args);
     } else {
         @c::fast_print(...args);
     }

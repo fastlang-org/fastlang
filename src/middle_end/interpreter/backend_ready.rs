@@ -29,7 +29,8 @@ fn is_swept_decl(decl: &Decl) -> bool {
 }
 
 fn is_swept_stmt(stmt: &Stmt) -> bool {
-    matches!(stmt, Stmt::Declaration(decl) if is_swept_decl(decl))
+    matches!(stmt, Stmt::CompileValidation { .. })
+        || matches!(stmt, Stmt::Declaration(decl) if is_swept_decl(decl))
 }
 
 fn sweep_decl_list(decls: &mut Vec<Decl>) {
@@ -392,17 +393,11 @@ fn check_stmt(stmt: &Stmt, in_function_body: bool, generic: bool) -> Result<(), 
         }
         Stmt::Declaration(decl) => check_decl(decl, generic),
         Stmt::CompileValidation { body, args } => {
-            if !in_function_body {
-                return Err(internal_error(
-                    "Stmt::CompileValidation",
-                    "compile validation outside a function body was not evaluated and stripped",
-                ));
-            }
-            // By-design survivor: evaluated per call by the interpreter
-            // (with or without arguments), dropped by backends. Body/args
-            // are not backend code.
-            let _ = (body, args);
-            Ok(())
+            let _ = (body, args, in_function_body);
+            Err(internal_error(
+                "Stmt::CompileValidation",
+                "compile validation survived the compile-time expansion sweep",
+            ))
         }
         Stmt::CaseStmt { option, set, body } => {
             check_expr(option, generic)?;

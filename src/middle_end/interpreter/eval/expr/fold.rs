@@ -38,6 +38,9 @@ impl Interpreter {
                         if let Some(expanded) =
                             self.try_expand_access_handle(left, prop_name, handle_name)?
                         {
+                            if expanded == *expr {
+                                return Ok(());
+                            }
                             *expr = expanded;
                             return self.fold_expr(expr);
                         }
@@ -51,11 +54,15 @@ impl Interpreter {
                         if let Some(expanded) =
                             self.try_expand_access_handle(left, prop_name, handle_name)?
                         {
-                            *expr = Expr::Call {
+                            let rewritten = Expr::Call {
                                 callee: Box::new(expanded),
                                 generics: generics.clone(),
                                 args: args.clone(),
                             };
+                            if rewritten == *expr {
+                                return Ok(());
+                            }
+                            *expr = rewritten;
                             return self.fold_expr(expr);
                         }
                     }
@@ -150,6 +157,9 @@ impl Interpreter {
                     if let Some(expanded) =
                         self.try_expand_access_handle(object, handle_name, "handle_access")?
                     {
+                        if expanded == *expr {
+                            return Ok(());
+                        }
                         *expr = expanded;
                         return self.fold_expr(expr);
                     }
@@ -162,17 +172,16 @@ impl Interpreter {
                 if namespace == "@compile" {
                     if let Expr::Identifier(prop_name) = &**property {
                         if prop_name == "backend" {
-                            let variant = if self.in_compile_block || self.target_backend == "interpreter" {
-                                "Interpreter"
-                            } else if self.target_backend == "cranelift" {
-                                "Cranelift"
-                            } else if self.target_backend == "c99" {
-                                "C99"
-                            } else if self.target_backend == "interpreter" {
-                                "Interpreter"
-                            } else {
-                                "Cpp"
-                            };
+                            let variant =
+                                if self.in_compile_block || self.target_backend == "interpreter" {
+                                    "Interpreter"
+                                } else if self.target_backend == "cranelift" {
+                                    "Cranelift"
+                                } else if self.target_backend == "c99" {
+                                    "C99"
+                                } else {
+                                    "Cpp"
+                                };
                             *expr = Expr::NamespaceAccess {
                                 namespace: "Backend".to_string(),
                                 property: Box::new(Expr::Identifier(variant.to_string())),
@@ -203,6 +212,9 @@ impl Interpreter {
                     if let Some(expanded) =
                         self.try_expand_access_handle(&obj_expr, prop_name, "namespace_access")?
                     {
+                        if expanded == *expr {
+                            return Ok(());
+                        }
                         *expr = expanded;
                         return self.fold_expr(expr);
                     }
@@ -262,6 +274,7 @@ impl Interpreter {
                                 let mut val_interp = Interpreter {
                                     env: InterpreterEnv::with_parent(self.env.clone()),
                                     functions: self.functions.clone(),
+                                    compile_functions: self.compile_functions.clone(),
                                     macros: self.macros.clone(),
                                     macro_aliases: self.macro_aliases.clone(),
                                     macro_hygiene_id: self.macro_hygiene_id,
@@ -323,6 +336,9 @@ impl Interpreter {
                 if let Some(expanded) =
                     self.try_expand_access_handle(object, property, "property_access")?
                 {
+                    if expanded == *expr {
+                        return Ok(());
+                    }
                     *expr = expanded;
                     return self.fold_expr(expr);
                 }
@@ -470,6 +486,26 @@ impl Interpreter {
                 generics,
                 args,
             } => {
+                let runtime_intrinsic_name = match &**callee {
+                    Expr::NamespaceAccess {
+                        namespace,
+                        property,
+                    } => match &**property {
+                        Expr::Identifier(property) => Some(format!("{namespace}::{property}")),
+                        _ => None,
+                    },
+                    Expr::Identifier(name) => Some(name.clone()),
+                    _ => None,
+                };
+                let is_runtime_intrinsic = runtime_intrinsic_name
+                    .as_deref()
+                    .is_some_and(|name| {
+                        crate::middle_end::interpreter::resolve_native_intrinsic(name).is_some()
+                    });
+                if self.in_function_body && !self.in_compile_block && is_runtime_intrinsic {
+                    return Ok(());
+                }
+
                 for a in args.iter_mut() {
                     self.fold_expr(a)?;
                 }
@@ -482,14 +518,14 @@ impl Interpreter {
                     if namespace == "@compile" {
                         if let Expr::Identifier(prop_name) = &**property {
                             if prop_name == "backend" {
-                            let variant = if self.in_compile_block || self.target_backend == "interpreter" {
-                                "Interpreter"
-                            } else if self.target_backend == "cranelift" {
+                                let variant = if self.in_compile_block
+                                    || self.target_backend == "interpreter"
+                                {
+                                    "Interpreter"
+                                } else if self.target_backend == "cranelift" {
                                     "Cranelift"
                                 } else if self.target_backend == "c99" {
                                     "C99"
-                                } else if self.target_backend == "interpreter" {
-                                    "Interpreter"
                                 } else {
                                     "Cpp"
                                 };
@@ -1036,6 +1072,7 @@ impl Interpreter {
                     let mut cond_interp = Interpreter {
                         env: InterpreterEnv::with_parent(self.env.clone()),
                         functions: self.functions.clone(),
+                        compile_functions: self.compile_functions.clone(),
                         macros: self.macros.clone(),
                         macro_aliases: self.macro_aliases.clone(),
                         macro_hygiene_id: self.macro_hygiene_id,
@@ -1145,6 +1182,7 @@ impl Interpreter {
                                 let mut val_interp = Interpreter {
                                     env: InterpreterEnv::with_parent(self.env.clone()),
                                     functions: self.functions.clone(),
+                                    compile_functions: self.compile_functions.clone(),
                                     macros: self.macros.clone(),
                                     macro_aliases: self.macro_aliases.clone(),
                                     macro_hygiene_id: self.macro_hygiene_id,
@@ -1342,6 +1380,9 @@ impl Interpreter {
                     &text,
                     &std::collections::HashMap::new(),
                 )?;
+                if converted == *expr {
+                    return Ok(());
+                }
                 *expr = converted;
                 self.fold_expr(expr)?;
             }

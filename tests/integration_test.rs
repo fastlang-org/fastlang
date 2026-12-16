@@ -75,6 +75,59 @@ fn run_fixture_with_timeout(
     ))
 }
 
+fn run_fixture_with_stdin_open(
+    mut command: Command,
+    timeout: Duration,
+) -> std::io::Result<(Output, bool)> {
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let stdin = child.stdin.take().expect("fixture stdin was not piped");
+    let deadline = Instant::now() + timeout;
+    let mut timed_out = false;
+    loop {
+        if child.try_wait()?.is_some() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            timed_out = true;
+            #[cfg(windows)]
+            {
+                let pid = child.id().to_string();
+                let _ = Command::new("taskkill")
+                    .args(["/F", "/T", "/PID", pid.as_str()])
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .status();
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            break;
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop(stdin);
+    let output = child.wait_with_output()?;
+    Ok((output, timed_out))
+}
+
+fn missing_expected_line(output: &str, expected: &[String]) -> Option<String> {
+    let actual_lines: Vec<&str> = output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let mut expected_idx = 0;
+    for actual in actual_lines {
+        if expected_idx < expected.len() && actual == expected[expected_idx] {
+            expected_idx += 1;
+        }
+    }
+    expected.get(expected_idx).cloned()
+}
+
 #[test]
 fn run_all_fs_tests() {
     let backend = std::env::var("FASTLANG_BACKEND").unwrap_or_else(|_| "cpp".to_string());
@@ -120,13 +173,7 @@ fn run_c99_parity_tests() {
 #[test]
 fn run_interpreter_parity_tests() {
     let skip_web = std::env::var("FASTLANG_RUN_WEB_TESTS").is_err();
-    run_directory_tests_with_options(
-        Path::new("tests"),
-        "i",
-        1,
-        skip_web,
-        Duration::from_secs(3),
-    );
+    run_directory_tests_with_options(Path::new("tests"), "i", 1, skip_web, Duration::from_secs(3));
 }
 #[test]
 fn run_cranelift_aot_tests() {
@@ -508,7 +555,10 @@ fn run_directory_tests_with_options(
         for path in chunk {
             fixture_index += 1;
             if fixture_index == 1 || fixture_index.is_multiple_of(25) {
-                eprintln!("[parity] starting fixture {fixture_index}/{}", entries.len());
+                eprintln!(
+                    "[parity] starting fixture {fixture_index}/{}",
+                    entries.len()
+                );
             }
             let path = path.clone();
             let ext = path.extension().and_then(|s| s.to_str());
@@ -671,6 +721,7 @@ Stderr:
                     } else {
                         let content = fs::read_to_string(&path).unwrap();
                         let mut expected_lines = Vec::new();
+                        let mut compiler_expected_lines = Vec::new();
                         let mut input_lines = Vec::new();
                         let mut manual_run = false;
                         let mut in_block_comment = false;
@@ -692,24 +743,39 @@ Stderr:
                             if let Some(idx) = line.find("// EXPECT:") {
                                 expected_lines.push(line[idx + 10..].trim().to_string());
                             }
+                            if let Some(idx) = line.find("// COMPILER_EXPECT:") {
+                                compiler_expected_lines
+                                    .push(line[idx + 19..].trim().to_string());
+                            }
                             if let Some(idx) = line.find("// INPUT:") {
                                 input_lines.push(line[idx + 9..].trim().to_string());
                             }
                         }
 
-                        if !build_exe.exists() {
+                        let compiler_stdout = String::from_utf8_lossy(&output.stdout);
+                        if let Some(missing) =
+                            missing_expected_line(&compiler_stdout, &compiler_expected_lines)
+                        {
+                            local_log.push_str(&format!(
+                                "\n FAILED (Compiler Output Mismatch): {}\nExpected to find compiler output: '{}'\nCompiler output:\n{}\n",
+                                filename, missing, compiler_stdout
+                            ));
+                            is_success = false;
+                        }
+
+                        if is_success && !build_exe.exists() {
                             local_log.push_str(&format!(
                                 "\n FAILED (Executable Not Found): {} (expected {:?})\n",
                                 filename, build_exe
                             ));
                             is_success = false;
-                        } else if manual_run {
+                        } else if is_success && manual_run {
                             local_log.push_str(&format!(
                                 " PASSED (Compilation Verified / Manual Run Server): {}\n",
                                 filename
                             ));
                             is_success = true;
-                        } else {
+                        } else if is_success {
                             let input_data = if input_lines.is_empty() {
                                 None
                             } else {
@@ -831,6 +897,165 @@ Actual Output:
     }
 }
 
+#[test]
+fn cli_version_flags_and_flag_validation() {
+    let fast_bin = env!("CARGO_BIN_EXE_fast_lang");
+    let expected_version = format!("fast_lang {}\n", env!("CARGO_PKG_VERSION"));
+
+    for flag in ["--version", "--v", "-v"] {
+        let output = Command::new(fast_bin)
+            .arg(flag)
+            .output()
+            .unwrap_or_else(|error| panic!("failed to run {flag}: {error}"));
+        assert!(output.status.success(), "{flag} failed");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected_version);
+        assert!(output.stderr.is_empty());
+    }
+
+    let fixture = "tests/13_compile_validation.fast";
+    let unknown = Command::new(fast_bin)
+        .arg("run")
+        .arg(fixture)
+        .arg("--not-a-real-flag")
+        .output()
+        .expect("failed to run unknown-flag check");
+    assert!(!unknown.status.success());
+    assert!(
+        String::from_utf8_lossy(&unknown.stderr)
+            .contains("CLI Error: Unsupported flag '--not-a-real-flag'")
+    );
+
+    let incompatible = Command::new(fast_bin)
+        .arg("run")
+        .arg(fixture)
+        .arg("--backend")
+        .arg("i")
+        .arg("--emit-cpp")
+        .output()
+        .expect("failed to run backend compatibility check");
+    assert!(!incompatible.status.success());
+    assert!(
+        String::from_utf8_lossy(&incompatible.stderr)
+            .contains("CLI Error: Flag '--emit-cpp' is not supported by backend 'interpreter'")
+    );
+}
+
+fn expected_directive_lines(content: &str, directive: &str) -> Vec<String> {
+    content
+        .lines()
+        .filter_map(|line| {
+            line.find(directive)
+                .map(|index| line[index + directive.len()..].trim().to_string())
+        })
+        .collect()
+}
+
+#[test]
+fn compile_validation_runs_on_all_backends() {
+    let fast_bin = env!("CARGO_BIN_EXE_fast_lang");
+    let fixture = Path::new("tests/13_compile_validation.fast");
+    let content = fs::read_to_string(fixture).expect("failed to read compile-validation fixture");
+    let expected_compile = expected_directive_lines(&content, "// COMPILER_EXPECT:");
+    let expected_runtime = expected_directive_lines(&content, "// EXPECT:");
+    assert!(
+        !expected_compile.is_empty(),
+        "fixture needs compiler expectations"
+    );
+    assert!(
+        !expected_runtime.is_empty(),
+        "fixture needs runtime expectations"
+    );
+
+    for backend in ["i", "c99", "cpp"] {
+        if backend == "i" {
+            let mut command = Command::new(fast_bin);
+            command.arg("run").arg(fixture).arg("-b").arg(backend);
+            let (output, timed_out) = run_fixture_with_stdin_open(command, Duration::from_secs(60))
+                .unwrap_or_else(|error| panic!("failed to run backend {backend}: {error}"));
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(!timed_out, "backend {backend} timed out\nstdout:\n{stdout}");
+            assert!(
+                output.status.success(),
+                "backend {backend} failed\nstdout:\n{stdout}\nstderr:\n{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+
+            let lines: Vec<&str> = stdout.lines().collect();
+            let runtime_start = lines
+                .iter()
+                .position(|line| {
+                    expected_runtime
+                        .iter()
+                        .any(|expected| line.trim() == expected)
+                })
+                .expect("interpreter output did not contain runtime expectation");
+            let compiler_stdout = lines[..runtime_start].join("\n");
+            let runtime_stdout = lines[runtime_start..].join("\n");
+            assert_eq!(
+                missing_expected_line(&compiler_stdout, &expected_compile),
+                None,
+                "backend {backend} compiler output did not match directives:\n{compiler_stdout}"
+            );
+            assert_eq!(
+                missing_expected_line(&runtime_stdout, &expected_runtime),
+                None,
+                "backend {backend} runtime output did not match directives:\n{runtime_stdout}"
+            );
+        } else {
+            let build_dir = fixture
+                .parent()
+                .unwrap_or(Path::new("tests"))
+                .join("build")
+                .join(format!("compile_validation_{}", std::process::id()));
+            fs::create_dir_all(&build_dir).expect("failed to create validation build directory");
+            let executable = build_dir.join("compile_validation.exe");
+            let mut compile_command = Command::new(fast_bin);
+            compile_command
+                .arg(fixture)
+                .arg("-b")
+                .arg(backend)
+                .arg("-o")
+                .arg(&executable);
+            let (compile_output, timed_out) =
+                run_fixture_with_timeout(compile_command, None, Duration::from_secs(120))
+                    .unwrap_or_else(|error| panic!("failed to compile backend {backend}: {error}"));
+            let compiler_stdout = String::from_utf8_lossy(&compile_output.stdout);
+            assert!(
+                !timed_out && compile_output.status.success(),
+                "backend {backend} compilation failed or timed out\nstdout:\n{compiler_stdout}\nstderr:\n{}",
+                String::from_utf8_lossy(&compile_output.stderr)
+            );
+            assert_eq!(
+                missing_expected_line(&compiler_stdout, &expected_compile),
+                None,
+                "backend {backend} compiler output did not match directives:\n{compiler_stdout}"
+            );
+
+            let (runtime_output, timed_out) =
+                run_fixture_with_timeout(Command::new(&executable), None, Duration::from_secs(30))
+                    .unwrap_or_else(|error| panic!("failed to execute backend {backend}: {error}"));
+            let runtime_stdout = String::from_utf8_lossy(&runtime_output.stdout);
+            assert!(
+                !timed_out && runtime_output.status.success(),
+                "backend {backend} execution failed or timed out\nstdout:\n{runtime_stdout}\nstderr:\n{}",
+                String::from_utf8_lossy(&runtime_output.stderr)
+            );
+            assert_eq!(
+                missing_expected_line(&runtime_stdout, &expected_runtime),
+                None,
+                "backend {backend} runtime output did not match directives:\n{runtime_stdout}"
+            );
+            let _ = fs::remove_file(executable);
+        }
+    }
+    let build_dir = fixture
+        .parent()
+        .unwrap_or(Path::new("tests"))
+        .join("build")
+        .join(format!("compile_validation_{}", std::process::id()));
+    let _ = fs::remove_dir_all(build_dir);
+}
+
 /// C99 backend test runner: compiles and runs every `.fast` program in
 /// `tests/c99/` via `--backend c99`. For each passing test it asserts stdout
 /// matches `--backend cpp` byte-for-byte where the cpp backend supports the
@@ -875,10 +1100,11 @@ fn run_all_c99_tests() {
             .arg(&c99_exe);
         // The all-stdlib coverage fixture imports every src/std module and
         // needs a larger compile budget than the focused fixtures.
+        // Generated C compilation and linking can take over 20 seconds on Windows.
         let compile_timeout = if filename == "48_std_coverage.fast" {
             Duration::from_secs(90)
         } else {
-            Duration::from_secs(20)
+            Duration::from_secs(60)
         };
         let (c99, compile_timed_out) = run_fixture_with_timeout(c99_command, None, compile_timeout)
             .expect("failed to run c99 compiler");

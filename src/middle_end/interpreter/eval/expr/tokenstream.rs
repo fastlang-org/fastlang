@@ -525,6 +525,7 @@ impl Interpreter {
         let mut func_interp = Interpreter {
             env: InterpreterEnv::with_parent(self.env.clone()),
             functions: self.functions.clone(),
+            compile_functions: self.compile_functions.clone(),
             macros: self.macros.clone(),
             macro_aliases: self.macro_aliases.clone(),
             macro_hygiene_id: self.macro_hygiene_id,

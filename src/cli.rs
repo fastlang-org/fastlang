@@ -11,9 +11,17 @@ use crate::project::{
 
 pub fn print_help() {
     println!(
-        r#"FastLang Compiler (fast / fast_lang) v{}
-High-performance compiled language with fine-grained memory management and explicit scopes.
-
+        r#"
+                []_[]
+                | ^^|__
+                (    __)     FastLang Compiler (fast / fast_lang) v{}
+                /   /
+    ___________/   /
+  ~(              /
+   (              )
+   (   ) )  (   ) )
+    \ / /    \ / /
+     " "      " "
 USAGE:
     fast [SUBCOMMAND] [OPTIONS]
     fast [OPTIONS] <SOURCE_FILE> [-- <ARGS>...]
@@ -35,7 +43,8 @@ ARGUMENTS:
 
 OPTIONS:
     -h, --help, -help              Print this help information and exit
-    -d, --debug, -v, --verbose     Enable verbose debug and compilation trace output
+    -d, --debug, --verbose         Enable verbose debug and compilation trace output
+    -v, --v, --version             Print compiler version and exit
     --debug-error, --debug-errors  Accumulate and report all semantic errors without generating code
     --timings                      Print compiler pipeline timings to stderr
     -o, --output <PATH>            Specify output binary or build directory path
@@ -668,7 +677,7 @@ pub struct CliOptions {
     pub is_module_project: bool,
 }
 
-pub fn parse_cli(args: &[String]) -> CliOptions {
+pub fn parse_cli(args: &[String]) -> Result<CliOptions, String> {
     let mut run_after_compile = false;
     let mut is_build_cmd = false;
     let mut i = 1;
@@ -773,11 +782,7 @@ pub fn parse_cli(args: &[String]) -> CliOptions {
             } else {
                 i += 1;
             }
-        } else if args[i] == "--debug"
-            || args[i] == "-d"
-            || args[i] == "--verbose"
-            || args[i] == "-v"
-        {
+        } else if args[i] == "--debug" || args[i] == "-d" || args[i] == "--verbose" {
             debug = true;
             i += 1;
         } else if args[i] == "--debug-error" || args[i] == "--debug-errors" {
@@ -811,6 +816,9 @@ pub fn parse_cli(args: &[String]) -> CliOptions {
             run_args.push(args[i].clone());
             i += 1;
         } else {
+            if args[i].starts_with('-') {
+                return Err(format!("CLI Error: Unsupported flag '{}'", args[i]));
+            }
             i += 1;
         }
     }
@@ -849,6 +857,7 @@ pub fn parse_cli(args: &[String]) -> CliOptions {
         .unwrap_or_else(|| "cpp".to_string());
     let backend = match requested_backend.as_str() {
         "i" | "interp" => "interpreter".to_string(),
+        "native" => "cranelift".to_string(),
         // A manifest backend is an explicit project policy (the scaffold
         // currently records C++), so preserve it.  Standalone scripts and
         // projects without a backend declaration default to the Value
@@ -860,9 +869,29 @@ pub fn parse_cli(args: &[String]) -> CliOptions {
                 .as_ref()
                 .and_then(|manifest| manifest.package.backend.as_ref())
                 .is_none()
-            && (run_after_compile || custom_output.is_none()) => "interpreter".to_string(),
+            && (run_after_compile || custom_output.is_none()) =>
+        {
+            "interpreter".to_string()
+        }
         _ => requested_backend,
     };
+
+    if !matches!(
+        backend.as_str(),
+        "interpreter" | "c99" | "cpp" | "cranelift"
+    ) {
+        return Err(format!("CLI Error: Unsupported backend '{backend}'"));
+    }
+    if emit_cpp && !matches!(backend.as_str(), "c99" | "cpp") {
+        return Err(format!(
+            "CLI Error: Flag '--emit-cpp' is not supported by backend '{backend}'"
+        ));
+    }
+    if use_aot && backend != "cranelift" {
+        return Err(format!(
+            "CLI Error: Flag '--aot' is not supported by backend '{backend}'"
+        ));
+    }
 
     if custom_output.is_some() && backend == "cranelift" {
         use_aot = true;
@@ -886,7 +915,7 @@ pub fn parse_cli(args: &[String]) -> CliOptions {
         exit(1);
     }
 
-    CliOptions {
+    Ok(CliOptions {
         path,
         manifest_info,
         manifest,
@@ -914,5 +943,5 @@ pub fn parse_cli(args: &[String]) -> CliOptions {
         run_args,
         is_test_file,
         is_module_project,
-    }
+    })
 }

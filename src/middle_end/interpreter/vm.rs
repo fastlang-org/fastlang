@@ -156,6 +156,9 @@ impl ValueInterpreter {
                 Ok(ControlFlow::Normal(Value::Void))
             }
             Stmt::TryCatchStmt { try_block, .. } => self.eval_block(try_block, frame),
+            Stmt::CompileValidation { .. } => Err(InterpreterError::new(
+                "unexpanded compile-validation block reached runtime",
+            )),
             _ => Ok(ControlFlow::Normal(Value::Void)),
         }
     }
@@ -295,12 +298,12 @@ impl ValueInterpreter {
     }
 
     fn call_named(&mut self, name: &str, args: Vec<Value>) -> Result<Value, InterpreterError> {
-        if name == "@compile::backend" {
-            return Ok(Value::Enum {
-                enum_name: "Backend".to_string(),
-                variant: "Interpreter".to_string(),
-                payload: Vec::new(),
-            });
+        if name.starts_with("@compile::")
+            && crate::middle_end::interpreter::resolve_native_intrinsic(name).is_none()
+        {
+            return Err(InterpreterError::unsupported(format!(
+                "unexpanded compile-time call '{name}' reached runtime"
+            )));
         }
         match crate::middle_end::interpreter::resolve_native_intrinsic(name) {
             Some(crate::middle_end::interpreter::NativeIntrinsic::Print | crate::middle_end::interpreter::NativeIntrinsic::Println) => {

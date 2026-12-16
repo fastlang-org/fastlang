@@ -258,6 +258,7 @@ pub(crate) fn expr_contains_this(expr: &Expr) -> bool {
 pub struct Interpreter {
     pub env: InterpreterEnv,
     pub functions: HashMap<String, (Vec<BaseType>, Vec<Param>, Vec<Stmt>)>,
+    pub compile_functions: HashMap<String, (Vec<BaseType>, Vec<Param>, Vec<Stmt>)>,
     pub macros: HashMap<String, Vec<(Vec<Param>, Vec<Stmt>)>>,
     pub macro_aliases: HashMap<String, String>,
     pub macro_hygiene_id: u64,
@@ -297,6 +298,7 @@ impl Interpreter {
         Self {
             env: InterpreterEnv::new(),
             functions: HashMap::new(),
+            compile_functions: HashMap::new(),
             macros: HashMap::new(),
             macro_aliases: HashMap::new(),
             macro_hygiene_id: 0,
@@ -315,6 +317,10 @@ impl Interpreter {
             pending_dependencies: Vec::new(),
             macro_expand_depth: 0,
         }
+    }
+
+    pub fn snapshot_compile_functions(&mut self) {
+        self.compile_functions = self.functions.clone();
     }
 
     pub fn load_from_program(

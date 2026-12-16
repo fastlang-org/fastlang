@@ -1,8 +1,11 @@
-import std::fmt::*;
+import @c "stdio.h";
+extern @c "stdio.h" :: {
+    fn puts(text: char[]) -> int32;
+}
 fn test() -> void {
-  @compile {
-    println("test");
-  }();
+    @compile {
+        @c::puts("test");
+    }();
 }
 fn main() -> int32 {
     test();

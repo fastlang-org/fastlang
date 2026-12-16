@@ -36,59 +36,110 @@ fn compile_c_translation_units(
         return Ok(Vec::new());
     }
     let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let results = std::sync::Arc::new(std::sync::Mutex::new(Vec::<Result<std::path::PathBuf, String>>::new()));
-    let worker_count = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(jobs.len());
+    let results = std::sync::Arc::new(std::sync::Mutex::new(Vec::<
+        Result<std::path::PathBuf, String>,
+    >::new()));
+    let worker_count = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4)
+        .min(jobs.len());
     std::thread::scope(|scope| {
         let jobs_ref = &jobs;
         for _ in 0..worker_count {
             let next = std::sync::Arc::clone(&next);
             let results = std::sync::Arc::clone(&results);
-            scope.spawn(move || loop {
-                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some((source, object)) = jobs_ref.get(index) else { break; };
-                let mut bytes = match std::fs::read(source) {
-                    Ok(bytes) => bytes,
-                    Err(error) => {
-                        results.lock().unwrap().push(Err(format!("Could not read {}: {error}", source.display())));
+            scope.spawn(move || {
+                loop {
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some((source, object)) = jobs_ref.get(index) else {
+                        break;
+                    };
+                    let mut bytes = match std::fs::read(source) {
+                        Ok(bytes) => bytes,
+                        Err(error) => {
+                            results
+                                .lock()
+                                .unwrap()
+                                .push(Err(format!("Could not read {}: {error}", source.display())));
+                            continue;
+                        }
+                    };
+                    let source_text = String::from_utf8_lossy(&bytes).into_owned();
+                    for line in source_text.lines() {
+                        let Some(header) = line
+                            .trim()
+                            .strip_prefix("#include \"")
+                            .and_then(|s| s.strip_suffix('"'))
+                        else {
+                            continue;
+                        };
+                        let mut candidates = Vec::new();
+                        if let Some(parent) = source.parent() {
+                            candidates.push(parent.join(header));
+                        }
+                        for flag in flags {
+                            if let Some(dir) = flag.strip_prefix("-I") {
+                                candidates.push(std::path::PathBuf::from(dir).join(header));
+                            }
+                        }
+                        for candidate in candidates {
+                            if let Ok(header_bytes) = std::fs::read(candidate) {
+                                bytes.extend(header_bytes);
+                                break;
+                            }
+                        }
+                    }
+                    bytes.extend_from_slice(compiler.as_bytes());
+                    for flag in flags {
+                        bytes.extend_from_slice(flag.as_bytes());
+                        bytes.push(0);
+                    }
+                    let mut hash = 0xcbf29ce484222325u64;
+                    for byte in bytes {
+                        hash ^= u64::from(byte);
+                        hash = hash.wrapping_mul(0x100000001b3);
+                    }
+                    let digest = format!("{hash:016x}");
+                    let hash_path = object.with_extension("o.hash");
+                    if object.is_file()
+                        && std::fs::read_to_string(&hash_path).is_ok_and(|old| old.trim() == digest)
+                    {
+                        results.lock().unwrap().push(Ok(object.clone()));
                         continue;
                     }
-                };
-                let source_text = String::from_utf8_lossy(&bytes).into_owned();
-                for line in source_text.lines() {
-                    let Some(header) = line.trim().strip_prefix("#include \"").and_then(|s| s.strip_suffix('"')) else { continue; };
-                    let mut candidates = Vec::new();
-                    if let Some(parent) = source.parent() { candidates.push(parent.join(header)); }
-                    for flag in flags {
-                        if let Some(dir) = flag.strip_prefix("-I") { candidates.push(std::path::PathBuf::from(dir).join(header)); }
-                    }
-                    for candidate in candidates {
-                        if let Ok(header_bytes) = std::fs::read(candidate) { bytes.extend(header_bytes); break; }
-                    }
+                    let temporary_object =
+                        object.with_extension(format!("o.tmp.{}.{}", std::process::id(), index));
+                    let result = std::process::Command::new(compiler)
+                        .arg("-c")
+                        .arg(source)
+                        .args(flags)
+                        .arg("-o")
+                        .arg(&temporary_object)
+                        .status()
+                        .map_err(|error| format!("Could not compile {}: {error}", source.display()))
+                        .and_then(|status| {
+                            if status.success() {
+                                Ok(())
+                            } else {
+                                Err(format!("C compilation failed for {}", source.display()))
+                            }
+                        })
+                        .and_then(|_| {
+                            if object.exists() {
+                                let _ = std::fs::remove_file(object);
+                            }
+                            std::fs::rename(&temporary_object, object).map_err(|error| {
+                                format!("Could not install {}: {error}", object.display())
+                            })
+                        })
+                        .and_then(|_| {
+                            std::fs::write(&hash_path, digest).map_err(|error| {
+                                format!("Could not write {}: {error}", hash_path.display())
+                            })
+                        })
+                        .map(|_| object.clone());
+                    results.lock().unwrap().push(result);
                 }
-                bytes.extend_from_slice(compiler.as_bytes());
-                for flag in flags { bytes.extend_from_slice(flag.as_bytes()); bytes.push(0); }
-                let mut hash = 0xcbf29ce484222325u64;
-                for byte in bytes { hash ^= u64::from(byte); hash = hash.wrapping_mul(0x100000001b3); }
-                let digest = format!("{hash:016x}");
-                let hash_path = object.with_extension("o.hash");
-                if object.is_file() && std::fs::read_to_string(&hash_path).is_ok_and(|old| old.trim() == digest) {
-                    results.lock().unwrap().push(Ok(object.clone()));
-                    continue;
-                }
-                let temporary_object = object.with_extension(format!("o.tmp.{}.{}", std::process::id(), index));
-                let result = std::process::Command::new(compiler)
-                    .arg("-c").arg(source).args(flags).arg("-o").arg(&temporary_object)
-                    .status()
-                    .map_err(|error| format!("Could not compile {}: {error}", source.display()))
-                    .and_then(|status| if status.success() { Ok(()) } else { Err(format!("C compilation failed for {}", source.display())) })
-                    .and_then(|_| {
-                        if object.exists() { let _ = std::fs::remove_file(object); }
-                        std::fs::rename(&temporary_object, object)
-                            .map_err(|error| format!("Could not install {}: {error}", object.display()))
-                    })
-                    .and_then(|_| std::fs::write(&hash_path, digest).map_err(|error| format!("Could not write {}: {error}", hash_path.display())))
-                    .map(|_| object.clone());
-                results.lock().unwrap().push(result);
             });
         }
     });
@@ -107,12 +158,17 @@ struct PipelineTimings {
 
 impl PipelineTimings {
     fn new(enabled: bool) -> Self {
-        Self { enabled, total: Instant::now(), stages: std::collections::BTreeMap::new() }
+        Self {
+            enabled,
+            total: Instant::now(),
+            stages: std::collections::BTreeMap::new(),
+        }
     }
 
     fn record(&mut self, name: &'static str, started: Instant) {
         if self.enabled {
-            self.stages.insert(name, started.elapsed().as_secs_f64() * 1000.0);
+            self.stages
+                .insert(name, started.elapsed().as_secs_f64() * 1000.0);
         }
     }
 }
@@ -123,15 +179,26 @@ impl Drop for PipelineTimings {
             return;
         }
         let names = [
-            "lex_parse_ms", "module_load_ms", "macro_attr_expand_ms",
-            "comptime_fold_ms", "semantic_ms", "monomorphize_ms",
+            "lex_parse_ms",
+            "module_load_ms",
+            "macro_attr_expand_ms",
+            "comptime_fold_ms",
+            "semantic_ms",
+            "monomorphize_ms",
             "codegen_or_interp_ms",
         ];
         let mut fields = Vec::new();
         for name in names {
-            fields.push(format!("\"{}\":{:.3}", name, self.stages.get(name).copied().unwrap_or(0.0)));
+            fields.push(format!(
+                "\"{}\":{:.3}",
+                name,
+                self.stages.get(name).copied().unwrap_or(0.0)
+            ));
         }
-        fields.push(format!("\"total_ms\":{:.3}", self.total.elapsed().as_secs_f64() * 1000.0));
+        fields.push(format!(
+            "\"total_ms\":{:.3}",
+            self.total.elapsed().as_secs_f64() * 1000.0
+        ));
         eprintln!("{{{}}}", fields.join(","));
     }
 }
@@ -1451,10 +1518,23 @@ fn prune_decl_for_reachability(
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|arg| {
+        matches!(arg.as_str(), "--version" | "--v" | "-v")
+    }) {
+        println!("fast_lang {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     if cli::handle_subcommands(&args) {
         return;
     }
 
+    let options = match cli::parse_cli(&args) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+    };
     let cli::CliOptions {
         path,
         manifest_info: _,
@@ -1483,7 +1563,7 @@ fn main() {
         run_args,
         is_test_file: _,
         is_module_project,
-    } = cli::parse_cli(&args);
+    } = options;
 
     let mut timings = PipelineTimings::new(timings_enabled);
 
@@ -1940,6 +2020,7 @@ fn main() {
     interp.fn_overloads = combined_fn_overloads.clone();
     interp.load_from_program(&program.main_ast, &program.modules);
     interp.load_functions_from_env(&main_analyzer.current_env.borrow());
+    interp.snapshot_compile_functions();
     for module in &mut program.modules {
         if let Err(e) = interp.evaluate_ast(&mut module.ast) {
             eprintln!("{}", e);
@@ -1993,16 +2074,15 @@ fn main() {
         if debug {
             println!("\n=== Execution (Value interpreter) ===");
         }
-        let module_asts: Vec<Vec<Stmt>> = program.modules.iter().map(|module| module.ast.clone()).collect();
-        let mut value_interpreter = crate::middle_end::interpreter::ValueInterpreter::new(
-            &program.main_ast,
-            &module_asts,
-        );
+        let module_asts: Vec<Vec<Stmt>> = program
+            .modules
+            .iter()
+            .map(|module| module.ast.clone())
+            .collect();
+        let mut value_interpreter =
+            crate::middle_end::interpreter::ValueInterpreter::new(&program.main_ast, &module_asts);
         match value_interpreter.run() {
             Ok(value) => {
-                if run_after_compile && !matches!(value, crate::middle_end::interpreter::Value::Void) {
-                    println!("{}", value);
-                }
                 // Match native backend process semantics: the value returned
                 // by `main` is the process exit status.  Validation-only
                 // interpreter invocations must remain side-effect free.
@@ -2287,19 +2367,26 @@ fn main() {
 
     let compiled_clib_c_files = clib_c_files.clone();
     let compiler_flags = vec![
-        "-c".to_string(), "-std=c99".to_string(), "-I.".to_string(),
-        include_flag(&build_dir).unwrap_or_default(), include_flag(&lib_dir).unwrap_or_default(),
-        "-Isrc/std".to_string(), "-Isrc".to_string(),
+        "-c".to_string(),
+        "-std=c99".to_string(),
+        "-I.".to_string(),
+        include_flag(&build_dir).unwrap_or_default(),
+        include_flag(&lib_dir).unwrap_or_default(),
+        "-Isrc/std".to_string(),
+        "-Isrc".to_string(),
     ];
-    let compile_jobs: Vec<_> = compiled_clib_c_files.iter().map(|source| {
-        (source.clone(), source.with_extension("o"))
-    }).collect();
-    let compile_results = std::thread::scope(|scope| {
-        let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        let results = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let compile_jobs: Vec<_> = compiled_clib_c_files
+        .iter()
+        .map(|source| (source.clone(), source.with_extension("o")))
+        .collect();
+    let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let results = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    std::thread::scope(|scope| {
         let build_dir_ref = &build_dir;
         let lib_dir_ref = &lib_dir;
-        let workers = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4)
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
             .min(compile_jobs.len().max(1));
         for _ in 0..workers {
             let next = std::sync::Arc::clone(&next);
@@ -2308,44 +2395,88 @@ fn main() {
             let flags = &compiler_flags;
             let build_dir = build_dir_ref;
             let lib_dir = lib_dir_ref;
-            scope.spawn(move || loop {
-                let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let Some((source, object)) = jobs.get(index) else { break; };
-                let hash_path = object.with_extension("o.hash");
-                let mut hash = 0xcbf29ce484222325u64;
-                let mut bytes = std::fs::read(source).unwrap_or_default();
-                // Local include bytes participate so header edits invalidate their dependents.
-                let source_text = String::from_utf8_lossy(&bytes).into_owned();
-                for line in source_text.lines() {
-                    let Some(include) = line.trim().strip_prefix("#include \"").and_then(|s| s.strip_suffix('\"')) else { continue; };
-                    for directory in [source.parent().unwrap_or(std::path::Path::new(".")), build_dir.as_path(), lib_dir.as_path()] {
-                        let header = directory.join(include);
-                        if let Ok(header_bytes) = std::fs::read(header) { bytes.extend(header_bytes); break; }
+            scope.spawn(move || {
+                loop {
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some((source, object)) = jobs.get(index) else {
+                        break;
+                    };
+                    let hash_path = object.with_extension("o.hash");
+                    let mut hash = 0xcbf29ce484222325u64;
+                    let mut bytes = std::fs::read(source).unwrap_or_default();
+                    // Local include bytes participate so header edits invalidate their dependents.
+                    let source_text = String::from_utf8_lossy(&bytes).into_owned();
+                    for line in source_text.lines() {
+                        let Some(include) = line
+                            .trim()
+                            .strip_prefix("#include \"")
+                            .and_then(|s| s.strip_suffix('\"'))
+                        else {
+                            continue;
+                        };
+                        for directory in [
+                            source.parent().unwrap_or(std::path::Path::new(".")),
+                            build_dir.as_path(),
+                            lib_dir.as_path(),
+                        ] {
+                            let header = directory.join(include);
+                            if let Ok(header_bytes) = std::fs::read(header) {
+                                bytes.extend(header_bytes);
+                                break;
+                            }
+                        }
                     }
+                    bytes.extend_from_slice(b"gcc");
+                    for flag in flags {
+                        bytes.extend_from_slice(flag.as_bytes());
+                        bytes.push(0);
+                    }
+                    for byte in bytes {
+                        hash ^= u64::from(byte);
+                        hash = hash.wrapping_mul(0x100000001b3);
+                    }
+                    let digest = format!("{hash:016x}");
+                    if object.is_file()
+                        && std::fs::read_to_string(&hash_path).is_ok_and(|old| old.trim() == digest)
+                    {
+                        results.lock().unwrap().push(Ok(object.clone()));
+                        continue;
+                    }
+                    let outcome = std::process::Command::new("gcc")
+                        .arg("-c")
+                        .arg(source)
+                        .arg("-o")
+                        .arg(object)
+                        .args(flags.iter().skip(1))
+                        .status()
+                        .map_err(|e| {
+                            format!("Could not compile C dependency {}: {e}", source.display())
+                        })
+                        .and_then(|status| {
+                            if status.success() {
+                                std::fs::write(&hash_path, digest).map_err(|e| e.to_string())
+                            } else {
+                                Err(format!(
+                                    "C dependency compilation failed for {}",
+                                    source.display()
+                                ))
+                            }
+                        })
+                        .map(|_| object.clone());
+                    results.lock().unwrap().push(outcome);
                 }
-                bytes.extend_from_slice(b"gcc");
-                for flag in flags { bytes.extend_from_slice(flag.as_bytes()); bytes.push(0); }
-                for byte in bytes { hash ^= u64::from(byte); hash = hash.wrapping_mul(0x100000001b3); }
-                let digest = format!("{hash:016x}");
-                if object.is_file() && std::fs::read_to_string(&hash_path).is_ok_and(|old| old.trim() == digest) {
-                    results.lock().unwrap().push(Ok(object.clone()));
-                    continue;
-                }
-                let outcome = std::process::Command::new("gcc").arg("-c").arg(source).arg("-o").arg(object)
-                    .args(flags.iter().skip(1)).status()
-                    .map_err(|e| format!("Could not compile C dependency {}: {e}", source.display()))
-                    .and_then(|status| if status.success() { std::fs::write(&hash_path, digest).map_err(|e| e.to_string()) } else { Err(format!("C dependency compilation failed for {}", source.display())) })
-                    .map(|_| object.clone());
-                results.lock().unwrap().push(outcome);
             });
         }
-        std::mem::take(&mut *results.lock().unwrap())
     });
+    let compile_results = std::mem::take(&mut *results.lock().unwrap());
     for result in compile_results {
         match result {
             Ok(object) if !clib_o_files.contains(&object) => clib_o_files.push(object),
-            Ok(_) => {},
-            Err(error) => { eprintln!("{error}"); std::process::exit(1); }
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
         }
     }
     if backend == "cranelift" {
@@ -2593,9 +2724,19 @@ fn main() {
                 .unwrap_or(false);
             if gcc_ok { "gcc" } else { "clang" }
         };
-        let mut c_flags = vec!["-std=c99".to_string(), "-Wall".to_string(), "-Wextra".to_string(), "-Werror".to_string(), "-I.".to_string()];
-        if let Some(flag) = include_flag(&build_dir) { c_flags.push(flag); }
-        if let Some(flag) = include_flag(&lib_dir) { c_flags.push(flag); }
+        let mut c_flags = vec![
+            "-std=c99".to_string(),
+            "-Wall".to_string(),
+            "-Wextra".to_string(),
+            "-Werror".to_string(),
+            "-I.".to_string(),
+        ];
+        if let Some(flag) = include_flag(&build_dir) {
+            c_flags.push(flag);
+        }
+        if let Some(flag) = include_flag(&lib_dir) {
+            c_flags.push(flag);
+        }
         let main_c_path = std::path::PathBuf::from(&c_path);
         let mut c_jobs = vec![(main_c_path.clone(), main_c_path.with_extension("o"))];
         for (lib_name, _) in &c99_output.lib_files {
@@ -2606,20 +2747,28 @@ fn main() {
         }
         let generated_objects = match compile_c_translation_units(compiler, c_jobs, &c_flags) {
             Ok(objects) => objects,
-            Err(error) => { eprintln!("{error}"); std::process::exit(1); }
+            Err(error) => {
+                eprintln!("{error}");
+                std::process::exit(1);
+            }
         };
         let mut cc = std::process::Command::new(compiler);
-        for object in generated_objects.iter().chain(clib_o_files.iter()) { cc.arg(object); }
+        for object in generated_objects.iter().chain(clib_o_files.iter()) {
+            cc.arg(object);
+        }
         for source in &clib_link_sources {
             if !clib_o_files.contains(&source.with_extension("o")) {
                 cc.arg(source);
             }
         }
-        for dll in &clib_dll_files { cc.arg(dll); }
+        for dll in &clib_dll_files {
+            cc.arg(dll);
+        }
         if cfg!(windows) {
             cc.arg("-lws2_32");
         }
-        cc.args(include_flag(&build_dir)).args(include_flag(&lib_dir));
+        cc.args(include_flag(&build_dir))
+            .args(include_flag(&lib_dir));
         cc.arg("-o").arg(&exe_path);
         let status = cc.status();
         match status {
@@ -3081,9 +3230,13 @@ fn main() {
 
     let mut gpp_cmd = std::process::Command::new("g++");
     gpp_cmd.arg(&out_path);
-    for o_file in &clib_o_files { gpp_cmd.arg(o_file); }
+    for o_file in &clib_o_files {
+        gpp_cmd.arg(o_file);
+    }
     for c_file in &clib_link_sources {
-        if !clib_o_files.contains(&c_file.with_extension("o")) { gpp_cmd.arg(c_file); }
+        if !clib_o_files.contains(&c_file.with_extension("o")) {
+            gpp_cmd.arg(c_file);
+        }
     }
     for dll in &clib_dll_files {
         gpp_cmd.arg(dll);

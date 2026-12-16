@@ -70,7 +70,9 @@ impl Interpreter {
             }
             Stmt::CompileValidation { body, args } => {
                 let old_compile_block = self.in_compile_block;
+                let old_backend = self.target_backend.clone();
                 self.in_compile_block = true;
+                self.target_backend = "interpreter".to_string();
                 self.env.push_scope();
                 for (i, arg) in args.iter().enumerate() {
                     let val = self.eval_expr(arg).unwrap_or_else(|_| arg.clone());
@@ -99,6 +101,7 @@ impl Interpreter {
                     let _ = self.env.assign(&id, val);
                 }
                 self.in_compile_block = old_compile_block;
+                self.target_backend = old_backend;
                 res
             }
             Stmt::ForInStmt {
@@ -565,33 +568,27 @@ impl Interpreter {
             match &mut stmt {
                 Stmt::CompileValidation { body: _, args } => {
                     if self.in_function_body && !args.is_empty() {
-                        // Belongs to the containing function definition and depends on parameters.
-                        // Do NOT execute or strip at declaration time; callers will evaluate it on each call.
                         new_stmts.push(stmt);
                         continue;
                     }
                     for a in args.iter_mut() {
                         self.fold_expr(a)?;
                     }
-                    let all_literals = true;
-                    for a in args.iter() {
-                        let is_lit = if let Expr::Identifier(id) = a {
+                    if let Some(arg) = args.iter().find(|a| {
+                        if let Expr::Identifier(id) = a {
                             self.env
                                 .get_ref(id)
-                                .map_or_else(|| is_literal(a), is_literal)
+                                .map_or_else(|| !is_literal(a), |value| !is_literal(value))
                         } else {
-                            is_literal(a)
-                        };
-                        if !is_lit {
-                            return Err(format!(
-                                "Compile Error: Argument '{}' in @compile validation cannot be evaluated at compile time. Dynamic runtime values are rejected.",
-                                self.format_expr_for_print(a)
-                            ));
+                            !is_literal(a)
                         }
+                    }) {
+                        return Err(format!(
+                            "Compile Error: Argument '{}' in @compile validation cannot be evaluated at compile time. Dynamic runtime values are rejected.",
+                            self.format_expr_for_print(arg)
+                        ));
                     }
-                    if all_literals {
-                        self.eval_stmt(&stmt)?;
-                    }
+                    self.eval_stmt(&stmt)?;
                     // Compile-time validation block succeeded! Strip from top-level AST so C++ codegen never sees it.
                     continue;
                 }
@@ -1266,12 +1263,10 @@ impl Interpreter {
                 }
                 let prev_in_func = self.in_function_body;
                 self.in_function_body = true;
-                if self.target_backend != "interpreter" {
-                    if generics.is_empty() {
-                        self.evaluate_ast(body)?;
-                    } else {
-                        self.prune_static_branches(body, params, generics)?;
-                    }
+                if generics.is_empty() {
+                    self.evaluate_ast(body)?;
+                } else {
+                    self.prune_static_branches(body, params, generics)?;
                 }
                 self.in_function_body = prev_in_func;
                 self.functions.insert(
